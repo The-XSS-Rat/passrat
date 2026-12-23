@@ -6,6 +6,11 @@ if CommandLine.arguments.dropFirst().first == "mcp" {
     MCP.run()
     exit(0)
 }
+// Chrome starts a native messaging host with the address of the extension that asked.
+if let caller = CommandLine.arguments.dropFirst().first, caller.hasPrefix("chrome-extension://") {
+    ChromeHost.run(caller: caller)
+    exit(0)
+}
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var item: NSStatusItem!

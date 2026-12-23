@@ -5,7 +5,8 @@ import PassRatCore
 /// What Claude can ask for. Replies are fixed sentences plus site names and usernames:
 /// nothing here puts a password, or an error made from one, into a reply.
 struct Request: Codable { var action: String; var site: String?; var username: String?; var id: String?; var browser: String? }
-struct Reply: Codable { var ok: Bool; var message: String; var logins: [Login]? }
+/// `message` is written for Claude. `code` is for the Chrome extension, which has its own wording for the person.
+struct Reply: Codable { var ok: Bool; var message: String; var logins: [Login]?; var code: String? }
 
 final class Service {
     let vault: Vault
@@ -16,6 +17,11 @@ final class Service {
 
     func handle(_ request: Request) -> Reply {
         switch request.action {
+        case "match": // the Chrome extension, for the page the person is on
+            guard let site = Origin.normalize(request.site ?? "") else { return Reply(ok: false, message: PassRatError.badSite.localizedDescription, code: "badSite") }
+            let logins = vault.list().filter { $0.site == site }
+            if !logins.isEmpty, AXIsProcessTrusted(), let pid = Browser.chrome.pid { Filler.wake(pid: pid) }
+            return Reply(ok: true, message: "", logins: logins)
         case "list":
             // Only once allowed: asking earlier would pop up a system question out of nowhere.
             if AXIsProcessTrusted() { for browser in Browser.allCases { if let pid = browser.pid { Filler.wake(pid: pid) } } }
@@ -37,14 +43,16 @@ final class Service {
     }
 
     private func fill(_ request: Request) -> Reply {
-        guard filling.try() else { return Reply(ok: false, message: "Another fill is waiting for approval.") }
+        guard filling.try() else { return Reply(ok: false, message: "Another fill is waiting for approval.", code: "busy") }
         defer { filling.unlock() }
-        guard let login = vault.login(id: request.id ?? "") else { return Reply(ok: false, message: PassRatError.notFound.localizedDescription) }
+        guard let login = vault.login(id: request.id ?? "") else { return Reply(ok: false, message: PassRatError.notFound.localizedDescription, code: "notFound") }
+        // The extension also says which page it is on. It must be the login's own site.
+        if let site = request.site, site != login.site { return Reply(ok: false, message: "That login belongs to another site.", code: "noPage") }
         guard let browser = Browser(rawValue: request.browser ?? "claude") else { return Reply(ok: false, message: "browser must be claude or chrome.") }
         guard AXIsProcessTrusted() else {
-            return Reply(ok: false, message: "PassRat is not allowed to fill pages yet. The person can turn it on from the PassRat menu: Allow Page Filling.")
+            return Reply(ok: false, message: "PassRat is not allowed to fill pages yet. The person can turn it on from the PassRat menu: Allow Page Filling.", code: "notAllowed")
         }
-        guard let pid = browser.pid else { return Reply(ok: false, message: "\(browser.title) is not running, or its signature could not be confirmed.") }
+        guard let pid = browser.pid else { return Reply(ok: false, message: "\(browser.title) is not running, or its signature could not be confirmed.", code: "noBrowser") }
         let before = browser.filler.check(pid: pid, site: login.site)
         guard before == .ready else { return explain(before, login, browser) }
 
@@ -55,13 +63,19 @@ final class Service {
         DispatchQueue.global().asyncAfter(deadline: .now() + 120, execute: timeout)
         defer { timeout.cancel(); context.invalidate() }
         guard let opened = try? vault.openPassword(id: login.id, context: context) else {
-            return Reply(ok: false, message: "Not filled: the person did not approve it within two minutes, or this login could not be opened. Ask them before trying again.")
+            return Reply(ok: false, message: "Not filled: the person did not approve it within two minutes, or this login could not be opened. Ask them before trying again.", code: "notApproved")
         }
-        guard opened.login == login else { return Reply(ok: false, message: "The login changed while waiting. Nothing was filled.") }
+        guard opened.login == login else { return Reply(ok: false, message: "The login changed while waiting. Nothing was filled.", code: "notFound") }
         return explain(browser.filler.fill(pid: pid, site: opened.login.site, password: opened.password), login, browser)
     }
 
     private func explain(_ outcome: FillOutcome, _ login: Login, _ browser: Browser) -> Reply {
+        var reply = sentence(outcome, login, browser)
+        reply.code = "\(outcome)"
+        return reply
+    }
+
+    private func sentence(_ outcome: FillOutcome, _ login: Login, _ browser: Browser) -> Reply {
         let where_ = "\(login.site) in \(browser.title)"
         switch outcome {
         case .filled: return Reply(ok: true, message: "Filled the password on \(where_). Submit the form now. Do not read the password box or run scripts on this page while it is filled.")

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds PassRat on this Mac, puts it in ~/Applications and connects it to Claude Code.
-# Use --no-connect to skip the last step.
+# Also sets up the Chrome extension folder. Use --no-connect to only build and install the app.
 set -euo pipefail
 cd "$(dirname "$0")"
 command -v swift >/dev/null || { echo "Run 'xcode-select --install' first, then try again."; exit 1; }
@@ -17,8 +17,8 @@ cat > "$NEW/Contents/Info.plist" <<'P'
 <key>CFBundleName</key><string>PassRat</string>
 <key>CFBundleExecutable</key><string>PassRat</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.1</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
@@ -31,6 +31,16 @@ pkill -x PassRat 2>/dev/null || true
 rm -rf "$APP"; mv "$NEW" "$APP"
 echo "Installed $APP"
 if [ "${1:-}" != "--no-connect" ]; then
+  # Lets the PassRat extension, and only that one, start the app's Chrome connection.
+  EXT="$HOME/Applications/PassRat Chrome Extension"
+  rm -rf "$EXT"; cp -R extension "$EXT"
+  HOSTS="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
+  mkdir -p "$HOSTS"
+  cat > "$HOSTS/com.thexssrat.passrat.json" <<J
+{"name": "com.thexssrat.passrat", "description": "PassRat", "type": "stdio",
+ "path": "$APP/Contents/MacOS/PassRat", "allowed_origins": ["chrome-extension://ohfjiaiiepdidgibfijgkmmdipomolhb/"]}
+J
+  echo "Chrome extension folder: $EXT"
   open "$APP"
   if command -v claude >/dev/null; then
     claude mcp remove passrat -s user >/dev/null 2>&1 || true

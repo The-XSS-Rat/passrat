@@ -56,7 +56,8 @@ enum MCP {
         }
     }
 
-    private static func send(_ request: Request) -> Reply {
+    /// Asks the running app, and starts it first when needed.
+    static func send(_ request: Request) -> Reply {
         if let reply = Socket.ask(request) { return reply }
         let open = Process()
         open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -68,7 +69,7 @@ enum MCP {
             usleep(200_000)
             if let reply = Socket.ask(request) { return reply }
         }
-        return Reply(ok: false, message: "PassRat is not running. Ask the person to open the PassRat app on this Mac.")
+        return Reply(ok: false, message: "PassRat is not running. Ask the person to open the PassRat app on this Mac.", code: "noApp")
     }
 
     private static func answer(_ id: Any, _ result: [String: Any]) { write(["jsonrpc": "2.0", "id": id, "result": result]) }

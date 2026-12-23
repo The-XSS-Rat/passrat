@@ -27,6 +27,18 @@ Then:
 
 Touch ID appears on the Mac where the browser runs, so you need to be at that Mac.
 
+## Chrome extension
+
+It uses the same vault as the app and Claude, on the Mac it runs on.
+
+1. Run `./install.sh`. It puts the extension in `~/Applications/PassRat Chrome Extension`.
+2. In Chrome, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick that folder.
+3. Open a login page you saved a login for. Click the key in the login box, then approve with Touch ID.
+
+To add a login, click the PassRat icon in Chrome's toolbar and choose **Add a login for this site…**. Do these steps on each Mac and in each Chrome profile. After an update, click the reload arrow on the PassRat card in `chrome://extensions`.
+
+The extension only learns which sites and usernames you saved for the page you're on. The app puts the password in the page itself, so the extension never has it. It doesn't fill sign-up forms, change-password forms or logins framed inside another site. It doesn't submit the form.
+
 ## Two Macs
 
 Each Mac has its own vault, and its key can't leave that Mac. To move logins, use **Save Backup…** on one and **Restore Backup…** on the other. Keep a backup: if the Mac is lost or erased, the vault goes with it.
@@ -49,6 +61,12 @@ Each Mac has its own vault, and its key can't leave that Mac. To move logins, us
 
 ```bash
 swift test
+```
+
+The extension test uses made-up logins and a stand-in for the app. It needs Playwright and Chrome for Testing:
+
+```bash
+BROWSER="/path/to/Google Chrome for Testing" PLAYWRIGHT=/path/to/playwright-core node Tests/extension/run.js
 ```
 
 The page-filling test needs an Electron binary, which uses the same browser engine as Claude's app:
