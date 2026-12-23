@@ -68,8 +68,8 @@ enum Socket {
     }
 
     private static func readLine(_ fd: Int32) -> Data? {
-        var data = Data(), chunk = [UInt8](repeating: 0, count: 4096)
-        while data.count < 1_000_000 {
+        var data = Data(), chunk = [UInt8](repeating: 0, count: 65536)
+        while data.count < 4_000_000 {
             let n = read(fd, &chunk, chunk.count)
             if n <= 0 { return nil }
             data.append(contentsOf: chunk[0..<n])

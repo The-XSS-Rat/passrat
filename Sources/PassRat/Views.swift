@@ -11,7 +11,7 @@ func withApproval(_ reason: String, _ work: @escaping (LAContext) throws -> Void
     context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { approved, _ in
         var problem: String?
         if approved {
-            do { try work(context) } catch let error as PassRatError { problem = error.localizedDescription } catch { problem = "That did not work. Nothing was changed on this Mac." }
+            do { try work(context) } catch let error as PassRatError { problem = error.localizedDescription } catch let error as StoreProblem { problem = error.localizedDescription } catch { problem = "That did not work. Nothing was changed on this Mac." }
         } else { problem = PassRatError.notApproved.localizedDescription }
         context.invalidate()
         DispatchQueue.main.async { done(problem) }
@@ -36,6 +36,7 @@ struct EntryView: View {
                 TextField("Site", text: $site, prompt: Text("https://example.com"))
                 TextField("Username", text: $username, prompt: Text("name or email"))
                 SecureField("Password", text: $password)
+                GenerateButton { password = $0 }
             }
             if let origin {
                 Text("Will only ever be filled on **\(origin)**").font(.callout)
@@ -60,54 +61,6 @@ struct EntryView: View {
             password = ""
             close()
         } catch { problem = error.localizedDescription }
-    }
-}
-
-struct ListView: View {
-    let vault: Vault
-    let add: () -> Void
-    @State private var logins: [Login] = []
-    @State private var doomed: Login?
-    @State private var problem = ""
-
-    var body: some View {
-        VStack(alignment: .leading) {
-            if logins.isEmpty { Text("No logins yet.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity) } else {
-                List(logins) { login in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(login.site)
-                            Text(login.username.isEmpty ? "No username" : login.username).foregroundStyle(.secondary)
-                            if let version = login.version { Text("Two passwords exist. This one was \(version).").font(.caption).foregroundStyle(.orange) }
-                            if !login.ready { Text("Waiting for approval on your other Mac.").font(.caption).foregroundStyle(.orange) }
-                        }
-                        Spacer()
-                        if login.version == nil { Button("Delete…") { doomed = login } } else if login.ready {
-                            Button("Keep This One…") { keep(login) }
-                        }
-                    }
-                }
-            }
-            if !problem.isEmpty { Text(problem).foregroundStyle(.red).padding(.horizontal) }
-            HStack { Spacer(); Button("Add Login…", action: add) }.padding()
-        }
-        .frame(minWidth: 460, minHeight: 320)
-        .onAppear(perform: reload)
-        .onReceive(NotificationCenter.default.publisher(for: .vaultChanged)) { _ in reload() }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in reload() }
-        .alert("Delete this login?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } }), presenting: doomed) { login in
-            Button("Delete", role: .destructive) {
-                do { try vault.delete(id: login.id) } catch { problem = error.localizedDescription }
-                reload()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("\($0.username) on \($0.site). This can't be undone.") }
-    }
-
-    private func reload() { logins = vault.list() }
-
-    private func keep(_ login: Login) {
-        withApproval("keep this password for \(login.site) and drop the other one", { try vault.keep(id: login.id, context: $0) }) { problem = $0 ?? ""; reload() }
     }
 }
 
@@ -137,8 +90,8 @@ struct BackupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(restoring ? "Type the passphrase of the backup, then pick the file. Logins you already have are kept as they are."
-                 : "Pick a passphrase of at least 14 characters. Anyone with the file and the passphrase can read every password, and PassRat can't recover a lost passphrase.")
+            Text(restoring ? "Type the passphrase of the backup, then pick the file. What you already have is kept as it is."
+                 : "The backup holds all logins, projects and secrets. Pick a passphrase of at least 14 characters. Anyone with the file and the passphrase can read everything in it, and PassRat can't recover a lost passphrase.")
                 .fixedSize(horizontal: false, vertical: true)
             SecureField("Passphrase", text: $passphrase)
             if !restoring { SecureField("Passphrase again", text: $again) }
@@ -175,7 +128,7 @@ struct BackupView: View {
                     result = "Added \(count.added). Already there: \(count.skipped)."
                 } else {
                     let context = LAContext()
-                    context.localizedReason = "put every saved password in a backup file"
+                    context.localizedReason = "put every saved password and secret in a backup file"
                     let data = try Backup.export(vault, passphrase: secret, context: context)
                     context.invalidate()
                     try data.write(to: url, options: .atomic)

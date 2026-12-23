@@ -7,6 +7,8 @@ final class Updater {
     private(set) var waiting = false
     var isBusy: () -> Bool = { false }
     var folders: () -> [URL] = { [] }
+    /// Called right before the app closes for an update.
+    var leaving: () -> Void = {}
     var tell: (_ title: String, _ text: String) -> Void = { _, _ in }
 
     private let app: URL
@@ -61,6 +63,7 @@ final class Updater {
         // The new version opens its setup window only when page filling was lost on the way.
         UserDefaults.standard.set(version, forKey: "setUp")
         UserDefaults.standard.set(AXIsProcessTrusted(), forKey: "couldFill")
+        leaving()
         let opener = Process()
         opener.executableURL = URL(fileURLWithPath: "/bin/sh")
         opener.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open \"$2\"", "sh", String(getpid()), app.path]

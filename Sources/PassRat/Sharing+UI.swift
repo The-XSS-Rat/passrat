@@ -29,7 +29,8 @@ final class ShareModel: ObservableObject {
 
     private func tick() {
         ticks += 1
-        if state.looking || ticks % 5 == 0 { sync() }
+        // R2 counts requests, so it is asked every 30 seconds instead of every 15.
+        if state.looking || ticks % (state.home == .cloud ? 10 : 5) == 0 { sync() }
     }
 
     func sync() {
@@ -47,8 +48,47 @@ final class ShareModel: ObservableObject {
         }
     }
 
-    func share(in folder: URL) { run("PassRat can't use that folder.") { [sharing] in try sharing.share(in: folder) } }
-    func stop() { run("That did not work. Sharing may still be on.") { [sharing] in try sharing.stop() } }
+    func share(in folder: URL) { run("PassRat can't use that folder.") { [sharing] in try sharing.share(in: folder); return "" } }
+    func stop() { run("That did not work. Sharing may still be on.") { [sharing] in try sharing.stop(); return "" } }
+
+    // MARK: Moving
+
+    /// The key goes to the Keychain only after it worked, and everything was read back from the bucket.
+    func moveToCloud(_ place: R2Place, _ key: R2Key, leaveOut: Set<String>, tidy: Bool, done: @escaping (Bool) -> Void) {
+        run("That did not work. Nothing was switched, and your vault is still where it was.", done) { [sharing] in
+            // Before the switch, so a Keychain that says no leaves everything as it was.
+            let before = R2Keychain.load(place)
+            try R2Keychain.save(key, for: place)
+            do {
+                let report = try sharing.moveToCloud(place, store: R2Store(place: place, key: key), leaveOut: leaveOut, tidy: tidy)
+                return "Done. \(report.logins) logins, \(report.projects) projects and \(report.secrets) secrets are in R2, and PassRat read them back to check."
+            } catch {
+                if let before { try? R2Keychain.save(before, for: place) } else { R2Keychain.delete(place) }
+                throw error
+            }
+        }
+    }
+
+    func moveFromCloud(to folder: URL?, tidy: Bool, done: @escaping (Bool) -> Void) {
+        run("That did not work. Nothing was switched.", done) { [sharing] in
+            let place = sharing.place
+            try sharing.moveFromCloud(to: folder, tidy: tidy)
+            if folder == nil, let place { R2Keychain.delete(place) }
+            return folder == nil ? "Done. The vault is on this Mac only." : "Done. The vault is shared through iCloud Drive again."
+        }
+    }
+
+    func replaceKey(_ key: R2Key, done: @escaping (Bool) -> Void) {
+        run("That did not work. The old key is still in use.", done) { [sharing] in
+            guard let place = sharing.place else { throw StoreProblem.noKey }
+            try sharing.useCloud(R2Store(place: place, key: key))
+            try R2Keychain.save(key, for: place)
+            return "The new key works."
+        }
+    }
+
+    func setLeaveOut(_ ids: Set<String>) { run("That did not work.") { [sharing] in try sharing.setLeaveOut(ids); return "" } }
+    var place: R2Place? { sharing.place }
 
     func allow(_ found: Sharing.Found) {
         busy = true; note = ""
@@ -57,87 +97,40 @@ final class ShareModel: ObservableObject {
         }
     }
 
-    private func run(_ failure: String, _ work: @escaping () throws -> Void) {
+    private func run(_ failure: String, _ done: @escaping (Bool) -> Void = { _ in }, _ work: @escaping () throws -> String) {
         busy = true; note = ""
         queue.async { [weak self] in
-            var problem = ""
-            do { try work() } catch { problem = failure }
-            DispatchQueue.main.async { self?.busy = false; self?.note = problem; self?.refresh() }
+            var text = failure, worked = false
+            do { text = try work(); worked = true } catch let error as StoreProblem { text = failure + " " + error.localizedDescription } catch {}
+            DispatchQueue.main.async { self?.busy = false; self?.note = text; self?.refresh(); done(worked) }
         }
     }
 }
 
-struct SharingView: View {
-    @ObservedObject var model: ShareModel
-    @State private var stopping = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if model.state.isOn { on } else { off }
-            if let problem = model.state.problem { words(problem).foregroundStyle(.red) }
-            if !model.note.isEmpty { words(model.note) }
-        }
-        .padding(20).frame(width: 440)
-        .disabled(model.busy)
-        .alert("Stop sharing on this Mac?", isPresented: $stopping) {
-            Button("Stop Sharing", role: .destructive) { model.stop() }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("This Mac keeps the logins it can open. Later changes no longer reach your other Mac.") }
+/// The key for the bucket, in this Mac's login Keychain. Only PassRat can read it without macOS asking.
+enum R2Keychain {
+    /// Test copies use another name, so they never touch the real key.
+    private static let service = (Bundle.main.bundleIdentifier ?? "PassRat") + ".r2"
+    private static func query(_ place: R2Place) -> [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: "\(place.endpoint.host ?? "")/\(place.bucket)"]
     }
-
-    private func words(_ text: String) -> some View { Text(text).fixedSize(horizontal: false, vertical: true) }
-
-    @ViewBuilder private var off: some View {
-        if let folder = ShareModel.usual {
-            words("Use the same logins on all your Macs. Click Share on each one. They find each other through iCloud Drive, so only Macs on your Apple Account can join, and you approve each with Touch ID.")
-            HStack {
-                Button("Another Folder…", action: choose)
-                Spacer()
-                Button("Share") { model.share(in: folder) }.keyboardShortcut(.defaultAction)
-            }
-        } else {
-            words("iCloud Drive is off on this Mac. Turn it on in System Settings, under your name and iCloud, then try again. You can also choose another folder that syncs to both Macs.")
-            HStack { Spacer(); Button("Choose Folder…", action: choose) }
+    static func save(_ key: R2Key, for place: R2Place) throws {
+        let data = try JSONEncoder().encode(key)
+        var status = SecItemUpdate(query(place) as CFDictionary, [kSecValueData: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(query(place).merging([kSecValueData: data, kSecAttrLabel: "PassRat R2 key"]) { $1 } as CFDictionary, nil)
         }
+        guard status == errSecSuccess else { throw StoreProblem.keychain }
     }
-
-    @ViewBuilder private var on: some View {
-        ForEach(model.state.sharedWith) { mac in Label("Shared with \(mac.name)", systemImage: "checkmark.circle.fill").font(.headline) }
-        ForEach(model.state.found) { found in
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    words("Found \(found.mac.name)").font(.headline)
-                    Text(found.number).font(.title.monospacedDigit())
-                    words("Allow it only if both Macs show this number.").foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Allow…") { model.allow(found) }.keyboardShortcut(.defaultAction)
-            }
-        }
-        if model.state.found.isEmpty {
-            if !model.state.waitingFor.isEmpty {
-                words("Waiting for \(model.state.waitingFor.map(\.name).joined(separator: " and ")). Approve this Mac there, or click Share there again.")
-            } else if model.state.looking && model.state.sharedWith.isEmpty {
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    words("Looking for your other Mac. Click Share With My Macs in PassRat there too. iCloud can take a minute.")
-                }
-            } else if model.state.sharedWith.isEmpty { words("No other Mac was found.") }
-        }
-        HStack {
-            Button("Stop Sharing…") { stopping = true }
-            Spacer()
-            if !model.state.looking, let folder = model.state.folder {
-                Button(model.state.sharedWith.isEmpty ? "Look Again" : "Add Another Mac") { model.share(in: URL(fileURLWithPath: folder)) }
-            }
-        }
+    static func load(_ place: R2Place) -> R2Key? {
+        var found: CFTypeRef?
+        guard SecItemCopyMatching(query(place).merging([kSecReturnData: true]) { $1 } as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
+        return try? JSONDecoder().decode(R2Key.self, from: data)
     }
-
-    private func choose() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        model.share(in: url.lastPathComponent == "PassRat" ? url : url.appendingPathComponent("PassRat"))
+    static func delete(_ place: R2Place) { SecItemDelete(query(place) as CFDictionary) }
+    static func open(_ place: R2Place) throws -> SyncStore {
+        guard let key = load(place) else { throw StoreProblem.noKey }
+        return R2Store(place: place, key: key)
     }
 }
 
@@ -155,17 +148,17 @@ struct SetupView: View {
                 canFill ? nil : ("Allow…", allowFilling))
             row(setup.claude == true, "Claude", claudeText, nil)
             row(setup.chrome == true, "Chrome extension", chromeText, setup.chrome == true ? ("Show Folder", setup.showExtension) : nil)
-            row(!model.state.sharedWith.isEmpty, "Share with my Macs", model.state.sharedWith.isEmpty ? "Use the same logins on your other Mac." : "On.",
+            row(!model.state.sharedWith.isEmpty, "Shared with my other Mac", model.state.sharedWith.isEmpty ? "Use the same logins on your other Mac." : "On.",
                 (model.state.isOn ? "Show…" : "Share", share))
-            Text("PassRat lives behind the key icon in the menu bar.").foregroundStyle(.secondary)
+            words("PassRat lives behind the key icon in the menu bar. It keeps running when you close this window.").foregroundStyle(.secondary)
         }
-        .padding(20).frame(width: 480)
+        .padding(20).frame(maxWidth: 560, alignment: .leading)
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in canFill = AXIsProcessTrusted() }
     }
 
     private var claudeText: String {
         switch setup.claude {
-        case true: return "Connected. New Claude Code sessions can use it."
+        case true: return "Connected. New Claude Code sessions can use it. Choose its projects under Agents."
         case false: return "Claude Code was not found on this Mac. Install it, then open PassRat again."
         default: return "Connecting…"
         }

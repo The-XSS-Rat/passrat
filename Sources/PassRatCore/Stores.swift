@@ -47,7 +47,7 @@ public struct R2Key: Codable, Equatable {
 }
 
 public enum StoreProblem: LocalizedError, Equatable {
-    case badAddress, noKey, refused, noBucket, unreachable, failed(Int), notArrived
+    case badAddress, noKey, refused, noBucket, unreachable, failed(Int), notArrived, keychain
     public var errorDescription: String? {
         switch self {
         case .badAddress: return "That isn't an R2 address. Copy the S3 API address from the bucket's settings page. It ends in r2.cloudflarestorage.com."
@@ -56,6 +56,7 @@ public enum StoreProblem: LocalizedError, Equatable {
         case .noBucket: return "There is no bucket with that name at that address."
         case .unreachable: return "Cloudflare R2 can't be reached right now. Changes stay on this Mac until it can."
         case .failed(let status): return "Cloudflare R2 answered with error \(status). Changes stay on this Mac for now."
+        case .keychain: return "The key could not be saved in this Mac's Keychain."
         case .notArrived: return "What came back from storage wasn't what was sent, so nothing was switched."
         }
     }

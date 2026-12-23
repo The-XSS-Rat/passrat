@@ -116,13 +116,15 @@ public enum Runner {
         }
         close(ends[0])
         let code = status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
+        // Where reading stopped, half a value could be left that no longer looks like one.
+        if output.count >= mostOutput * 4 { output.removeLast(min(output.count, 4 * (secrets.values.map(\.utf8.count).max() ?? 0))) }
         var text = hide(Array(secrets.values), in: String(decoding: output, as: UTF8.self))
         if text.count > mostOutput { text = String(text.prefix(mostOutput / 2)) + "\n[… left out …]\n" + String(text.suffix(mostOutput / 2)) }
         return Result(status: code, output: text, timedOut: timedOut)
     }
 
     /// Takes values out of text, also the way they look in base64, a web address, JSON or hex.
-    static func hide(_ values: [String], in text: String) -> String {
+    public static func hide(_ values: [String], in text: String) -> String {
         var looks: Set<String> = []
         for value in values {
             let data = Data(value.utf8), hex = data.map { String(format: "%02x", $0) }.joined()

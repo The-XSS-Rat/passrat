@@ -13,9 +13,9 @@ enum ChromeHost {
             guard let ask = try? JSONDecoder().decode(Ask.self, from: data) else { return }
             let reply: Reply
             switch ask.action {
-            case "match": reply = MCP.send(Request(action: "match", site: ask.site))
-            case "add": reply = MCP.send(Request(action: "add", site: ask.site, username: ask.username))
-            case "fill": reply = MCP.send(Request(action: "fill", site: ask.site, id: ask.id, browser: "chrome"))
+            case "match": reply = MCP.send(Request(action: "match", site: ask.site, from: "Chrome"))
+            case "add": reply = MCP.send(Request(action: "add", site: ask.site, username: ask.username, from: "Chrome"))
+            case "fill": reply = MCP.send(Request(action: "fill", site: ask.site, id: ask.id, browser: "chrome", from: "Chrome"))
             default: reply = Reply(ok: false, message: "Unknown request.")
             }
             write(reply)

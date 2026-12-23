@@ -9,5 +9,6 @@ let package = Package(
         .executableTarget(name: "PassRat", dependencies: ["PassRatCore"]),
         .executableTarget(name: "passrat-release", dependencies: ["PassRatCore"]),
         .testTarget(name: "PassRatCoreTests", dependencies: ["PassRatCore"], exclude: ["examples.json", "serial-example.json", "member-example.json"]),
+        .testTarget(name: "PassRatTests", dependencies: ["PassRat", "PassRatCore"]),
     ]
 )

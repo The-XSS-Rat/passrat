@@ -17,7 +17,7 @@ public struct Project: Codable, Equatable, Identifiable {
     func isNewer(than other: Project) -> Bool { (changedAt, changedOn) > (other.changedAt, other.changedOn) }
 
     static func isName(_ text: String) -> Bool { !text.isEmpty && text.count <= 60 && Vault.isShowable(text) && text == text.trimmingCharacters(in: .whitespaces) }
-    static func isEnvironment(_ text: String) -> Bool { text.range(of: "^[A-Za-z0-9_.-]{1,40}$", options: .regularExpression) != nil }
+    public static func isEnvironment(_ text: String) -> Bool { text.range(of: "^[A-Za-z0-9_.-]{1,40}$", options: .regularExpression) != nil }
 }
 
 /// What an agent may see about a secret. There is no value in this type.

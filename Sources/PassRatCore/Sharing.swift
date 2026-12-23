@@ -310,6 +310,13 @@ public final class Sharing {
         sync()
     }
 
+    /// Uses another key for the same bucket, after trying it.
+    public func useCloud(_ store: SyncStore) throws {
+        try lock.withLock { if let store = store as? R2Store { try store.check() }; stores[.cloud] = store }
+        sync()
+    }
+    public var place: R2Place? { lock.withLock { settings?.cloud } }
+
     /// Changes what stays on this Mac from now on. What was sent before is replaced at the next sync.
     public func setLeaveOut(_ ids: Set<String>) throws {
         try lock.withLock { guard var next = settings else { return }; next.leaveOut = ids.sorted(); try set(next) }

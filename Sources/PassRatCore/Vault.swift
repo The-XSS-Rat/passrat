@@ -417,10 +417,10 @@ public final class Vault {
     }
 
     static func isShowable(_ text: String) -> Bool {
-        text.count <= 200 && !text.unicodeScalars.contains {
-            [.control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned]
-                .contains($0.properties.generalCategory)
-        }
+        text.count <= 200 && text.unicodeScalars.allSatisfy(isPlain)
+    }
+    public static func isPlain(_ scalar: Unicode.Scalar) -> Bool {
+        ![.control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned].contains(scalar.properties.generalCategory)
     }
 
     /// The file from before vaults could be shared.

@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var item: NSStatusItem!
     private var service: Service!
     private var sharing: ShareModel!
+    private var model: AppModel!
     private let installer = Installer(app: Bundle.main.bundleURL)
     private lazy var setup = SetupModel(installer)
     private var windows: [String: NSWindow] = [:]
@@ -39,37 +40,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationDidFinishLaunching(_ note: Notification) {
         prepare()
         do {
-            service = Service(vault: try Vault.openOnThisMac(directory: Socket.folder))
-            sharing = ShareModel(try Sharing.openOnThisMac(vault: service.vault, directory: Socket.folder, openCloud: { _ in throw StoreProblem.noKey }))
+            service = Service(vault: try Vault.openOnThisMac(directory: Socket.folder), book: AgentBook(directory: Socket.folder), log: ActivityLog(directory: Socket.folder))
+            sharing = ShareModel(try Sharing.openOnThisMac(vault: service.vault, directory: Socket.folder, openCloud: R2Keychain.open))
         } catch { fail(error.localizedDescription) }
         service.showEntryBox = { [weak self] site, username in self?.entry(site, username, fromClaude: true) ?? false }
+        service.showSecretBox = { [weak self] project, environment, name, agent in self?.secretEntry(project.id, environment, name, agent) ?? false }
+        service.showAccess = { [weak self] ask in
+            // One at a time, so an agent can't keep swapping what the person is reading.
+            guard let self, self.model.access == nil else { return }
+            self.model.access = ask
+            self.open(.agents)
+        }
+        service.askToRun = { [weak self] ask in self?.askToRun(ask) ?? .deny }
+        model = AppModel(service)
+        model.addLogin = { [weak self] in self?.addLogin() }
+        model.addSecret = { [weak self] in self?.secretEntry($0, $1, $2, nil) }
+        model.reveal = { [weak self] title, value in
+            guard let self else { return }
+            self.windows["value"]?.close()
+            self.show("value", "PassRat", secret: true, RevealView(title: title, value: value, close: self.closer("value")))
+        }
+        dropAllowancesWhenAway()
         let service = self.service!
         guard Socket.serve({ [requests] request in requests.during { service.handle(request) } }) else { fail("PassRat is already running, or its folder can't be used.") }
 
         // Without an Edit menu, paste does not work in the entry box.
-        let edit = NSMenu(title: "Edit")
-        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        let main = NSMenu(), holder = NSMenuItem()
-        main.addItem(NSMenuItem())
-        main.addItem(holder)
-        holder.submenu = edit
+        let main = NSMenu()
+        func holder(_ title: String, _ items: [(String, Selector, String)]) {
+            let menu = NSMenu(title: title), place = NSMenuItem()
+            for (name, action, key) in items { menu.addItem(withTitle: name, action: action, keyEquivalent: key) }
+            place.submenu = menu
+            main.addItem(place)
+        }
+        holder("PassRat", [("Hide PassRat", #selector(NSApplication.hide(_:)), "h"), ("Quit PassRat", #selector(NSApplication.terminate(_:)), "q")])
+        holder("Edit", [("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")])
+        holder("Window", [("Close", #selector(NSWindow.performClose(_:)), "w"), ("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")])
         NSApp.mainMenu = main
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "key.fill", accessibilityDescription: "PassRat")
         let menu = NSMenu()
+        add(menu, "Open PassRat…", #selector(showMain))
         add(menu, "Add Login…", #selector(addLogin))
-        add(menu, "Logins…", #selector(showList))
+        add(menu, "Import…", #selector(showImport))
         menu.addItem(.separator())
         add(menu, "Allow Page Filling…", #selector(allowFilling))
         add(menu, "Setup…", #selector(showSetup))
-        menu.addItem(.separator())
         add(menu, "Share With My Macs", #selector(shareNow))
-        add(menu, "Save Backup…", #selector(backup))
-        add(menu, "Restore Backup…", #selector(restore))
         menu.addItem(.separator())
         menu.addItem(versionItem)
         menu.delegate = self
@@ -78,9 +95,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         service.vault.changed = { [weak self] in
             DispatchQueue.main.async { NotificationCenter.default.post(name: .vaultChanged, object: nil) }
-            self?.sharing.sync()
+            guard let self else { return }
+            let ids = Set(self.service.vault.projects.flatMap { self.service.vault.secrets(project: $0.id) }.map(\.id))
+            self.service.allowances.drop { key, _ in !ids.isSuperset(of: key.secrets) }
+            self.sharing.sync()
         }
-        sharing.wantsAttention = { [weak self] in self?.showSharing() }
+        sharing.wantsAttention = { [weak self] in self?.open(.storage) }
         sharing.sync()
         setup.run()
         // Shown once for each version, because that is when something may need a click.
@@ -90,14 +110,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             showSetup()
         } else if UserDefaults.standard.bool(forKey: "couldFill"), !AXIsProcessTrusted() { showSetup() }
         UserDefaults.standard.removeObject(forKey: "couldFill")
+        if UserDefaults.standard.bool(forKey: "reopen") { open(nil, inFront: false) }
+        UserDefaults.standard.removeObject(forKey: "reopen")
 
         updater?.isBusy = { [weak self] in
             guard let self else { return true }
-            return !self.windows.isEmpty || self.requests.value > 0 || self.sharing.busy || self.sharing.state.looking
+            // The main window can stay open all day. It only counts while someone is using it.
+            let main = self.windows["main"], inUse = main != nil && (NSApp.isActive || main?.attachedSheet != nil)
+            return inUse || self.windows.contains { $0.key != "main" } || self.requests.value > 0 || self.sharing.busy || self.sharing.state.looking
         }
         updater?.folders = { [weak self] in
             Array(Set([ShareModel.usual?.path, self?.sharing.state.folder].compactMap { $0 })).map { URL(fileURLWithPath: $0) }
         }
+        updater?.leaving = { [weak self] in if self?.windows["main"] != nil { UserDefaults.standard.set(true, forKey: "reopen") } }
         updater?.tell = { [weak self] title, text in
             guard let self else { return }
             self.show("update", "PassRat", secret: false, NoticeView(title: title, text: text, close: self.closer("update")))
@@ -139,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         for old in installer.olderCopies { try? FileManager.default.trashItem(at: old, resultingItemURL: nil) }
     }
 
-    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { showList(); return true }
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { showMain(); return true }
 
     private func add(_ menu: NSMenu, _ title: String, _ action: Selector) {
         menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
@@ -156,9 +181,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Returns false when a window of this kind is already open.
     @discardableResult
-    private func show<V: View>(_ name: String, _ title: String, secret: Bool, _ view: V) -> Bool {
-        NSApp.activate(ignoringOtherApps: true)
-        if let window = windows[name] { window.makeKeyAndOrderFront(nil); return false }
+    private func show<V: View>(_ name: String, _ title: String, secret: Bool, inFront: Bool = true, _ view: V) -> Bool {
+        if inFront { NSApp.activate(ignoringOtherApps: true) }
+        if let window = windows[name] { window.deminiaturize(nil); window.makeKeyAndOrderFront(nil); return false }
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.title = title
         window.identifier = NSUserInterfaceItemIdentifier(name)
@@ -167,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if secret { window.sharingType = .none } // left out of screenshots and screen sharing
         window.center()
         windows[name] = window
-        window.makeKeyAndOrderFront(nil)
+        if inFront { window.makeKeyAndOrderFront(nil) } else { window.orderFront(nil) }
         return true
     }
 
@@ -175,6 +200,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let window = note.object as? NSWindow, let name = window.identifier?.rawValue else { return }
         windows[name] = nil
         window.contentViewController = nil
+        if name == "main" { NSApp.setActivationPolicy(.accessory) }
+        if name == "run" { answerRun?(.deny) }
     }
 
     private func closer(_ name: String) -> () -> Void { { [weak self] in self?.windows[name]?.close() } }
@@ -186,21 +213,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func addLogin() { entry("", "", fromClaude: false) }
-    @objc private func showList() {
-        show("list", "PassRat", secret: false, ListView(vault: service.vault, add: { [weak self] in self?.addLogin() }))
+    @discardableResult
+    private func secretEntry(_ project: String, _ environment: String, _ name: String, _ agent: String?) -> Bool {
+        show("entry", agent == nil ? "Add a secret" : "\(agent!) asks for a secret", secret: true,
+             SecretView(vault: service.vault, agent: agent, close: closer("entry"), project: project, environment: environment, name: name))
     }
-    private func showSharing() { show("share", "Share with my Macs", secret: false, SharingView(model: sharing)) }
+
+    // MARK: The main window
+
+    private func open(_ section: Section?, inFront: Bool = true) {
+        if let section { model.section = section }
+        model.reload()
+        // In the Dock only while this window is open.
+        NSApp.setActivationPolicy(.regular)
+        show("main", "PassRat", secret: false, inFront: inFront,
+             MainView(model: model, share: sharing, setup: setup, allowFilling: { [weak self] in self?.allowFilling() }))
+    }
+    @objc private func showMain() { open(nil) }
+    @objc private func showImport() { open(.importing) }
+    @objc private func showSetup() { open(.setup) }
     /// One click: starts right away when iCloud Drive is on.
     @objc private func shareNow() {
         if !sharing.state.isOn, let folder = ShareModel.usual { sharing.share(in: folder) }
-        showSharing()
+        open(.storage)
     }
-    @objc private func showSetup() {
-        show("setup", "PassRat setup", secret: false, SetupView(model: sharing, setup: setup, allowFilling: { [weak self] in self?.allowFilling() },
-                                                                share: { [weak self] in self?.shareNow() }))
+
+    // MARK: Commands from agents
+
+    private var answerRun: ((RunAnswer) -> Void)?
+
+    /// Called on the agent's own thread. Waits at most two minutes.
+    private func askToRun(_ ask: RunAsk) -> RunAnswer {
+        let done = DispatchSemaphore(value: 0)
+        var given: RunAnswer?
+        DispatchQueue.main.async { [self] in
+            answerRun = { [self] answer in
+                guard given == nil else { return }
+                given = answer
+                answerRun = nil
+                windows["run"]?.close()
+                done.signal()
+            }
+            show("run", "PassRat", secret: false, RunView(ask: ask) { [weak self] in self?.answerRun?($0) })
+        }
+        if done.wait(timeout: .now() + 120) == .timedOut { DispatchQueue.main.async { [self] in answerRun?(.tooLate) }; done.wait() }
+        return DispatchQueue.main.sync { given ?? .deny }
     }
-    @objc private func backup() { show("backup", "Save a backup", secret: true, BackupView(vault: service.vault, restoring: false, close: closer("backup"))) }
-    @objc private func restore() { show("restore", "Restore a backup", secret: true, BackupView(vault: service.vault, restoring: true, close: closer("restore"))) }
+
+    private func dropAllowancesWhenAway() {
+        let drop: (Notification) -> Void = { [weak self] _ in self?.service.allowances.drop() }
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main, using: drop)
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main, using: drop)
+        }
+    }
 
     @objc private func allowFilling() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary

@@ -1,0 +1,135 @@
+import AppKit
+import CryptoKit
+import LocalAuthentication
+import SwiftUI
+import XCTest
+@testable import PassRat
+@testable import PassRatCore
+
+private struct SoftKey: VaultKey {
+    let key = P256.KeyAgreement.PrivateKey()
+    var publicKey: P256.KeyAgreement.PublicKey { key.publicKey }
+    func open(encapsulatedKey: Data, ciphertext: Data, binding: Data, context: LAContext) throws -> Data {
+        var r = try HPKE.Recipient(privateKey: key, ciphersuite: Scheme.suite, info: Scheme.info, encapsulatedKey: encapsulatedKey)
+        return try r.open(ciphertext, authenticating: binding)
+    }
+}
+
+/// The app's parts with a made-up vault in a temporary folder. No window is ever put on screen.
+final class AppTests: XCTestCase {
+    var dir: URL!, service: Service!, project: Project!
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        service = Service(vault: try Vault(directory: dir, key: SoftKey(), name: "Test Mac"), book: AgentBook(directory: dir), log: ActivityLog(directory: dir))
+        project = try service.vault.addProject(name: "Backend")
+        try service.vault.saveSecrets([.init(name: "API_KEY", value: "made-up-value"), .init(name: "DB_URL", value: "made-up-url")], project: project.id, environment: "dev")
+        try service.vault.saveSecrets([.init(name: "API_KEY", value: "made-up-prod")], project: project.id, environment: "prod")
+        try service.vault.save([.init(site: "https://mail.example", username: "rat@example.com", password: "pw-1"), .init(site: "https://bank.example", username: "rat", password: "pw-2")])
+    }
+    override func tearDown() { try? FileManager.default.removeItem(at: dir) }
+
+    func run(_ words: [String], _ names: [String] = ["API_KEY"], environment: String = "dev", token: String? = nil) -> Reply {
+        service.handle(Request(action: "run", token: token, project: "backend", environment: environment, names: names, command: words, folder: dir.path, path: "/usr/bin:/bin"))
+    }
+
+    func testAgentOnlyGetsWhatIsAllowed() throws {
+        var asked = 0, answer = RunAnswer.once
+        service.askToRun = { ask in asked += 1; XCTAssertEqual(ask.names, ["API_KEY"]); return answer }
+        // Nothing before access, and the same words for a project that doesn't exist.
+        let refused = run(["echo", "x"])
+        XCTAssertFalse(refused.ok); XCTAssertEqual(asked, 0)
+        XCTAssertEqual(service.handle(Request(action: "secrets", project: "nope", environment: "dev")).message, service.handle(Request(action: "secrets", project: "Backend", environment: "dev")).message)
+        XCTAssertFalse(service.handle(Request(action: "projects")).message.contains("Backend"))
+
+        try service.book.setGrant(agent: Agent.claude, project: project.id, environments: ["dev"])
+        XCTAssertEqual(service.handle(Request(action: "secrets", project: "Backend", environment: "dev")).message, "Backend, dev:\n- API_KEY\n- DB_URL")
+        XCTAssertFalse(run(["echo"], environment: "prod").ok)
+        let done = run(["sh", "-c", "echo got $API_KEY; test \"$API_KEY\" = made-up-value && echo right; echo db=$DB_URL"])
+        XCTAssertEqual(done.message, "Exit code 0.\n\ngot [hidden]\nright\ndb=\n"); XCTAssertEqual(asked, 1)
+        XCTAssertFalse(run(["echo"], []).ok); XCTAssertFalse(run(["echo"], ["NOPE"]).ok); XCTAssertEqual(asked, 1)
+        answer = .deny
+        XCTAssertFalse(run(["touch", "ran"]).ok); XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("ran").path))
+
+        // One hour: the same command only, until something changes.
+        answer = .hour; asked = 0
+        _ = run(["true"]); _ = run(["true"]); XCTAssertEqual(asked, 1)
+        _ = run(["true", "x"]); XCTAssertEqual(asked, 2)
+        try service.vault.saveSecrets([.init(name: "API_KEY", value: "second-value")], project: project.id, environment: "dev")
+        _ = run(["true"]); XCTAssertEqual(asked, 3)
+        service.allowances.drop(); _ = run(["true"]); XCTAssertEqual(asked, 4)
+        // Taking access away works right away, also through the window's model.
+        let model = AppModel(service)
+        try service.book.setGrant(agent: Agent.claude, project: project.id, environments: [])
+        XCTAssertFalse(run(["true"]).ok); XCTAssertTrue(service.allowances.all.isEmpty); _ = model
+        // Taken away while the approval is open.
+        try service.book.setGrant(agent: Agent.claude, project: project.id, environments: ["dev"])
+        service.askToRun = { _ in try! self.service.book.setGrant(agent: Agent.claude, project: self.project.id, environments: []); return .once }
+        XCTAssertFalse(run(["touch", "ran"]).ok); XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("ran").path))
+
+        let log = String(decoding: try Data(contentsOf: dir.appendingPathComponent("activity.json")), as: UTF8.self)
+        XCTAssertTrue(log.contains("API_KEY")); for value in ["made-up-value", "second-value"] { XCTAssertFalse(log.contains(value)) }
+    }
+
+    func testOtherAgentsAreSeparate() throws {
+        let (agent, token) = try service.book.add(name: "Helper")
+        XCTAssertFalse(service.handle(Request(action: "list", token: token)).ok)
+        XCTAssertFalse(service.handle(Request(action: "list", token: "wrong")).ok)
+        XCTAssertTrue(service.handle(Request(action: "list")).ok)
+        try service.book.setLogins(agent: agent.id, true)
+        XCTAssertEqual(service.handle(Request(action: "list", token: token)).logins?.count, 2)
+        try service.book.setGrant(agent: agent.id, project: project.id, environments: ["prod"])
+        XCTAssertTrue(service.handle(Request(action: "projects", token: token)).message.contains("Backend: prod"))
+        XCTAssertFalse(service.handle(Request(action: "projects")).message.contains("Backend"))
+        try service.book.remove(id: agent.id)
+        XCTAssertFalse(service.handle(Request(action: "projects", token: token)).ok)
+    }
+
+    func testKeychain() throws {
+        let place = R2Place(endpoint: URL(string: "https://test.invalid")!, bucket: "made-up-\(UUID().uuidString)")
+        defer { R2Keychain.delete(place) }
+        XCTAssertNil(R2Keychain.load(place))
+        try R2Keychain.save(R2Key(id: "a", secret: "b"), for: place); try R2Keychain.save(R2Key(id: "a", secret: "c"), for: place)
+        XCTAssertEqual(R2Keychain.load(place), R2Key(id: "a", secret: "c"))
+        R2Keychain.delete(place); XCTAssertNil(R2Keychain.load(place))
+    }
+
+    /// Draws every page. With PASSRAT_PICTURES=folder the pictures are kept, to look at.
+    func testPagesDraw() throws {
+        _ = NSApplication.shared
+        let model = AppModel(service), share = ShareModel(Sharing(vault: service.vault, directory: dir, syncKey: P256.KeyAgreement.PrivateKey()))
+        let setup = SetupModel(Installer(app: dir.appendingPathComponent("PassRat.app"), home: dir))
+        try service.book.setGrant(agent: Agent.claude, project: project.id, environments: ["dev"])
+        _ = try service.book.add(name: "Deploy helper")
+        service.log.add(Activity(agent: "Claude", what: "Ran with API_KEY: /usr/bin/curl https://api.example", project: "Backend", environment: "dev", ok: true))
+        model.reload()
+        for section in Section.allCases {
+            if section == .agents { model.access = AccessAsk(agentID: Agent.claude, agent: "Claude", project: "Backend", environment: "prod", reason: "Check the live API") }
+            model.section = section
+            try draw(section.rawValue, MainView(model: model, share: share, setup: setup, allowFilling: {}), NSSize(width: 900, height: 600))
+        }
+        let command = try Command(["sh", "-c", "curl -H \"Authorization: Bearer $API_KEY\" https://api.example/v1/users"], folder: dir.path, path: "/bin")
+        try draw("Run", RunView(ask: RunAsk(agent: "Claude", project: "Backend", environment: "dev", names: ["API_KEY"], command: command, seconds: 120)) { _ in })
+        try draw("Secret", SecretView(vault: service.vault, agent: "Claude", close: {}, project: project.id, environment: "dev", name: "NEW_KEY"))
+        try draw("Entry", EntryView(vault: service.vault, fromClaude: true, close: {}, site: "https://mail.example", username: "rat"))
+        try draw("Reveal", RevealView(title: "API_KEY from Backend, dev", value: "made-up-value", close: {}))
+        try draw("MoveToR2", MoveToCloudView(model: share, app: model, close: {}))
+        try draw("MoveOut", MoveFromCloudView(model: share, close: {}))
+    }
+
+    private func draw<V: View>(_ name: String, _ view: V, _ size: NSSize? = nil) throws {
+        let host = NSHostingController(rootView: view), window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        window.setContentSize(size ?? host.view.fittingSize)
+        for _ in 0..<6 { window.layoutIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        let content = window.contentView!
+        let picture = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+        content.cacheDisplay(in: content.bounds, to: picture)
+        XCTAssertGreaterThan(content.bounds.height, 80, name)
+        if let folder = ProcessInfo.processInfo.environment["PASSRAT_PICTURES"] {
+            try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+        }
+        window.close()
+    }
+}

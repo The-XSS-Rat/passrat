@@ -4,18 +4,46 @@ import PassRatCore
 
 /// What Claude can ask for. Replies are fixed sentences plus site names and usernames:
 /// nothing here puts a password, or an error made from one, into a reply.
-struct Request: Codable { var action: String; var site: String?; var username: String?; var id: String?; var browser: String? }
+struct Request: Codable {
+    var action: String; var site: String?; var username: String?; var id: String?; var browser: String?
+    /// Who asks: an agent's token, or "Chrome" for the extension. Nothing means Claude's own connection.
+    var token: String?; var from: String?
+    var project: String?; var environment: String?; var name: String?; var names: [String]?
+    var command: [String]?; var folder: String?; var path: String?; var seconds: Int?; var reason: String?
+}
 /// `message` is written for Claude. `code` is for the Chrome extension, which has its own wording for the person.
 struct Reply: Codable { var ok: Bool; var message: String; var logins: [Login]?; var code: String? }
 
 final class Service {
     let vault: Vault
     var showEntryBox: ((_ site: String, _ username: String) -> Bool)?
+    var showSecretBox: ((_ project: Project, _ environment: String, _ name: String, _ agent: String) -> Bool)?
+    var showAccess: ((AccessAsk) -> Void)?
+    /// Shows a command for approval and waits for the answer.
+    var askToRun: ((RunAsk) -> RunAnswer)?
+    let book: AgentBook
+    let log: ActivityLog
+    let allowances = Allowances()
     private let filling = NSLock()
+    let asking = NSLock()
 
-    init(vault: Vault) { self.vault = vault }
+    init(vault: Vault, book: AgentBook, log: ActivityLog) { self.vault = vault; self.book = book; self.log = log }
 
     func handle(_ request: Request) -> Reply {
+        guard let agent = book.agent(token: request.token) else {
+            return Reply(ok: false, message: "PassRat doesn't know this agent. It may have been removed. The person can add it again in PassRat, under Agents.")
+        }
+        let isLogin = ["match", "list", "add", "fill"].contains(request.action)
+        guard agent.logins || !isLogin else { return Reply(ok: false, message: "This agent may not use logins. The person can allow it in PassRat, under Agents.") }
+        if !isLogin { return handleProjects(request, agent) }
+        let reply = handleLogins(request)
+        if request.action == "fill" {
+            log.add(Activity(agent: request.from ?? agent.name, what: "Fill \(vault.login(id: request.id ?? "").map { "\($0.username) on \($0.site)" } ?? "a login")\(reply.ok ? "" : " (not filled)")", ok: reply.ok))
+        }
+        return reply
+    }
+
+    private func handleLogins(_ request: Request) -> Reply {
         switch request.action {
         case "match": // the Chrome extension, for the page the person is on
             guard let site = Origin.normalize(request.site ?? "") else { return Reply(ok: false, message: PassRatError.badSite.localizedDescription, code: "badSite") }
