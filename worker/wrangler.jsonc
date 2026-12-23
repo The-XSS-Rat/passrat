@@ -1,0 +1,14 @@
+{
+  "name": "passrat",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  // The same private bucket PassRat uses. Put its name here.
+  "r2_buckets": [{ "binding": "VAULT", "bucket_name": "my-passrat-bucket" }],
+  "durable_objects": { "bindings": [{ "name": "ONCE", "class_name": "Once" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Once"] }],
+  "ratelimits": [{ "name": "LIMIT", "namespace_id": "7277", "simple": { "limit": 60, "period": 60 } }],
+  "triggers": { "crons": ["17 3 * * *"] }
+}
