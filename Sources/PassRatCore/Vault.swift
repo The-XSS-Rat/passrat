@@ -117,8 +117,9 @@ public final class Vault {
     /// joining both lists and dropping what either side retired, so the order and timing don't matter,
     /// and two passwords saved at the same time on two Macs both survive.
     struct File: Codable, Equatable {
-        var version = 3; var mac: String; var macs: [Mac] = []; var logins: [SealedLogin] = []; var retired: Set<String> = []
+        var version = 4; var mac: String; var macs: [Mac] = []; var logins: [SealedLogin] = []; var retired: Set<String> = []
         var projects: [Project] = []; var secrets: [SealedSecret] = []; var people: [Person] = []
+        var files: [SealedFile] = []
         /// Ids of what someone could open who no longer may. Replacing a value gives it a new id, which clears it here.
         var exposed: Set<String> = []
 
@@ -127,9 +128,13 @@ public final class Vault {
             logins.removeAll { retired.contains($0.id) }
             projects.removeAll { retired.contains($0.id) }
             secrets.removeAll { retired.contains($0.id) || retired.contains($0.project) }
+            // Their ids too, so the content, which is kept apart, is deleted everywhere.
+            retired.formUnion(files.filter { retired.contains($0.project) }.map(\.id))
+            files.removeAll { retired.contains($0.id) }
             exposed.formUnion(Self.tidy(&logins, people, retired))
             exposed.formUnion(Self.tidy(&secrets, people, retired))
-            exposed.formIntersection(logins.map(\.id) + secrets.map(\.id))
+            exposed.formUnion(Self.tidy(&files, people, retired))
+            exposed.formIntersection(logins.map(\.id) + secrets.map(\.id) + files.map(\.id))
         }
 
         /// What someone may no longer open isn't kept for them either, also when another Mac still sends it.
@@ -146,6 +151,8 @@ public final class Vault {
     private struct SecondFile: Codable { let mac: String; let macs: [Mac]; let logins: [SealedLogin]; let retired: Set<String> }
 
     private let fileURL: URL
+    /// The encrypted content of saved files, one for each.
+    let filesFolder: URL
     private let key: VaultKey
     let name: String
     private var file: File
@@ -155,14 +162,15 @@ public final class Vault {
 
     public init(directory: URL, key: VaultKey, name: String = Host.current().localizedName ?? "This Mac") throws {
         fileURL = directory.appendingPathComponent("vault.json")
+        filesFolder = directory.appendingPathComponent("files")
         self.key = key
         self.name = Self.isShowable(name) ? name : "Mac"
-        let (found, isNew) = try Self.read(fileURL)
+        let (found, version) = try Self.read(fileURL)
         file = found
         // This Mac's id has to stay the same from the start.
-        if isNew {
+        if version != found.version {
             // Older versions of PassRat can't read the new file, so the old one stays next to it.
-            let old = directory.appendingPathComponent("vault-before-0.6.json")
+            let old = directory.appendingPathComponent(version == 3 ? "vault-before-0.7.json" : "vault-before-0.6.json")
             if FileManager.default.fileExists(atPath: fileURL.path), !FileManager.default.fileExists(atPath: old.path) {
                 try Self.writePrivate(Data(contentsOf: fileURL), to: old)
             }
@@ -178,7 +186,7 @@ public final class Vault {
         let keyURL = directory.appendingPathComponent("key.bin")
         if !fm.fileExists(atPath: keyURL.path) {
             let file = try read(directory.appendingPathComponent("vault.json")).file
-            guard file.logins.isEmpty && file.secrets.isEmpty else { throw PassRatError.keyMissing }
+            guard file.logins.isEmpty && file.secrets.isEmpty && file.files.isEmpty else { throw PassRatError.keyMissing }
             try writePrivate(EnclaveKey.create(), to: keyURL)
         }
         return try Vault(directory: directory, key: EnclaveKey(blob: Data(contentsOf: keyURL)))
@@ -260,13 +268,14 @@ public final class Vault {
         var name: String?
         var people: [Person]?
         var exposed: Set<String>?
+        var files: [SealedFile]?
         /// Only in what a person gets: "member", the version of this format, and the owner's Macs.
         var kind: String?; var format: Int?; var owners: [Owner]?
         /// Where that Mac keeps its sync files, and when it wrote this one.
         var home: Sharing.Home?; var at: Date?
     }
 
-    var shared: Shared { lock.withLock { Shared(logins: file.logins, retired: file.retired, projects: file.projects, secrets: file.secrets, people: file.people, exposed: file.exposed) } }
+    var shared: Shared { lock.withLock { Shared(logins: file.logins, retired: file.retired, projects: file.projects, secrets: file.secrets, people: file.people, exposed: file.exposed, files: file.files) } }
 
     /// The current contents, for the parts of the vault in other files.
     var contents: File { lock.withLock { file } }
@@ -284,15 +293,18 @@ public final class Vault {
         while true {
             let start = lock.withLock { file }
             let logins = try openAll(start.logins, start.mac, except: done, context), secrets = try openAll(start.secrets, start.mac, except: done, context)
-            if logins.isEmpty && secrets.isEmpty && macs.allSatisfy(start.macs.contains) { return }
+            let files = try openAll(start.files, start.mac, except: done, context)
+            if logins.isEmpty && secrets.isEmpty && files.isEmpty && macs.allSatisfy(start.macs.contains) { return }
             try change { next in
                 next.macs.removeAll { old in macs.contains { $0.id == old.id } }
                 next.macs += macs
                 try Self.share(logins, in: &next.logins, with: macs)
                 try Self.share(secrets, in: &next.secrets, with: macs)
+                try Self.share(files, in: &next.files, with: macs)
             }
             done.formUnion(logins.keys)
             done.formUnion(secrets.keys)
+            done.formUnion(files.keys)
         }
     }
 
@@ -325,6 +337,7 @@ public final class Vault {
             next.retired.formUnion(other.retired)
             Self.join(other.logins, into: &next.logins)
             Self.join(other.secrets ?? [], into: &next.secrets)
+            Self.join(other.files ?? [], into: &next.files)
             for project in other.projects ?? [] where project.isValid {
                 if let index = next.projects.firstIndex(where: { $0.id == project.id }) {
                     if project.isNewer(than: next.projects[index]) { next.projects[index] = project }
@@ -377,6 +390,8 @@ public final class Vault {
             for index in next.logins.indices { next.logins[index].seals = next.logins[index].seals.filter { $0.key == next.mac } }
             next.secrets.removeAll { $0.seals[next.mac] == nil }
             for index in next.secrets.indices { next.secrets[index].seals = next.secrets[index].seals.filter { $0.key == next.mac } }
+            next.files.removeAll { $0.seals[next.mac] == nil }
+            for index in next.files.indices { next.files[index].seals = next.files[index].seals.filter { $0.key == next.mac } }
         }
     }
 
@@ -410,7 +425,9 @@ public final class Vault {
             try edit(&next)
             guard next != file || zip(next.macs, file.macs).contains(where: { $0.name != $1.name }) else { return false }
             try Self.writePrivate(try JSONEncoder().encode(next), to: fileURL)
+            let gone = Set(file.files.map(\.id)).subtracting(next.files.map(\.id))
             file = next
+            for id in gone { try? FileManager.default.removeItem(at: contentURL(id)) }
             return true
         }
         if wrote { changed?() }
@@ -429,8 +446,8 @@ public final class Vault {
         let logins: [Item]
     }
 
-    private static func read(_ url: URL) throws -> (file: File, isNew: Bool) {
-        guard FileManager.default.fileExists(atPath: url.path) else { return (File(mac: UUID().uuidString.lowercased()), true) }
+    private static func read(_ url: URL) throws -> (file: File, version: Int) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return (File(mac: UUID().uuidString.lowercased()), 0) }
         do {
             let data = try Data(contentsOf: url)
             struct Version: Codable { let version: Int }
@@ -441,11 +458,15 @@ public final class Vault {
                     SealedLogin(id: $0.id, site: $0.site, username: $0.username, savedOn: Host.current().localizedName ?? "Mac", savedAt: Date(),
                                 seals: [file.mac: Seal(encapsulatedKey: $0.encapsulatedKey, ciphertext: $0.ciphertext)])
                 }
-                return (file, true)
+                return (file, 1)
             case 2:
                 let old = try JSONDecoder().decode(SecondFile.self, from: data)
-                return (File(mac: old.mac, macs: old.macs, logins: old.logins, retired: old.retired), true)
-            case 3: return (try JSONDecoder().decode(File.self, from: data), false)
+                return (File(mac: old.mac, macs: old.macs, logins: old.logins, retired: old.retired), 2)
+            case 3: // from before files
+                guard var all = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw CocoaError(.fileReadCorruptFile) }
+                all["files"] = [Any](); all["version"] = 4
+                return (try JSONDecoder().decode(File.self, from: JSONSerialization.data(withJSONObject: all)), 3)
+            case 4: return (try JSONDecoder().decode(File.self, from: data), 4)
             default: throw PassRatError.vaultDamaged("It was made by another version.")
             }
         } catch let error as PassRatError { throw error } catch {

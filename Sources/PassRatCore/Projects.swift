@@ -107,6 +107,7 @@ extension Vault {
     public func deleteProject(id: String) throws {
         try change { next in
             retire(&next, \.secrets) { $0.project == id }
+            retire(&next, \.files) { $0.project == id }
             if next.projects.contains(where: { $0.id == id }) { next.retired.insert(id) }
             next.dropRetired()
         }

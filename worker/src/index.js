@@ -75,6 +75,8 @@ async function member(request, env) {
   return { device: found.device, owner: serial.owner };
 }
 
+// Saved files are never listed. Their random id is only in the encrypted list of who may open them, and so is their key.
+const SAVED = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.passrat-file$/;
 const mayRead = (who, name) => name === `${who.owner}.passrat-mac` || (name.endsWith(`_${who.device}.passrat-sync`) && UUID.test(name.slice(0, 36)) && name.length === 86);
 
 async function* list(env, prefix) {
@@ -94,7 +96,7 @@ async function files(request, env, name) {
     for await (const file of list(env, "")) if (mayRead(who, file.name)) mine.push(file);
     return json({ files: mine });
   }
-  if (!mayRead(who, name)) return fail("not_found", 404);
+  if (!mayRead(who, name) && !SAVED.test(name)) return fail("not_found", 404);
   const file = await env.VAULT.get(FOLDER + name);
   if (!file) return fail("not_found", 404);
   if (request.headers.get("If-None-Match") === file.httpEtag) { await file.body.cancel(); return new Response(null, { status: 304, headers: { ...SAFE, ETag: file.httpEtag } }); }

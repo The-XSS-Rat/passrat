@@ -1,6 +1,7 @@
 // Runs the Worker on this Mac with made-up data. Set BROWSER and PLAYWRIGHT to also open a link in a real browser.
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID, webcrypto } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { after, before, test } from "node:test";
 import { createTestHarness } from "wrangler";
@@ -42,6 +43,11 @@ test("a browser opens text and a file", { skip: !process.env.BROWSER }, async ()
     await tab.goto("about:blank"); await tab.goto(file.address); await tab.click("#open"); await tab.waitForSelector("#save:not([hidden])");
     const [download] = await Promise.all([tab.waitForEvent("download"), tab.click("#save")]);
     assert.equal(download.suggestedFilename(), "notes.txt");
+    // One made by PassRat itself.
+    const made = JSON.parse(await readFile(new URL("link-example.json", import.meta.url)));
+    await put(`link-${made.id}.json`, { expires: soon() }); await put(`link-${made.id}.bin`, Buffer.from(made.file, "base64"));
+    await tab.goto("about:blank"); await tab.goto(new URL(`/l/${made.id}#${made.key}`, url).href); await tab.click("#open"); await tab.waitForSelector("#value:not([hidden])");
+    assert.equal(await tab.textContent("#value"), made.value);
     const key = text.address.split("#")[1]; assert.ok(!sent.some((address) => address.includes(key) && !address.includes("#")), "the key is never sent");
   } finally { await browser.close(); }
 });
@@ -78,6 +84,11 @@ test("a PC reads only its own files, until it is cut off", async () => {
   const list = (await (await ask("GET", "/v1/files", { token })).json()).files;
   assert.deepEqual(list.map((f) => f.name).sort(), [`${owner}.passrat-mac`, `${owner}_${device}.passrat-sync`, `${mac}_${device}.passrat-sync`].sort());
   for (const name of [`${owner}_${other}.passrat-sync`, `${mac}.passrat-mac`, `serial-${id}.json`, `x_${device}.passrat-sync`, `..%2f${owner}.passrat-mac`]) assert.equal((await ask("GET", "/v1/files/" + name, { token })).status, 404, name);
+  const saved = `${randomUUID()}.passrat-file`;
+  await put(saved, "sealed");
+  assert.equal(await (await ask("GET", "/v1/files/" + saved, { token })).text(), "sealed", "a saved file, for who knows its id");
+  assert.ok(!(await (await ask("GET", "/v1/files", { token })).text()).includes("passrat-file"), "but it isn't listed");
+  assert.equal((await ask("GET", "/v1/files/" + saved)).status, 401);
   const mine = await ask("GET", `/v1/files/${owner}_${device}.passrat-sync`, { token });
   assert.equal(await mine.text(), `${owner}_${device}.passrat-sync`);
   assert.equal(mine.headers.get("etag"), list.find((f) => f.name.startsWith(owner + "_")).tag);

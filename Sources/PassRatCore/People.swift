@@ -10,7 +10,7 @@ public struct Person: Codable, Equatable, Identifiable {
     public internal(set) var name: String
     let publicKey: Data
     let syncKey: Data
-    /// Whole projects by id, single secrets as `project/environment/name`, and logins as `login/site/username`.
+    /// Whole projects by id, single secrets as `project/environment/name`, files as `project//id`, and logins as `login/site/username`.
     public internal(set) var shared: Set<String>
     var changedAt: Date
     var changedOn: String
@@ -31,7 +31,7 @@ extension Vault {
 
     /// How many shared items this person should be able to open but can't yet, because another Mac saved them
     /// before it knew about this person.
-    public func waiting(for person: Person) -> Int { lacking(contents.secrets, person) + lacking(contents.logins, person) }
+    public func waiting(for person: Person) -> Int { lacking(contents.secrets, person) + lacking(contents.logins, person) + lacking(contents.files, person) }
     private func lacking<T: Sealed>(_ items: [T], _ person: Person) -> Int { items.filter { person.mayOpen($0) && $0.seals[person.id] == nil }.count }
 
     func setPerson(id: String, name: String, publicKey: Data, syncKey: Data, shared: Set<String>, context: LAContext) throws {
@@ -51,10 +51,11 @@ extension Vault {
             let start = contents
             for item in todo(start.secrets, start.mac) where values[item.id] == nil { values[item.id] = try open(item, start.mac, context) }
             for item in todo(start.logins, start.mac) where values[item.id] == nil { values[item.id] = try open(item, start.mac, context) }
+            for item in todo(start.files, start.mac) where values[item.id] == nil { values[item.id] = try open(item, start.mac, context) }
             var missed = false
             try change { next in
                 // Something was saved while the owner was approving: once more.
-                missed = (todo(next.secrets, next.mac).map(\.id) + todo(next.logins, next.mac).map(\.id)).contains { values[$0] == nil }
+                missed = (todo(next.secrets, next.mac).map(\.id) + todo(next.logins, next.mac).map(\.id) + todo(next.files, next.mac).map(\.id)).contains { values[$0] == nil }
                 if missed { return }
                 guard !next.retired.contains(id) else { throw PassRatError.notPaired }
                 let before = next.people.first { $0.id == id }?.changedAt ?? .distantPast
@@ -64,6 +65,7 @@ extension Vault {
                 next.dropRetired()
                 try give(&next.secrets)
                 try give(&next.logins)
+                try give(&next.files)
             }
             if !missed { return }
         }
@@ -87,15 +89,15 @@ extension Vault {
                 return item
             }
         }
-        let secrets = only(all.secrets ?? [])
+        let secrets = only(all.secrets ?? []), files = only(all.files ?? [])
         let projects = (all.projects ?? []).compactMap { project -> Project? in
             if person.shared.contains(project.id) { return project }
             // With single secrets, only the environments those are in.
             var project = project
             project.environments = Set(secrets.filter { $0.project == project.id }.map(\.environment)).sorted()
-            return project.environments.isEmpty ? nil : project
+            return project.environments.isEmpty && !files.contains { $0.project == project.id } ? nil : project
         }
-        return Shared(logins: only(all.logins), retired: [], projects: projects, secrets: secrets, kind: "member", format: 1,
+        return Shared(logins: only(all.logins), retired: [], projects: projects, secrets: secrets, files: files, kind: "member", format: 1,
                       owners: ([me] + contents.macs).map { Owner(id: $0.id, publicKey: $0.publicKey, syncKey: $0.syncKey) }, home: all.home)
     }
 }

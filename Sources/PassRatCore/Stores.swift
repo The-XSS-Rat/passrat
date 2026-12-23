@@ -47,7 +47,7 @@ public struct R2Key: Codable, Equatable {
 }
 
 public enum StoreProblem: LocalizedError, Equatable {
-    case badAddress, noKey, refused, noBucket, unreachable, failed(Int), notArrived, keychain
+    case badAddress, noKey, refused, noBucket, unreachable, failed(Int), notArrived, keychain, filesMissing, needsCloud, noWorker, emptyLink
     public var errorDescription: String? {
         switch self {
         case .badAddress: return "That isn't an R2 address. Copy the S3 API address from the bucket's settings page. It ends in r2.cloudflarestorage.com."
@@ -56,6 +56,10 @@ public enum StoreProblem: LocalizedError, Equatable {
         case .noBucket: return "There is no bucket with that name at that address."
         case .unreachable: return "Cloudflare R2 can't be reached right now. Changes stay on this Mac until it can."
         case .failed(let status): return "Cloudflare R2 answered with error \(status). Changes stay on this Mac for now."
+        case .needsCloud: return "This needs the vault to be in R2. Move it there under Storage first."
+        case .noWorker: return "This needs the PassRat Worker in your Cloudflare account. Fill in its address under Links first."
+        case .emptyLink: return "There is nothing to send."
+        case .filesMissing: return "Some files haven't reached this Mac yet. Wait until they have, then try again."
         case .keychain: return "The key could not be saved in this Mac's Keychain."
         case .notArrived: return "What came back from storage wasn't what was sent, so nothing was switched."
         }
@@ -81,17 +85,24 @@ public final class R2Store: SyncStore {
         self.place = place; self.key = key
         let settings = URLSessionConfiguration.ephemeral
         settings.timeoutIntervalForRequest = 20
-        settings.timeoutIntervalForResource = 60
+        settings.timeoutIntervalForResource = 600 // a large file on a slow line
         settings.urlCache = nil
         session = URLSession(configuration: settings, delegate: NoRedirects(), delegateQueue: nil)
     }
     deinit { session.finishTasksAndInvalidate() }
 
     public func names() throws -> [String] {
-        let (_, data, _) = try send("GET", nil, query: [("list-type", "2"), ("prefix", Self.folder)])
-        let text = String(decoding: data, as: UTF8.self)
-        return text.components(separatedBy: "<Key>").dropFirst().compactMap { $0.components(separatedBy: "</Key>").first }
-            .filter { $0.hasPrefix(Self.folder) }.map { String($0.dropFirst(Self.folder.count)) }
+        var found: [String] = [], next: String?
+        func inside(_ tag: String, _ text: String) -> [String] { text.components(separatedBy: "<\(tag)>").dropFirst().compactMap { $0.components(separatedBy: "</\(tag)>").first } }
+        repeat { // at most 1000 at a time
+            let (_, data, _) = try send("GET", nil, query: [("list-type", "2"), ("prefix", Self.folder)] + (next.map { [("continuation-token", $0)] } ?? []))
+            let text = String(decoding: data, as: UTF8.self)
+            found += inside("Key", text).filter { $0.hasPrefix(Self.folder) }.map { String($0.dropFirst(Self.folder.count)) }
+            let token = inside("NextContinuationToken", text).first
+            guard token != next else { break }
+            next = token
+        } while next != nil
+        return found
     }
 
     public func read(_ name: String) throws -> Data? {
@@ -99,7 +110,7 @@ public final class R2Store: SyncStore {
         let (status, data, tag) = try send("GET", name, headers: old.map { ["If-None-Match": $0.tag] } ?? [:])
         if status == 304, let old { return old.data }
         guard status == 200 else { known[name] = nil; return nil }
-        if let tag { known[name] = (tag, data) }
+        if let tag, data.count < 5_000_000 { known[name] = (tag, data) }
         return data
     }
 

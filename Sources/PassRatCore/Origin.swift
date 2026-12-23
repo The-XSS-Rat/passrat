@@ -4,7 +4,7 @@ public enum PassRatError: Error, LocalizedError, Equatable {
     case badSite, badUsername, emptyPassword, vaultDamaged(String), keyMissing, notFound
     case notReady, twoVersions, notPaired, notApproved
     case shortPassphrase, wrongPassphrase, badBackup
-    case badProjectName, projectExists, badEnvironment, badSecretName, emptySecret, secretNotFound, badPersonName
+    case badProjectName, projectExists, badEnvironment, badSecretName, emptySecret, secretNotFound, badPersonName, badFileName, fileTooLarge, fileNotHere
 
     public var errorDescription: String? {
         switch self {
@@ -22,6 +22,9 @@ public enum PassRatError: Error, LocalizedError, Equatable {
         case .wrongPassphrase: return "Wrong passphrase, or the backup file is damaged."
         case .badProjectName: return "Give the project a name of at most 60 characters."
         case .projectExists: return "There is already a project with that name."
+        case .badFileName: return "PassRat can't use that file name. Rename the file first."
+        case .fileTooLarge: return "PassRat keeps files up to 45 MB."
+        case .fileNotHere: return "The content of this file hasn't reached this Mac yet."
         case .badPersonName: return "Give this person a name of at most 60 characters."
         case .badEnvironment: return "An environment name can have letters, numbers, dots, dashes and underscores, up to 40."
         case .badSecretName: return "A secret's name starts with a letter or underscore. Letters, numbers, dots, dashes and underscores can follow."

@@ -1,0 +1,22 @@
+{
+  "binding" : "AAAABGZpbGUAAAAkZmJkYmVjMDYtMWU4ZC00NTlmLWI0NTctNDFmMDg2MmE0N2U0AAAAJDMxODVhNTEyLWI4M2YtNGIxNy04ZmNmLTEzNmFmMWYwYmU1ZAAAAAlub3Rlcy50eHQAAAACMTMAAAAscWVvMnNSY1VvakZjZ0dITVJWckFGSUdZZzlVZWFXaUwrOFNWRzBoWGtWRT0=",
+  "content" : "tUkg3RVFw8NuzPtqq73gp38iX0i5tPy11BSOOmJ6OsQEYI2ZxvCLCBE=",
+  "device" : "6a1fe854-f9bf-478b-aed6-9c5ed7373582",
+  "item" : {
+    "hash" : "qeo2sRcUojFcgGHMRVrAFIGYg9UeaWiL+8SVG0hXkVE=",
+    "id" : "fbdbec06-1e8d-459f-b457-41f0862a47e4",
+    "name" : "notes.txt",
+    "project" : "3185a512-b83f-4b17-8fcf-136af1f0be5d",
+    "savedAt" : 819758845.164572,
+    "savedOn" : "Pro",
+    "seals" : {
+      "6a1fe854-f9bf-478b-aed6-9c5ed7373582" : {
+        "ciphertext" : "FALJjq4mjAWZruZIj3pKtvcVj3jEh1r0uF1FSWG44jkhCaNmzW5jquv3WcLYnknHfngNAbKdY\/LjXXmK",
+        "encapsulatedKey" : "BI71AvVqPa85zazDntpfxEv4XULwInPqOjUfOzptWSn+lHa4cNwXgkSuJ9dWfMFzz5VZgC7jy59lS1TG4COkTWU="
+      }
+    },
+    "size" : 13
+  },
+  "plain" : "bWFkZS11cCBmaWxlCg==",
+  "sealingPrivate" : "t0t7B\/MWtIaD9o5ytUmhVn6gBpqyK6r1BH6u+YtzRyE="
+}
