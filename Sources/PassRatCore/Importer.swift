@@ -156,17 +156,19 @@ public enum Importer {
         let header = rows.removeFirst().map { $0.trimmingCharacters(in: .whitespaces) }, names = header.map { $0.lowercased() }
         func column(_ options: [String]) -> Int? { options.lazy.compactMap { names.firstIndex(of: $0) }.first }
         // The names of the columns only: this can be shown.
-        guard let site = column(siteNames), let user = column(userNames), let password = column(passwordNames) else { throw Problem.noColumns(header.map { String($0.prefix(40)) }) }
         let title = column(titleNames)
+        guard let site = column(siteNames) ?? title, let user = column(userNames), let password = column(passwordNames) else { throw Problem.noColumns(header.map { String($0.prefix(40)) }) }
         var out = Logins(), lost: Set<Int> = [], seen: [String: Int] = [:]
         for (number, row) in rows.enumerated() where row.contains(where: { !$0.isEmpty }) {
             func cell(_ index: Int?) -> String { index.flatMap { row.indices.contains($0) ? row[$0] : nil } ?? "" }
             let what = cell(title).isEmpty ? "Row \(number + 2)" : String(cell(title).prefix(80))
             guard row.count == header.count else { out.left.append(Left(what: "Row \(number + 2)", why: "It has another number of columns than the first row.")); continue }
             guard !cell(password).isEmpty else { out.left.append(Left(what: what, why: "It has no password.")); continue }
-            let addresses = cell(site).components(separatedBy: CharacterSet(charactersIn: ",\n ")).filter { !$0.isEmpty }
+            // An item without an address keeps its name, such as a Wi-Fi network.
+            let named = site == title || cell(site).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Origin.named(String(cell(title).prefix(60))) : nil
+            let addresses = named != nil ? [] : cell(site).components(separatedBy: CharacterSet(charactersIn: ",\n ")).filter { !$0.isEmpty }
             let origins = addresses.compactMap(Origin.normalize)
-            guard let origin = origins.first else { out.left.append(Left(what: what, why: addresses.isEmpty ? "It has no site." : "Its site isn't an https address.")); continue }
+            guard let origin = named ?? origins.first else { out.left.append(Left(what: what, why: addresses.isEmpty ? "It has no site and no name." : "Its site isn't an https address.")); continue }
             let username = cell(user).trimmingCharacters(in: .whitespacesAndNewlines)
             guard Vault.isShowable(username) else { out.left.append(Left(what: what, why: "Its username can't be used.")); continue }
             for index in row.indices where ![site, user, password, title].contains(index) && !row[index].isEmpty && !boring.contains(names[index]) { lost.insert(index) }

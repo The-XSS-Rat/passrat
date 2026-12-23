@@ -9,6 +9,9 @@ public struct Login: Codable, Equatable, Identifiable {
     public let username: String
     /// False until another Mac has approved this one.
     public var ready = true
+    /// The site, or the name of a login that has no website.
+    public var title: String { hasSite ? site : String(site.dropFirst(5)) }
+    public var hasSite: Bool { !site.hasPrefix("name:") }
     /// Set when two Macs saved different passwords for this login: where and when this one was saved.
     public var version: String?
 }
@@ -71,7 +74,7 @@ struct SealedLogin: Sealed {
 
     var boundParts: [String] { [id, site, username] }
     var scopes: [String] { ["login/\(site)/\(username)"] }
-    var isValid: Bool { Origin.normalize(site) == site && Vault.isShowable(username) && Vault.isShowable(savedOn) }
+    var isValid: Bool { Origin.place(site) == site && Vault.isShowable(username) && Vault.isShowable(savedOn) }
 }
 
 /// Holds the private key. Sealing needs only the public key; opening asks the person.
@@ -222,7 +225,7 @@ public final class Vault {
     @discardableResult
     public func save(_ items: [NewLogin]) throws -> [String] {
         let new = try items.map { item -> (SealedLogin, String) in
-            guard let origin = Origin.normalize(item.site) else { throw PassRatError.badSite }
+            guard let origin = Origin.place(item.site) else { throw item.site.hasPrefix("name:") ? PassRatError.badLoginName : PassRatError.badSite }
             let name = item.username.trimmingCharacters(in: .whitespacesAndNewlines)
             guard Self.isShowable(name) else { throw PassRatError.badUsername }
             guard !item.password.isEmpty else { throw PassRatError.emptyPassword }

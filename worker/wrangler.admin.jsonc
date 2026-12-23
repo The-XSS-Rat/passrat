@@ -6,7 +6,7 @@
   "preview_urls": false,
   "observability": { "enabled": false },
   // The same bucket as in wrangler.jsonc.
-  "r2_buckets": [{ "binding": "VAULT", "bucket_name": "my-passrat-bucket" }],
+  "r2_buckets": [{ "binding": "VAULT", "bucket_name": "keystorage" }],
   // From Cloudflare Access. While these are empty, the page refuses everyone.
   "vars": { "ACCESS_TEAM": "", "ACCESS_AUD": "" }
 }

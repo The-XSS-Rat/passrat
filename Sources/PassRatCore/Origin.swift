@@ -1,7 +1,7 @@
 import Foundation
 
 public enum PassRatError: Error, LocalizedError, Equatable {
-    case badSite, badUsername, emptyPassword, vaultDamaged(String), keyMissing, notFound
+    case badSite, badLoginName, badUsername, emptyPassword, vaultDamaged(String), keyMissing, notFound
     case notReady, twoVersions, notPaired, notApproved
     case shortPassphrase, wrongPassphrase, badBackup
     case badProjectName, projectExists, badEnvironment, badSecretName, emptySecret, secretNotFound, badPersonName, badFileName, fileTooLarge, fileNotHere
@@ -9,6 +9,7 @@ public enum PassRatError: Error, LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .badSite: return "Use a full https address, such as https://example.com."
+        case .badLoginName: return "Give it a name of at most 60 characters."
         case .badUsername: return "The username is too long or has characters that can't be shown."
         case .emptyPassword: return "Type a password first."
         case .vaultDamaged(let why): return "The vault could not be read, so nothing was changed. \(why)"
@@ -44,6 +45,17 @@ public enum Origin {
         if !text.contains("://") { text = "https://" + text }
         return parse(text)
     }
+
+    /// A login without a website, such as a Wi-Fi network, has `name:` and its name in place of an address.
+    /// No page can have that address, so it is never filled anywhere.
+    public static func named(_ name: String) -> String? {
+        // The slash separates the parts of a scope.
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
+        return !name.isEmpty && name.count <= 60 && Vault.isShowable(name) ? "name:" + name : nil
+    }
+
+    /// What a login may be saved for: an address or a name.
+    static func place(_ input: String) -> String? { input.hasPrefix("name:") ? named(String(input.dropFirst(5))) : normalize(input) }
 
     /// Strict version for addresses reported by a browser: never guesses a scheme.
     public static func ofPage(_ url: String) -> String? { parse(url) }

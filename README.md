@@ -4,6 +4,7 @@ A password and secrets manager for your own Macs, that Claude can use without se
 
 - You type passwords into a secret entry box. Claude can open the box, but not read it.
 - Claude can ask to fill a login. You approve each fill with Touch ID or your Mac password.
+- A password can also be for something without a website, such as Wi-Fi. That one is only copied or shown, never filled.
 - It fills Claude's built-in browser and Google Chrome.
 - Projects keep API keys and other secrets, apart for each environment. Agents use them in commands you approve.
 - Projects also hold files. One-time links send a secret or file to someone once.

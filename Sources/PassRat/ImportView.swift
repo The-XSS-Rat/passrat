@@ -86,7 +86,7 @@ struct ImportView: View {
             case .logins(let found):
                 if picked.result.isEmpty {
                     let known = found.items.filter(has).count
-                    words("\(found.items.count) logins: " + found.items.prefix(30).map { "\($0.username) on \($0.site)" }.joined(separator: ", ") + (found.items.count > 30 ? " and \(found.items.count - 30) more" : ""))
+                    words("\(found.items.count) logins: " + found.items.prefix(30).map { $0.site.hasPrefix("name:") ? String($0.site.dropFirst(5)) : "\($0.username) on \($0.site)" }.joined(separator: ", ") + (found.items.count > 30 ? " and \(found.items.count - 30) more" : ""))
                     if known > 0 { choice(item, known) }
                     HStack { Spacer(); Button("Import") { save(item, found) }.disabled(found.items.isEmpty) }
                 }

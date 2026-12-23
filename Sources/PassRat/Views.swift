@@ -24,27 +24,31 @@ struct EntryView: View {
     let close: () -> Void
     @State var site: String
     @State var username: String
+    @State var name = ""
+    @State var noSite = false
     @State private var password = ""
     @State private var problem = ""
 
-    private var origin: String? { Origin.normalize(site) }
+    /// The address or name it is saved for, once that is usable.
+    private var origin: String? { noSite ? Origin.named(name) : Origin.normalize(site) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if fromClaude { Text("Claude asked for this login. Check that the site is right before you type.").font(.callout).fixedSize(horizontal: false, vertical: true) }
+            if fromClaude { Text("Claude asked for this login. Check that \(noSite ? "the name" : "the site") is right before you type.").font(.callout).fixedSize(horizontal: false, vertical: true) }
             Form {
-                TextField("Site", text: $site, prompt: Text("https://example.com"))
+                Picker("For", selection: $noSite) { Text("A website").tag(false); Text("Something else").tag(true) }.pickerStyle(.segmented)
+                if noSite { TextField("Name", text: $name, prompt: Text("Home Wi-Fi")) } else { TextField("Site", text: $site, prompt: Text("https://example.com")) }
                 TextField("Username", text: $username, prompt: Text("name or email"))
                 SecureField("Password", text: $password)
                 GenerateButton { password = $0 }
             }
             if let origin {
-                Text("Will only ever be filled on **\(origin)**").font(.callout)
-                if origin.contains("xn--") { Text("This address uses look-alike or foreign letters. Make sure it is the real site.").foregroundStyle(.red) }
+                Text(noSite ? "Never filled on a page. Use **Copy…** or **Show…** in PassRat." : "Will only ever be filled on **\(origin)**").font(.callout)
+                if !noSite, origin.contains("xn--") { Text("This address uses look-alike or foreign letters. Make sure it is the real site.").foregroundStyle(.red) }
                 if vault.list().contains(where: { $0.site == origin && $0.username == username.trimmingCharacters(in: .whitespaces) }) {
                     Text("This replaces the password you saved before.").foregroundStyle(.orange)
                 }
-            } else if !site.isEmpty { Text(PassRatError.badSite.localizedDescription).foregroundStyle(.secondary) }
+            } else if !(noSite ? name : site).isEmpty { Text((noSite ? PassRatError.badLoginName : .badSite).localizedDescription).foregroundStyle(.secondary) }
             if !problem.isEmpty { Text(problem).foregroundStyle(.red) }
             HStack {
                 Spacer()
@@ -57,7 +61,8 @@ struct EntryView: View {
 
     private func save() {
         do {
-            try vault.save(site: site, username: username, password: password)
+            guard let origin else { return }
+            try vault.save(site: origin, username: username, password: password)
             password = ""
             close()
         } catch { problem = error.localizedDescription }

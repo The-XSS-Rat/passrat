@@ -41,8 +41,8 @@ final class ToolTests: XCTestCase {
     func testPasswordCSV() throws {
         let csv = "\u{feff}Name,URL,Username,Password,Notes,TOTP\r\nMail,https://mail.example/login,rat,\"a,\"\"b\"\"\nc\",,\r\nBank,https://bank.example,rat,pw,\"see, here\",x\r\nOld,http://plain.example,rat,pw,,\r\nNone,,rat,pw,,\r\nEmpty,https://e.example,rat,,,\r\n"
         guard case .logins(let found) = try Importer.read(Data(csv.utf8), csv: true) else { return XCTFail() }
-        XCTAssertEqual(found.items, [.init(site: "https://mail.example", username: "rat", password: "a,\"b\"\nc"), .init(site: "https://bank.example", username: "rat", password: "pw")])
-        XCTAssertEqual(found.left.map(\.what), ["Old", "None", "Empty"]); XCTAssertEqual(found.lostColumns, ["Notes", "TOTP"])
+        XCTAssertEqual(found.items, [.init(site: "https://mail.example", username: "rat", password: "a,\"b\"\nc"), .init(site: "https://bank.example", username: "rat", password: "pw"), .init(site: "name:None", username: "rat", password: "pw")])
+        XCTAssertEqual(found.left.map(\.what), ["Old", "Empty"]); XCTAssertEqual(found.lostColumns, ["Notes", "TOTP"])
         XCTAssertThrowsError(try Importer.read(Data("a,b\n1,2".utf8), csv: true)) { XCTAssertEqual($0 as? Importer.Problem, .noColumns(["a", "b"])) }
     }
 

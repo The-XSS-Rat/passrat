@@ -218,7 +218,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @discardableResult
     private func entry(_ site: String, _ username: String, fromClaude: Bool) -> Bool {
         show("entry", "Add a login", secret: true,
-             EntryView(vault: service.vault, fromClaude: fromClaude, close: closer("entry"), site: site, username: username))
+             EntryView(vault: service.vault, fromClaude: fromClaude, close: closer("entry"), site: site.hasPrefix("name:") ? "" : site, username: username,
+                       name: site.hasPrefix("name:") ? String(site.dropFirst(5)) : "", noSite: site.hasPrefix("name:")))
     }
 
     @objc private func addLogin() { entry("", "", fromClaude: false) }

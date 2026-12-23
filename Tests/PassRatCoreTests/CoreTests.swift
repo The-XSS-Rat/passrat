@@ -114,4 +114,23 @@ final class CoreTests: XCTestCase {
         try FileManager.default.removeItem(at: dir.appendingPathComponent("key.bin"))
         XCTAssertThrowsError(try Vault.openOnThisMac(directory: dir)) { XCTAssertEqual($0 as? PassRatError, .keyMissing) }
     }
+
+    func testLoginsWithoutAWebsite() throws {
+        let vault = try Vault(directory: dir, key: key)
+        let wifi = try vault.save(site: Origin.named(" Home Wi-Fi ")!, username: "", password: "made-up")
+        XCTAssertEqual([wifi.site, wifi.title], ["name:Home Wi-Fi", "Home Wi-Fi"]); XCTAssertFalse(wifi.hasSite)
+        let again = try Vault(directory: dir, key: key)
+        XCTAssertEqual(again.list().map(\.title), ["Home Wi-Fi"])
+        XCTAssertEqual(try again.openPassword(id: wifi.id, context: LAContext()).password, "made-up")
+        // Saving again replaces it, and a site with the same word is another login.
+        try again.save(site: "name:Home Wi-Fi", username: "", password: "new one")
+        try again.save(site: "home", username: "", password: "x")
+        XCTAssertEqual(again.list().map(\.site), ["https://home", "name:Home Wi-Fi"])
+        XCTAssertEqual(Origin.named("a/b"), "name:a-b")
+        for bad in ["", "  ", "a\nb", String(repeating: "a", count: 61)] {
+            XCTAssertNil(Origin.named(bad)); XCTAssertThrowsError(try vault.save(site: "name:" + bad, username: "", password: "x"))
+        }
+        // Nothing a browser reports can look like a name.
+        for page in ["name:Home Wi-Fi", "name:Router", "https://name:Router"] { XCTAssertNil(Origin.ofPage(page)); XCTAssertNil(Origin.normalize(page)) }
+    }
 }

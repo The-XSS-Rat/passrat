@@ -84,7 +84,7 @@ struct ShareChoice: View {
                 }
                 if !app.logins.isEmpty {
                     Text("Logins").bold()
-                    ForEach(app.logins) { login in Toggle("\(login.site) \(login.username)", isOn: on("login/\(login.site)/\(login.username)")).padding(.leading, 20) }
+                    ForEach(app.logins) { login in Toggle("\(login.title) \(login.username)", isOn: on("login/\(login.site)/\(login.username)")).padding(.leading, 20) }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }.frame(height: 240)

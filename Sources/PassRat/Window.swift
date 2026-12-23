@@ -173,7 +173,7 @@ struct LoginsView: View {
     @State private var search = ""
     @State private var doomed: Login?
 
-    private var shown: [Login] { search.isEmpty ? model.logins : model.logins.filter { "\($0.site) \($0.username)".localizedCaseInsensitiveContains(search) } }
+    private var shown: [Login] { search.isEmpty ? model.logins : model.logins.filter { "\($0.title) \($0.username)".localizedCaseInsensitiveContains(search) } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -186,8 +186,8 @@ struct LoginsView: View {
                 List(shown) { login in
                     HStack {
                         VStack(alignment: .leading) {
-                            Text(login.site)
-                            Text(login.username.isEmpty ? "No username" : login.username).foregroundStyle(.secondary)
+                            Text(login.title)
+                            Text([login.username.isEmpty ? "No username" : login.username, login.hasSite ? nil : "no website"].compactMap { $0 }.joined(separator: ", ")).foregroundStyle(.secondary)
                             if let version = login.version { Text("Two passwords exist. This one was \(version).").font(.caption).foregroundStyle(.orange) }
                             if !login.ready { Text("Waiting for approval on your other Mac.").font(.caption).foregroundStyle(.orange) }
                         }
@@ -205,10 +205,10 @@ struct LoginsView: View {
         .alert("Delete this login?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } }), presenting: doomed) { login in
             Button("Delete", role: .destructive) { model.attempt { try model.vault.delete(id: login.id) } }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("\($0.username) on \($0.site), on all your Macs. This can't be undone.") }
+        } message: { Text("\($0.username.isEmpty ? "" : "\($0.username), ")\($0.title), on all your Macs. This can't be undone.") }
     }
 
-    private func title(_ login: Login) -> String { "the password\(login.username.isEmpty ? "" : " of \(login.username)") on \(login.site)" }
+    private func title(_ login: Login) -> String { "the password\(login.username.isEmpty ? "" : " of \(login.username)") \(login.hasSite ? "on" : "for") \(login.title)" }
 }
 
 // MARK: Projects

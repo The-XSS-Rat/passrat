@@ -38,7 +38,7 @@ final class Service {
         if !isLogin { return handleProjects(request, agent) }
         let reply = handleLogins(request)
         if request.action == "fill" {
-            log.add(Activity(agent: request.from ?? agent.name, what: "Fill \(vault.login(id: request.id ?? "").map { "\($0.username) on \($0.site)" } ?? "a login")\(reply.ok ? "" : " (not filled)")", ok: reply.ok))
+            log.add(Activity(agent: request.from ?? agent.name, what: "Fill \(vault.login(id: request.id ?? "").map { "\($0.username) on \($0.title)" } ?? "a login")\(reply.ok ? "" : " (not filled)")", ok: reply.ok))
         }
         return reply
     }
@@ -62,11 +62,18 @@ final class Service {
     }
 
     private func add(_ request: Request) -> Reply {
-        guard let site = Origin.normalize(request.site ?? "") else { return Reply(ok: false, message: PassRatError.badSite.localizedDescription) }
+        let site: String
+        if let name = request.name, request.site == nil {
+            guard let named = Origin.named(name) else { return Reply(ok: false, message: PassRatError.badLoginName.localizedDescription) }
+            site = named
+        } else {
+            guard let address = Origin.normalize(request.site ?? "") else { return Reply(ok: false, message: PassRatError.badSite.localizedDescription) }
+            site = address
+        }
         let username = String((request.username ?? "").prefix(200))
         let shown = DispatchQueue.main.sync { showEntryBox?(site, username) ?? false }
         return shown
-            ? Reply(ok: true, message: "The secret entry box is open on the person's Mac for \(site). They type the password there. Call list_logins later to see whether it was saved.")
+            ? Reply(ok: true, message: "The secret entry box is open on the person's Mac for \(site.hasPrefix("name:") ? String(site.dropFirst(5)) : site). They type the password there. Call list_logins later to see whether it was saved.")
             : Reply(ok: false, message: "An entry box is already open. The person needs to finish or close it first.")
     }
 
@@ -74,6 +81,7 @@ final class Service {
         guard filling.try() else { return Reply(ok: false, message: "Another fill is waiting for approval.", code: "busy") }
         defer { filling.unlock() }
         guard let login = vault.login(id: request.id ?? "") else { return Reply(ok: false, message: PassRatError.notFound.localizedDescription, code: "notFound") }
+        guard login.hasSite else { return Reply(ok: false, message: "\(login.title) has no website, so PassRat never fills it. The person can copy or show it in PassRat, under Logins.", code: "noPage") }
         // The extension also says which page it is on. It must be the login's own site.
         if let site = request.site, site != login.site { return Reply(ok: false, message: "That login belongs to another site.", code: "noPage") }
         guard login.ready else { return Reply(ok: false, message: PassRatError.notReady.localizedDescription, code: "notReady") }

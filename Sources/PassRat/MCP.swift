@@ -26,9 +26,9 @@ enum MCP {
     private static let place = ["project": "Name of the project", "environment": "Such as dev, staging or prod"]
 
     private static let tools = [
-        tool("list_logins", "List saved logins: id, site and username. Passwords are never included.", [:], [], readOnly: true),
-        tool("add_login", "Open the secret entry box on the person's Mac so they can type a password for a site. Never put a password in these fields.",
-             ["site": "Address of the login page, such as https://example.com", "username": "Username or email, if known"], ["site"], readOnly: false),
+        tool("list_logins", "List saved logins: id, site and username. One without a website has a name instead and can't be filled. Passwords are never included.", [:], [], readOnly: true),
+        tool("add_login", "Open the secret entry box on the person's Mac so they can type a password. Give the site, or a name when there is no website. Never put a password in these fields.",
+             ["site": "Address of the login page, such as https://example.com", "name": "Only without a website: what it is for, such as Home Wi-Fi", "username": "Username or email, if known"], [], readOnly: false),
         tool("fill_password", "Fill a saved password into the login page that is open in the browser. The person approves with Touch ID first. Works only on the exact site the login was saved for.",
              ["login_id": "id from list_logins", "browser": "claude (Claude's built-in browser, the default) or chrome"], ["login_id"], readOnly: false),
         tool("list_projects", "List the projects and environments this agent may use.", [:], [], readOnly: true),
@@ -50,13 +50,13 @@ enum MCP {
             switch method {
             case "initialize":
                 answer(id, ["protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18", "capabilities": ["tools": [String: Any]()],
-                            "serverInfo": ["name": "passrat", "version": "0.7.0"], "instructions": instructions])
+                            "serverInfo": ["name": "passrat", "version": "0.8.0"], "instructions": instructions])
             case "ping": answer(id, [:])
             case "tools/list": answer(id, ["tools": tools])
             case "tools/call":
                 let reply = call(params["name"] as? String ?? "", params["arguments"] as? [String: Any] ?? [:])
                 var text = reply.message
-                for login in reply.logins ?? [] { text += "\n- \(login.id) | \(login.site) | \(login.username)\(login.version.map { " | two passwords exist, this one was \($0)" } ?? "")\(login.ready ? "" : " | waiting for approval on another Mac")" }
+                for login in reply.logins ?? [] { text += "\n- \(login.id) | \(login.hasSite ? login.site : "\(login.title) (no website)") | \(login.username)\(login.version.map { " | two passwords exist, this one was \($0)" } ?? "")\(login.ready ? "" : " | waiting for approval on another Mac")" }
                 answer(id, ["content": [["type": "text", "text": text]], "isError": !reply.ok])
             default: write(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found"]])
             }
@@ -74,7 +74,7 @@ enum MCP {
         case "request_secret": return send(Request(action: "secret", project: text("project"), environment: text("environment"), name: text("name")))
         case "request_access": return send(Request(action: "access", project: text("project"), environment: text("environment"), reason: text("reason")))
         case "list_logins": return send(Request(action: "list"))
-        case "add_login": return send(Request(action: "add", site: text("site"), username: text("username")))
+        case "add_login": return send(Request(action: "add", site: text("site"), username: text("username"), name: text("name")))
         case "fill_password": return send(Request(action: "fill", id: text("login_id"), browser: text("browser")))
         default: return Reply(ok: false, message: "Unknown tool.")
         }

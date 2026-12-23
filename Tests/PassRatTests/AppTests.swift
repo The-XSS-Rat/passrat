@@ -114,6 +114,7 @@ final class AppTests: XCTestCase {
         try draw("Run", RunView(ask: RunAsk(agent: "Claude", project: "Backend", environment: "dev", names: ["API_KEY"], command: command, seconds: 120)) { _ in })
         try draw("Secret", SecretView(vault: service.vault, agent: "Claude", close: {}, project: project.id, environment: "dev", name: "NEW_KEY"))
         try draw("Entry", EntryView(vault: service.vault, fromClaude: true, close: {}, site: "https://mail.example", username: "rat"))
+        try draw("EntryName", EntryView(vault: service.vault, fromClaude: false, close: {}, site: "", username: "", name: "Home Wi-Fi", noSite: true))
         try draw("Reveal", RevealView(title: "API_KEY from Backend, dev", value: "made-up-value", close: {}))
         try draw("MoveToR2", MoveToCloudView(model: share, app: model, close: {}))
         try draw("MoveOut", MoveFromCloudView(model: share, people: true, close: {}))
@@ -159,5 +160,23 @@ final class AppTests: XCTestCase {
             try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
         }
         window.close()
+    }
+
+    func testLoginsWithoutAWebsiteAreNeverFilled() throws {
+        var asked: [String] = []
+        service.showEntryBox = { site, _ in asked.append(site); return true }
+        let answers = [Request(action: "add", name: "Home Wi-Fi"), Request(action: "add", site: "mail.example")].map { ask -> Reply in
+            var reply: Reply?
+            let done = expectation(description: "answered")
+            DispatchQueue.global().async { [service] in reply = service!.handle(ask); done.fulfill() }
+            wait(for: [done], timeout: 5)
+            return reply!
+        }
+        XCTAssertTrue(answers.allSatisfy(\.ok)); XCTAssertEqual(asked, ["name:Home Wi-Fi", "https://mail.example"])
+        XCTAssertFalse(service.handle(Request(action: "add", name: " ")).ok); XCTAssertFalse(service.handle(Request(action: "add")).ok)
+        let wifi = try service.vault.save(site: "name:Home Wi-Fi", username: "", password: "made-up")
+        let reply = service.handle(Request(action: "fill", id: wifi.id))
+        XCTAssertFalse(reply.ok); XCTAssertTrue(reply.message.contains("no website")); XCTAssertFalse(reply.message.contains("made-up"))
+        XCTAssertFalse(service.handle(Request(action: "match", site: "name:Home Wi-Fi")).ok)
     }
 }

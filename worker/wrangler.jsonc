@@ -6,7 +6,7 @@
   "preview_urls": false,
   "observability": { "enabled": false },
   // The same private bucket PassRat uses. Put its name here.
-  "r2_buckets": [{ "binding": "VAULT", "bucket_name": "my-passrat-bucket" }],
+  "r2_buckets": [{ "binding": "VAULT", "bucket_name": "keystorage" }],
   "durable_objects": { "bindings": [{ "name": "ONCE", "class_name": "Once" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Once"] }],
   "ratelimits": [{ "name": "LIMIT", "namespace_id": "7277", "simple": { "limit": 120, "period": 60 } }],

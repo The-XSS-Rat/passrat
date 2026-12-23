@@ -105,3 +105,9 @@ Worker host and owner id with each set of items, so that a second owner can be a
 
 In `Tests/PassRatCoreTests/`: `member-example.json` is a member's file from the Mac code with the keys to open it, and `serial-example.json`
 is a serial with its derived values and a proof.
+
+## Logins without a website (Mac 0.8.0)
+
+- `site` can also be `name:` followed by a name of 1 to 60 characters without `/`, such as `name:Home Wi-Fi`. Everything else is the same, the binding (`id`, `site`, `username`) and the scope (`login/<site>/<username>`) included.
+- Show the part after `name:`. Never fill it on a page or make it a link: only copy and show.
+- An address always starts with `http`, so the two can't be confused.
