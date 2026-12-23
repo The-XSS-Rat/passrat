@@ -4,7 +4,7 @@ import XCTest
 @testable import PassRatCore
 
 final class SharingTests: XCTestCase {
-    struct TestMac { let vault: Vault; let sharing: Sharing; let key: SoftKey; let dir: URL }
+    struct TestMac { let vault: Vault; let sharing: Sharing; let key: SoftKey; let syncKey: P256.KeyAgreement.PrivateKey }
     var root: URL!
     var folder: URL { root.appendingPathComponent("cloud") }
     let ok = LAContext()
@@ -15,11 +15,11 @@ final class SharingTests: XCTestCase {
     }
     override func tearDown() { try? FileManager.default.removeItem(at: root) }
 
-    func mac(_ name: String, key: SoftKey = SoftKey()) throws -> TestMac {
+    func mac(_ name: String, key: SoftKey = SoftKey(), syncKey: P256.KeyAgreement.PrivateKey = .init()) throws -> TestMac {
         let dir = root.appendingPathComponent(name)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let vault = try Vault(directory: dir, key: key, name: name)
-        return TestMac(vault: vault, sharing: try Sharing(vault: vault, directory: dir), key: key, dir: dir)
+        return TestMac(vault: vault, sharing: Sharing(vault: vault, directory: dir, syncKey: syncKey), key: key, syncKey: syncKey)
     }
 
     func passwords(_ mac: TestMac) throws -> [String] {
@@ -28,14 +28,27 @@ final class SharingTests: XCTestCase {
 
     func settle(_ macs: TestMac...) { for _ in 0..<3 { macs.forEach { $0.sharing.sync() } } }
 
+    /// One click on each Mac, the same number on both, one approval on each.
     func pair(_ a: TestMac, _ b: TestMac) throws {
-        let code = try a.sharing.start(in: folder)
-        try b.sharing.join(code.lowercased().replacingOccurrences(of: "-", with: " "), in: folder, context: ok)
-        a.sharing.sync()
-        XCTAssertEqual(a.sharing.state.pending.map(\.name), ["Air"])
-        try a.sharing.approve(a.sharing.state.pending[0], context: ok)
-        settle(b, a)
+        try a.sharing.share(in: folder)
+        try b.sharing.share(in: folder)
+        settle(a, b)
+        let onA = a.sharing.state.found, onB = b.sharing.state.found
+        XCTAssertEqual(onA.map(\.mac.name), ["Air"]); XCTAssertEqual(onB.map(\.mac.name), ["Pro"])
+        XCTAssertEqual(onA.map(\.number), onB.map(\.number))
+        try a.sharing.approve(onA[0], context: ok)
+        XCTAssertEqual(a.sharing.state.waitingFor.map(\.name), ["Air"])
+        XCTAssertTrue(a.sharing.state.found.isEmpty)
+        try b.sharing.approve(onB[0], context: ok)
+        settle(a, b)
+        for m in [a, b] {
+            XCTAssertEqual(m.sharing.state.sharedWith.count, 1)
+            XCTAssertFalse(m.sharing.state.looking)
+        }
+        XCTAssertEqual(try files().filter { $0.hasSuffix("passrat-mac") }, [], "the cards are cleaned up")
     }
+
+    func files() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: folder.path) }
 
     func testJoiningKeepsEverythingFromBothMacs() throws {
         let a = try mac("Pro"), b = try mac("Air")
@@ -86,46 +99,79 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(try passwords(b), all)
     }
 
-    func testNothingOpensBeforeApproval() throws {
+    func testNothingOpensBeforeBothApprove() throws {
         let a = try mac("Pro"), b = try mac("Air")
         try a.vault.save(site: "pro.example", username: "rat", password: "made-up-1")
         try b.vault.save(site: "air.example", username: "rat", password: "made-up-2")
-        let code = try a.sharing.start(in: folder)
-        try b.sharing.join(code, in: folder, context: ok)
+        try a.sharing.share(in: folder); try b.sharing.share(in: folder)
         settle(a, b)
-        XCTAssertEqual(a.vault.list().map(\.site), ["https://pro.example"], "an unapproved Mac must not add logins")
-        let waiting = b.vault.list().first { $0.site == "https://pro.example" }!
-        XCTAssertFalse(waiting.ready)
-        XCTAssertThrowsError(try b.vault.openPassword(id: waiting.id, context: ok)) { XCTAssertEqual($0 as? PassRatError, .notReady) }
+        XCTAssertFalse(try files().contains { $0.hasSuffix("passrat-sync") }, "no logins go out before approval")
+        try b.sharing.approve(b.sharing.state.found[0], context: ok)
+        settle(a, b)
+        XCTAssertEqual(a.vault.list().map(\.site), ["https://pro.example"], "a Mac that isn't approved here adds nothing")
+        XCTAssertEqual(b.vault.list().map(\.site), ["https://air.example"])
     }
 
-    func testFolderShowsNothingAndIgnoresStrangers() throws {
-        let a = try mac("Pro"), b = try mac("Air"), c = try mac("Stranger")
+    func testFolderShowsNoLogins() throws {
+        let a = try mac("Pro"), b = try mac("Air")
         try a.vault.save(site: "pro.example", username: "ratname", password: "made-up-1")
         try pair(a, b)
-        for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
-            let raw = String(decoding: try Data(contentsOf: file), as: UTF8.self)
-            for word in ["example", "ratname", "made-up", "Pro", "logins"] { XCTAssertFalse(raw.contains(word), word) }
+        XCTAssertEqual(try files().count, 2)
+        for file in try files() {
+            let raw = String(decoding: try Data(contentsOf: folder.appendingPathComponent(file)), as: UTF8.self)
+            for word in ["example", "ratname", "made-up", "logins"] { XCTAssertFalse(raw.contains(word), word) }
         }
-        let wrong = Sharing.text(Data(repeating: 7, count: 15))
-        XCTAssertThrowsError(try c.sharing.join(wrong, in: folder, context: ok)) { XCTAssertEqual($0 as? PassRatError, .noSharedVault) }
-        XCTAssertThrowsError(try c.sharing.join("too short", in: folder, context: ok)) { XCTAssertEqual($0 as? PassRatError, .badCode) }
-        XCTAssertFalse(c.sharing.state.isOn)
-        // A damaged file, a file of another vault and a file renamed to another Mac change nothing.
-        let mine = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)[0]
-        try FileManager.default.copyItem(at: mine, to: folder.appendingPathComponent("renamed.passrat-vault"))
-        try Data("junk".utf8).write(to: folder.appendingPathComponent("junk.passrat-vault"))
-        _ = try c.sharing.start(in: folder)
+        try Data("junk".utf8).write(to: folder.appendingPathComponent("junk.passrat-sync"))
+        try Data("junk".utf8).write(to: folder.appendingPathComponent("junk.passrat-mac"))
         settle(a, b)
-        XCTAssertTrue(a.sharing.state.pending.isEmpty && b.sharing.state.pending.isEmpty)
-        XCTAssertEqual(try passwords(a), ["pro.example ratname made-up-1"])
+        XCTAssertEqual(try passwords(b), ["pro.example ratname made-up-1"])
+    }
+
+    /// Someone who controls the folder and swaps every key for their own.
+    func testSwappedKeysGiveDifferentNumbers() throws {
+        func person(_ id: String) -> Mac {
+            Mac(id: id, name: "Mac", publicKey: P256.KeyAgreement.PrivateKey().publicKey.x963Representation, syncKey: P256.KeyAgreement.PrivateKey().publicKey.x963Representation)
+        }
+        var same = 0
+        for _ in 0..<50 {
+            let a = Pairing(me: person("a")), b = Pairing(me: person("b")), fakeA = Pairing(me: person("a")), fakeB = Pairing(me: person("b"))
+            for _ in 0..<4 { a.step([fakeB.card]); fakeB.step([a.card]); b.step([fakeA.card]); fakeA.step([b.card]) }
+            XCTAssertEqual(a.matches.count, 1); XCTAssertEqual(b.matches.count, 1)
+            if a.matches[0].number == b.matches[0].number { same += 1 }
+        }
+        XCTAssertEqual(same, 0)
+        // Changing only what was revealed is refused outright.
+        let a = Pairing(me: person("a")), b = Pairing(me: person("b")), other = Pairing(me: person("a"))
+        a.step([b.card]); b.step([a.card]); a.step([b.card]); other.step([b.card])
+        var forged = a.card
+        let mine = forged.reveals["b"]!
+        forged.reveals["b"] = Card.Values(publicKey: person("a").publicKey, syncKey: mine.syncKey, random: mine.random)
+        b.step([forged]); XCTAssertTrue(b.matches.isEmpty)
+        b.step([a.card]); XCTAssertEqual(b.matches.map(\.number), a.matches.map(\.number))
+        // A second, different answer starts over with a new number instead of being tried.
+        let old = a.matches[0].number
+        let rival = Pairing(me: person("b")); rival.step([a.card]); a.step([rival.card])
+        XCTAssertTrue(a.matches.isEmpty)
+        for _ in 0..<3 { b.step([a.card]); a.step([b.card]) }
+        XCTAssertEqual(a.matches.map(\.number), b.matches.map(\.number)); XCTAssertNotEqual(a.matches[0].number, old)
+    }
+
+    func testClickingAgainOrRestartingWhilePairing() throws {
+        for restartPro in [true, false] {
+            root = root.appendingPathComponent("\(restartPro)")
+            var a = try mac("Pro"), b = try mac("Air")
+            try a.sharing.share(in: folder); try b.sharing.share(in: folder)
+            settle(a, b)
+            if restartPro { a = try mac("Pro", key: a.key, syncKey: a.syncKey); XCTAssertFalse(a.sharing.state.isOn) } else { b = try mac("Air", key: b.key, syncKey: b.syncKey) }
+            try pair(a, b)
+        }
     }
 
     func testAnOldFileCannotBringBackAPassword() throws {
         let a = try mac("Pro"), b = try mac("Air")
         let old = try a.vault.save(site: "x.example", username: "rat", password: "old")
         try pair(a, b)
-        let url = folder.appendingPathComponent("\(a.vault.shared.mac.id).passrat-vault"), before = try Data(contentsOf: url)
+        let url = folder.appendingPathComponent(try files().first { $0.hasPrefix(a.vault.thisMac(syncKey: Data()).id) }!), before = try Data(contentsOf: url)
         try a.vault.save(site: "x.example", username: "rat", password: "new")
         settle(a, b)
         try before.write(to: url)
@@ -137,11 +183,12 @@ final class SharingTests: XCTestCase {
     func testSurvivesRestartAndStop() throws {
         var a = try mac("Pro"), b = try mac("Air")
         try pair(a, b)
-        a = try mac("Pro", key: a.key); b = try mac("Air", key: b.key)
+        a = try mac("Pro", key: a.key, syncKey: a.syncKey); b = try mac("Air", key: b.key, syncKey: b.syncKey)
+        settle(a, b)
         XCTAssertTrue(a.sharing.state.isOn)
         try a.vault.save(site: "x.example", username: "rat", password: "one")
         settle(a, b)
-        XCTAssertTrue(a.sharing.state.pending.isEmpty)
+        XCTAssertTrue(a.sharing.state.found.isEmpty)
         XCTAssertEqual(try passwords(b), ["x.example rat one"])
         try b.sharing.stop()
         XCTAssertFalse(b.sharing.state.isOn)
@@ -149,21 +196,26 @@ final class SharingTests: XCTestCase {
         try b.vault.save(site: "x.example", username: "rat", password: "only-air")
         settle(a, b)
         XCTAssertEqual(try passwords(a), ["x.example rat one"])
+        XCTAssertEqual(a.sharing.state.waitingFor.map(\.name), ["Air"])
+        // Sharing again picks up where they left off. The newer password replaces the one it was based on.
+        try pair(a, b)
+        XCTAssertEqual(try passwords(a), ["x.example rat only-air"])
+        XCTAssertEqual(try passwords(b), ["x.example rat only-air"])
     }
 
-    func testThirdMacAndCodes() throws {
+    func testThirdMac() throws {
         let a = try mac("Pro"), b = try mac("Air"), c = try mac("Mini")
         try a.vault.save(site: "a.example", username: "rat", password: "1")
         try b.vault.save(site: "b.example", username: "rat", password: "2")
         try pair(a, b)
-        try c.sharing.join(a.sharing.state.code!, in: folder, context: ok)
-        settle(a, b)
-        try a.sharing.approve(a.sharing.state.pending[0], context: ok)
+        for m in [a, b, c] { try m.sharing.share(in: folder) }
         settle(a, b, c)
-        XCTAssertEqual(try passwords(c), ["a.example rat 1", "b.example rat 2"])
-        for _ in 0..<200 {
-            let code = Data((0..<15).map { _ in UInt8.random(in: 0...255) })
-            XCTAssertEqual(Sharing.bytes(Sharing.text(code)), code)
+        XCTAssertEqual(c.sharing.state.found.count, 2)
+        for m in [a, b, c] { for found in m.sharing.state.found { try m.sharing.approve(found, context: ok) } }
+        settle(a, b, c)
+        for m in [a, b, c] {
+            XCTAssertEqual(try passwords(m), ["a.example rat 1", "b.example rat 2"])
+            XCTAssertEqual(m.sharing.state.sharedWith.count, 2)
         }
     }
 
@@ -177,6 +229,6 @@ final class SharingTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: json).write(to: dir.appendingPathComponent("vault.json"))
         for _ in 0..<2 { XCTAssertEqual(try passwords(try mac("Pro", key: key)), ["old.example rat made-up-old"]) }
-        XCTAssertEqual(try mac("Pro", key: key).vault.shared.mac.id, try mac("Pro", key: key).vault.shared.mac.id)
+        XCTAssertEqual(try mac("Pro", key: key).vault.thisMac(syncKey: Data()).id, try mac("Pro", key: key).vault.thisMac(syncKey: Data()).id)
     }
 }

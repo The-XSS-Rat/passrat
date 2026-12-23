@@ -15,15 +15,16 @@ if let caller = CommandLine.arguments.dropFirst().first, caller.hasPrefix("chrom
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var item: NSStatusItem!
     private var service: Service!
-    private var sharing: Sharing!
-    private let syncQueue = DispatchQueue(label: "sharing")
-    private var shown: Set<String> = []
+    private var sharing: ShareModel!
+    private let installer = Installer(app: Bundle.main.bundleURL)
+    private lazy var setup = SetupModel(installer)
     private var windows: [String: NSWindow] = [:]
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        prepare()
         do {
             service = Service(vault: try Vault.openOnThisMac(directory: Socket.folder))
-            sharing = try Sharing(vault: service.vault, directory: Socket.folder)
+            sharing = ShareModel(try Sharing.openOnThisMac(vault: service.vault, directory: Socket.folder))
         } catch { fail(error.localizedDescription) }
         service.showEntryBox = { [weak self] site, username in self?.entry(site, username, fromClaude: true) ?? false }
         let service = self.service!
@@ -48,9 +49,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         add(menu, "Logins…", #selector(showList))
         menu.addItem(.separator())
         add(menu, "Allow Page Filling…", #selector(allowFilling))
-        add(menu, "Copy Claude Connect Command", #selector(copyCommand))
+        add(menu, "Setup…", #selector(showSetup))
         menu.addItem(.separator())
-        add(menu, "Share Between Macs…", #selector(share))
+        add(menu, "Share With My Macs", #selector(shareNow))
         add(menu, "Save Backup…", #selector(backup))
         add(menu, "Restore Backup…", #selector(restore))
         menu.addItem(.separator())
@@ -59,27 +60,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         service.vault.changed = { [weak self] in
             DispatchQueue.main.async { NotificationCenter.default.post(name: .vaultChanged, object: nil) }
-            self?.sync()
+            self?.sharing.sync()
         }
-        Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.sync() }
-        sync()
-    }
-
-    private func sync() {
-        guard sharing.state.isOn else { return }
-        syncQueue.async { [weak self] in
-            guard let self else { return }
-            sharing.sync()
-            DispatchQueue.main.async { self.showWaitingMacs() }
+        sharing.wantsAttention = { [weak self] in self?.showSharing() }
+        sharing.sync()
+        setup.run()
+        // Shown once for each version, because that is when something may need a click.
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        if UserDefaults.standard.string(forKey: "setUp") != version {
+            UserDefaults.standard.set(version, forKey: "setUp")
+            showSetup()
         }
     }
 
-    /// Opens the window once for each Mac that asks to join.
-    private func showWaitingMacs() {
-        let new = sharing.state.pending.map(\.id).filter { !shown.contains($0) }
-        guard !new.isEmpty else { return }
-        shown.formUnion(new)
-        share()
+    /// Checks that nothing from an earlier install is in the way, before the vault is opened.
+    private func prepare() {
+        guard installer.isInApplications else {
+            fail("Drag PassRat into your Applications folder in Finder, then open it from there.", title: "Move PassRat first")
+        }
+        if !installer.locked().isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "Some PassRat files are locked"
+            alert.informativeText = "An earlier install left these files belonging to another user, so PassRat can't use them:\n\n"
+                + installer.locked().map(\.path).joined(separator: "\n")
+                + "\n\nUnlock makes them yours again. macOS asks for your Mac password. Your saved logins stay."
+            alert.addButton(withTitle: "Unlock…")
+            alert.addButton(withTitle: "Quit")
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { exit(0) }
+            let command = installer.unlockCommand().replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            NSAppleScript(source: "do shell script \"\(command)\" with administrator privileges")?.executeAndReturnError(nil)
+            guard installer.locked().isEmpty else { fail("The files are still locked, so nothing was changed. Open PassRat to try again.") }
+        }
+        // An older copy in the other Applications folder: quit it and put it in the Trash.
+        let mine = Bundle.main.bundleURL.standardizedFileURL
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: Installer.bundleID)
+            .filter { $0 != .current && $0.bundleURL?.standardizedFileURL != mine }
+        others.forEach { $0.terminate() }
+        for _ in 0..<50 where others.contains(where: { !$0.isTerminated }) { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+        guard others.allSatisfy(\.isTerminated) else { fail("An older PassRat is still running. Quit it from its menu, then open this one again.") }
+        for old in installer.olderCopies { try? FileManager.default.trashItem(at: old, resultingItemURL: nil) }
     }
 
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { showList(); return true }
@@ -88,9 +108,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
     }
 
-    private func fail(_ text: String) -> Never {
+    private func fail(_ text: String, title: String = "PassRat can't start") -> Never {
+        NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "PassRat can't start"
+        alert.messageText = title
         alert.informativeText = text
         alert.runModal()
         exit(1)
@@ -131,7 +152,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func showList() {
         show("list", "PassRat", secret: false, ListView(vault: service.vault, add: { [weak self] in self?.addLogin() }))
     }
-    @objc private func share() { show("share", "Share between Macs", secret: true, SharingView(vault: service.vault, sharing: sharing)) }
+    private func showSharing() { show("share", "Share with my Macs", secret: false, SharingView(model: sharing)) }
+    /// One click: starts right away when iCloud Drive is on.
+    @objc private func shareNow() {
+        if !sharing.state.isOn, let folder = ShareModel.usual { sharing.share(in: folder) }
+        showSharing()
+    }
+    @objc private func showSetup() {
+        show("setup", "PassRat setup", secret: false, SetupView(model: sharing, setup: setup, allowFilling: { [weak self] in self?.allowFilling() },
+                                                                share: { [weak self] in self?.shareNow() }))
+    }
     @objc private func backup() { show("backup", "Save a backup", secret: true, BackupView(vault: service.vault, restoring: false, close: closer("backup"))) }
     @objc private func restore() { show("restore", "Restore a backup", secret: true, BackupView(vault: service.vault, restoring: true, close: closer("restore"))) }
 
@@ -143,11 +173,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             title: "Page filling is on",
             text: "PassRat can fill Claude's built-in browser and Google Chrome, after you approve each fill.",
             close: closer("filling")))
-    }
-
-    @objc private func copyCommand() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("claude mcp add passrat -s user -- \"\(Bundle.main.executablePath ?? "")\" mcp", forType: .string)
     }
 }
 

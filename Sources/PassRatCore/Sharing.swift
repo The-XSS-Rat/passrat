@@ -2,85 +2,114 @@ import CryptoKit
 import Foundation
 import LocalAuthentication
 
-/// Shares the vault between Macs through a folder that both can see, such as iCloud Drive.
+/// Locks the sync files. It works without asking, because syncing runs by itself.
+/// It can't open a password: those are sealed with the vault's own key.
+public protocol SyncKey {
+    var publicKey: P256.KeyAgreement.PublicKey { get }
+    func sharedSecretFromKeyAgreement(with publicKeyShare: P256.KeyAgreement.PublicKey) throws -> SharedSecret
+}
+extension P256.KeyAgreement.PrivateKey: SyncKey {}
+extension SecureEnclave.P256.KeyAgreement.PrivateKey: SyncKey {}
+
+/// Shares the vault between Macs through a folder that both can see. In iCloud Drive that means Macs
+/// signed in to the same Apple Account.
 ///
-/// Each Mac writes one file and only reads the others, so the folder never has two Macs editing the same
-/// file. Every file is encrypted with a key made from the pairing code, so whoever runs the folder sees
-/// no sites, usernames or passwords. The pairing code alone doesn't open passwords either: those are
-/// sealed to the security chip of each approved Mac.
+/// Each Mac writes one file for each Mac it approved, encrypted with a key that only those two can work
+/// out from their security chips. No key is ever in the folder, and the folder never has two Macs
+/// editing the same file. Passwords inside are sealed once more, to a key that needs Touch ID.
 public final class Sharing {
-    private struct Settings: Codable { let code: Data; let folder: String }
-    private static let ending = "passrat-vault"
+    private struct Settings: Codable { let folder: String }
+    private static let cardEnding = "passrat-mac", syncEnding = "passrat-sync"
+    /// How long a click on Share keeps looking for another Mac.
+    static let patience: TimeInterval = 30 * 60
+
+    public struct State: Equatable {
+        public var folder: String?
+        public var looking = false
+        /// Macs that also clicked Share, with the number both should show.
+        public var found: [Found] = []
+        /// Approved here, but this Mac is not approved there yet.
+        public var waitingFor: [Mac] = []
+        public var sharedWith: [Mac] = []
+        public var problem: String?
+        public var isOn: Bool { folder != nil }
+        public init() {}
+    }
+    public struct Found: Equatable, Identifiable {
+        public let mac: Mac
+        public let number: String
+        public var id: String { mac.id + number }
+    }
 
     private let vault: Vault
+    private let syncKey: SyncKey
+    private let me: Mac
     private let settingsURL: URL
     /// Held for a whole operation, which can wait for the network or for Touch ID.
     private let lock = NSLock()
-    private var settings: Settings? { didSet { tell { $0.folder = settings?.folder; $0.code = settings.map { Self.text($0.code) } } } }
-    private var written: Vault.Shared?
+    private var settings: Settings?
+    private var pairing: Pairing?
+    private var lookingSince: Date?
+    private var allowed: [Pairing.Match] = []
+    private var linkedBefore: [Mac] = []
+    private var pairKeys: [Data: SymmetricKey] = [:]
+    private var written: [String: Vault.Shared] = [:]
 
-    /// What a window shows. Reading it never waits.
-    public struct State: Equatable {
-        public var folder: String?
-        public var code: String?
-        /// Macs that know the code but have not been approved on this one.
-        public var pending: [Mac] = []
-        public var problem: String?
-        public var isOn: Bool { code != nil }
-        public init() {}
-    }
     private let stateLock = NSLock()
     private var current = State()
+    /// What a window shows. Reading it never waits.
     public var state: State { stateLock.withLock { current } }
     private func tell(_ edit: (inout State) -> Void) { stateLock.withLock { edit(&current) } }
 
-    public init(vault: Vault, directory: URL) throws {
+    public init(vault: Vault, directory: URL, syncKey: SyncKey) {
         self.vault = vault
+        self.syncKey = syncKey
+        me = vault.thisMac(syncKey: syncKey.publicKey.x963Representation)
         settingsURL = directory.appendingPathComponent("sharing.json")
-        if FileManager.default.fileExists(atPath: settingsURL.path) {
-            load(try JSONDecoder().decode(Settings.self, from: Data(contentsOf: settingsURL)))
-        }
+        settings = (try? Data(contentsOf: settingsURL)).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) }
+        // Sharing from 0.3.0, which used a typed code, never reached a second Mac.
+        if vault.macs.allSatisfy({ $0.syncKey == nil }) { settings = nil }
+        current.folder = settings?.folder
+        current.waitingFor = settings == nil ? [] : vault.macs
     }
 
-    private func load(_ saved: Settings) { settings = saved } // apart from init, so the state follows
-
-    /// Starts a new shared vault and returns the code for the other Mac.
-    public func start(in folder: URL) throws -> String {
-        try lock.withLock {
-            var code = Data(count: 15)
-            guard code.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, 15, $0.baseAddress!) }) == errSecSuccess
-            else { throw CocoaError(.featureUnsupported) }
-            try use(Settings(code: code, folder: folder.path))
-            try publish()
-            return Self.text(code)
+    public static func openOnThisMac(vault: Vault, directory: URL) throws -> Sharing {
+        let url = directory.appendingPathComponent("sync.bin")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            var error: Unmanaged<CFError>?
+            guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, .privateKeyUsage, &error)
+            else { throw error!.takeRetainedValue() }
+            try Vault.writePrivate(SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access).dataRepresentation, to: url)
         }
+        let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: Data(contentsOf: url))
+        return Sharing(vault: vault, directory: directory, syncKey: key)
     }
 
-    /// Joins the vault another Mac shared. The Macs already in it still have to approve this one.
-    public func join(_ typed: String, in folder: URL, context: LAContext) throws {
-        guard let code = Self.bytes(typed) else { throw PassRatError.badCode }
+    /// The one click. Starts looking for other Macs where the person clicked it too.
+    public func share(in folder: URL) throws {
         try lock.withLock {
-            let next = Settings(code: code, folder: folder.path)
-            let others = Self.others(next, except: vault.shared.mac.id)
-            guard !others.isEmpty else { throw PassRatError.noSharedVault }
-            try vault.approve(others.map(\.mac), context: context)
-            try use(next)
-            for other in others { try vault.merge(other) }
-            try publish()
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let next = Settings(folder: folder.path)
+            try Vault.writePrivate(try JSONEncoder().encode(next), to: settingsURL)
+            settings = next; written = [:]
+            pairing = Pairing(me: me); lookingSince = Date(); allowed = []
+            linkedBefore = vault.macs.filter { read(from: $0) != nil }
+            tell { $0.folder = next.folder; $0.looking = true; $0.found = [] }
         }
+        sync()
     }
 
-    /// Lets a waiting Mac open the passwords on this one.
-    public func approve(_ mac: Mac, context: LAContext) throws {
+    /// Lets a found Mac open the passwords on this one. The person has compared the number and approved.
+    public func approve(_ found: Found, context: LAContext) throws {
         try lock.withLock {
-            // Only the exact Mac the person saw, with the key it had then.
-            guard let settings, let other = Self.others(settings, except: vault.shared.mac.id).first(where: { $0.mac == mac }) else { throw PassRatError.noSharedVault }
-            try vault.approve([mac], context: context)
-            try vault.merge(other)
+            let match = Pairing.Match(mac: found.mac, number: found.number)
+            guard pairing?.matches.contains(match) == true else { throw PassRatError.notPaired }
+            try vault.approve([found.mac], context: context)
+            if let theirs = read(from: found.mac) { try vault.merge(theirs, from: found.mac) }
             try vault.dropEqualCopies(context: context)
-            tell { $0.pending.removeAll { $0 == mac } }
-            try publish()
+            allowed.append(match)
         }
+        sync()
     }
 
     /// Takes in changes from the other Macs and hands out this one's.
@@ -88,11 +117,23 @@ public final class Sharing {
         lock.withLock {
             guard let settings else { return }
             do {
-                let others = Self.others(settings, except: vault.shared.mac.id), known = vault.macs
-                tell { $0.pending = others.map(\.mac).filter { !known.contains($0) } }
-                for other in others where known.contains(other.mac) { try vault.merge(other) }
-                try publish()
-                tell { $0.problem = nil }
+                var linked: [Mac] = []
+                for mac in vault.macs {
+                    guard let theirs = read(from: mac) else { continue }
+                    try vault.merge(theirs, from: mac)
+                    linked.append(mac)
+                }
+                try look(settings, linked: linked)
+                let macs = vault.macs
+                try publish(settings, to: macs)
+                let matches = pairing?.matches ?? []
+                tell {
+                    $0.looking = pairing != nil
+                    $0.found = matches.filter { !allowed.contains($0) }.map { Found(mac: $0.mac, number: $0.number) }
+                    $0.sharedWith = linked
+                    $0.waitingFor = macs.filter { !linked.contains($0) }
+                    $0.problem = nil
+                }
             } catch { tell { $0.problem = "The shared folder can't be used right now. Changes stay on this Mac until it can." } }
         }
     }
@@ -100,68 +141,79 @@ public final class Sharing {
     public func stop() throws {
         try lock.withLock {
             guard let settings else { return }
-            try? FileManager.default.removeItem(at: Self.file(settings, vault.shared.mac.id))
-            try FileManager.default.removeItem(at: settingsURL)
-            self.settings = nil; written = nil; tell { $0 = State() }
+            for url in files(settings) {
+                let name = url.lastPathComponent
+                if name == "\(me.id).\(Self.cardEnding)" || (url.pathExtension == Self.syncEnding && name.contains(me.id)) { try? FileManager.default.removeItem(at: url) }
+            }
+            try? FileManager.default.removeItem(at: settingsURL)
+            self.settings = nil; pairing = nil; written = [:]
+            tell { $0 = State() }
             try vault.forgetMacs()
         }
     }
 
-    // MARK: Files
+    // MARK: Finding the other Mac
 
-    private func use(_ next: Settings) throws {
-        try FileManager.default.createDirectory(atPath: next.folder, withIntermediateDirectories: true)
-        try Vault.writePrivate(try JSONEncoder().encode(next), to: settingsURL)
-        settings = next; written = nil
-    }
-
-    private func publish() throws {
-        guard let settings else { return }
-        let now = vault.shared, url = Self.file(settings, now.mac.id)
-        if now == written, FileManager.default.fileExists(atPath: url.path) { return }
-        let box = try AES.GCM.seal(try JSONEncoder().encode(now), using: Self.key(settings.code), authenticating: Data(now.mac.id.utf8))
-        try box.combined!.write(to: url, options: .atomic)
-        written = now
-    }
-
-    private static func file(_ settings: Settings, _ mac: String) -> URL {
-        URL(fileURLWithPath: settings.folder).appendingPathComponent("\(mac).\(ending)")
-    }
-
-    /// Files that don't open with the code, or that sit under another Mac's name, are ignored.
-    private static func others(_ settings: Settings, except mine: String) -> [Vault.Shared] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: settings.folder), includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.pathExtension == ending }.compactMap { url in
-            let id = url.deletingPathExtension().lastPathComponent
-            guard id != mine, let data = try? Data(contentsOf: url), let box = try? AES.GCM.SealedBox(combined: data),
-                  let plain = try? AES.GCM.open(box, using: key(settings.code), authenticating: Data(id.utf8)),
-                  let shared = try? JSONDecoder().decode(Vault.Shared.self, from: plain),
-                  shared.mac.id == id, Vault.isShowable(shared.mac.name),
-                  (try? P256.KeyAgreement.PublicKey(x963Representation: shared.mac.publicKey)) != nil else { return nil }
-            return shared
+    private func look(_ settings: Settings, linked: [Mac]) throws {
+        let mine = URL(fileURLWithPath: settings.folder).appendingPathComponent("\(me.id).\(Self.cardEnding)")
+        if let pairing {
+            let others = files(settings).filter { $0.pathExtension == Self.cardEnding && $0 != mine }.compactMap { url -> Card? in
+                guard let data = try? Data(contentsOf: url), data.count < 1_000_000, let card = try? JSONDecoder().decode(Card.self, from: data),
+                      card.id != me.id, "\(card.id).\(Self.cardEnding)" == url.lastPathComponent, UUID(uuidString: card.id) != nil,
+                      !card.name.isEmpty, card.name.count <= 80, Vault.isShowable(card.name) else { return nil }
+                return card
+            }
+            let open = others.filter { card in !linked.contains { $0.id == card.id } }
+            // Done once a new Mac was approved on both sides and no other one is still looking.
+            if (open.isEmpty && !linked.allSatisfy(linkedBefore.contains)) || Date().timeIntervalSince(lookingSince ?? .distantPast) > Self.patience {
+                self.pairing = nil
+            } else {
+                let before = pairing.card
+                pairing.step(open)
+                if pairing.card != before || !FileManager.default.fileExists(atPath: mine.path) {
+                    try JSONEncoder().encode(pairing.card).write(to: mine, options: .atomic)
+                }
+                return
+            }
         }
+        if FileManager.default.fileExists(atPath: mine.path) { try FileManager.default.removeItem(at: mine) }
     }
 
-    private static func key(_ code: Data) -> SymmetricKey {
-        HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: code), info: Data("passrat-sharing-v1".utf8), outputByteCount: 32)
+    // MARK: Sync files
+
+    private func files(_ settings: Settings) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: settings.folder), includingPropertiesForKeys: nil)) ?? []
     }
 
-    // MARK: Pairing code: 120 random bits, without letters that look like numbers
-
-    private static let letters = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
-
-    static func text(_ code: Data) -> String {
-        let bits = code.flatMap { byte in (0..<8).map { (byte >> (7 - $0)) & 1 } }
-        let out = stride(from: 0, to: bits.count, by: 5).map { letters[bits[$0..<$0 + 5].reduce(0) { $0 << 1 | Int($1) }] }
-        return stride(from: 0, to: out.count, by: 4).map { String(out[$0..<$0 + 4]) }.joined(separator: "-")
+    private func file(_ settings: Settings, from: String, to: String) -> URL {
+        URL(fileURLWithPath: settings.folder).appendingPathComponent("\(from)_\(to).\(Self.syncEnding)")
     }
 
-    static func bytes(_ typed: String) -> Data? {
-        let clean = typed.uppercased().replacingOccurrences(of: "O", with: "0").replacingOccurrences(of: "I", with: "1").replacingOccurrences(of: "L", with: "1")
-            .filter { $0 != "-" && !$0.isWhitespace }
-        let values = clean.compactMap { letters.firstIndex(of: $0) }
-        guard clean.count == 24, values.count == 24 else { return nil }
-        let bits = values.flatMap { value in (0..<5).map { (value >> (4 - $0)) & 1 } }
-        return Data(stride(from: 0, to: 120, by: 8).map { UInt8(bits[$0..<$0 + 8].reduce(0) { $0 << 1 | $1 }) })
+    private func key(for mac: Mac) throws -> SymmetricKey {
+        guard let data = mac.syncKey else { throw PassRatError.notPaired }
+        if let known = pairKeys[data] { return known }
+        let key = try syncKey.sharedSecretFromKeyAgreement(with: P256.KeyAgreement.PublicKey(x963Representation: data))
+            .hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("passrat-sharing-v2".utf8), outputByteCount: 32)
+        pairKeys[data] = key
+        return key
+    }
+
+    /// Nil when the file isn't there yet, or wasn't made by that Mac for this one.
+    private func read(from mac: Mac) -> Vault.Shared? {
+        guard let settings, let data = try? Data(contentsOf: file(settings, from: mac.id, to: me.id)),
+              let box = try? AES.GCM.SealedBox(combined: data), let key = try? key(for: mac),
+              let plain = try? AES.GCM.open(box, using: key, authenticating: Data("\(mac.id)>\(me.id)".utf8)) else { return nil }
+        return try? JSONDecoder().decode(Vault.Shared.self, from: plain)
+    }
+
+    private func publish(_ settings: Settings, to macs: [Mac]) throws {
+        let now = vault.shared
+        for mac in macs where mac.syncKey != nil {
+            let url = file(settings, from: me.id, to: mac.id)
+            if written[mac.id] == now, FileManager.default.fileExists(atPath: url.path) { continue }
+            let box = try AES.GCM.seal(try JSONEncoder().encode(now), using: key(for: mac), authenticating: Data("\(me.id)>\(mac.id)".utf8))
+            try box.combined!.write(to: url, options: .atomic)
+            written[mac.id] = now
+        }
     }
 }

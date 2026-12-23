@@ -1,7 +1,7 @@
 // Shows a key next to a login box when PassRat has a login for this exact site.
 (() => {
   const TEXT = {
-    noHost: 'Chrome can\'t reach PassRat. Run its install.sh again, then restart Chrome.',
+    noHost: 'Chrome can\'t reach PassRat. Open the PassRat app once, then restart Chrome.',
     noApp: 'Open the PassRat app, then try again.',
     notAllowed: 'Choose "Allow Page Filling…" from the PassRat menu first.',
     notApproved: 'Not filled, because it wasn\'t approved.',

@@ -6,33 +6,24 @@ A password manager for one person, on one Mac, that Claude can use without seein
 - Claude can ask to fill a login. You approve each fill with Touch ID or your Mac password.
 - It fills Claude's built-in browser and Google Chrome.
 
-## Install
+## Install or update
 
-Do this on each Mac where Claude runs a browser for you. It builds the app on that Mac, puts it in `~/Applications` and connects it to Claude Code.
+1. If PassRat is running, choose **Quit PassRat** from its key icon in the menu bar.
+2. Open `PassRat.dmg` and drag PassRat onto Applications.
+3. Open PassRat from Applications. The app isn't checked by Apple (that needs a paid developer account), so macOS blocks it the first time. Click **Done**, open System Settings > Privacy & Security, scroll down and click **Open Anyway**.
 
-```bash
-./install.sh
-```
+PassRat then connects itself to Claude Code and prepares the Chrome extension. Its setup window shows what still needs a click, such as **Allow…** for page filling. An older copy in the Applications folder inside your home folder goes to the Trash. Saved logins stay.
 
-If it says Swift is missing, run `xcode-select --install` first. If it says it "couldn't determine the current working directory", move the `passrat` folder out of Downloads into your home folder and run it from there.
+If an earlier install left files locked, PassRat lists them and offers to unlock them with your Mac password.
 
-To update, replace the `passrat` folder with the new one and run `./install.sh` again. Your logins are kept in `~/Library/Application Support/PassRat`, which the installer does not touch. macOS may ask you to allow page filling again: in System Settings, under Accessibility, remove PassRat with the minus button, then choose **Allow Page Filling…** once more.
-
-Then:
-
-1. Click the key icon in the menu bar and choose **Allow Page Filling…**. Turn on PassRat under Accessibility in System Settings.
-2. Start a new Claude Code session, so it picks up the connection.
-3. Ask Claude to "add a login for example.com". The entry box opens. Start with an account that doesn't matter.
-4. Ask Claude to sign in there. Read the site name in the Touch ID prompt before you approve.
-
-Touch ID appears on the Mac where the browser runs, so you need to be at that Mac.
+Start a new Claude Code session, so it picks up the connection. Then ask Claude to "add a login for example.com" and try a sign-in with an account that doesn't matter. Touch ID appears on the Mac where the browser runs.
 
 ## Chrome extension
 
 It uses the same vault as the app and Claude, on the Mac it runs on.
 
-1. Run `./install.sh`. It puts the extension in `~/Applications/PassRat Chrome Extension`.
-2. In Chrome, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick that folder.
+1. In PassRat, choose **Setup…** and click **Show Folder** next to Chrome extension.
+2. In Chrome, open `chrome://extensions`, turn on **Developer mode** and drag the folder onto that page.
 3. Open a login page you saved a login for. Click the key in the login box, then approve with Touch ID.
 
 To add a login, click the PassRat icon in Chrome's toolbar and choose **Add a login for this site…**. Do these steps on each Mac and in each Chrome profile. After an update, click the reload arrow on the PassRat card in `chrome://extensions`.
@@ -41,17 +32,18 @@ The extension only learns which sites and usernames you saved for the page you'r
 
 ## Two Macs
 
-Both Macs can share one vault. It syncs through a folder both can see: iCloud Drive if you have it, or any synced folder you choose. Update PassRat on both Macs first and save a backup on each.
+Both Macs can share one vault through iCloud Drive.
 
-1. On the first Mac, choose **Share Between Macs…** from the PassRat menu and click **Start Sharing**. It shows a code.
-2. On the second Mac, choose **Share Between Macs…**, type the code, click **Join…** and approve with Touch ID.
-3. Back on the first Mac, a window asks about the second one. Click **Approve…**.
+1. Choose **Share With My Macs** from the PassRat menu on each Mac.
+2. Both show the same number. Approve with Touch ID on each.
 
-iCloud can take a few minutes. The first sync joins both vaults and keeps every login. If the two Macs hold different passwords for the same login, both are kept and **Logins…** lets you choose.
+The first sync joins both vaults and keeps every login. If the two Macs hold different passwords for the same login, both are kept and **Logins…** lets you choose.
 
+- iCloud Drive is private to your Apple Account, so only your own Macs can find each other there. You can also choose another synced folder.
+- If the numbers differ, don't approve: something between the Macs swapped a key.
+- The folder never holds a password, a login or a private key that can be read. While the Macs look for each other it shows their names and public keys. After that it holds one encrypted file in each direction, locked with keys from both Macs' security chips.
 - Changes sync while PassRat runs. Without internet, each Mac keeps working and catches up later.
-- The folder holds encrypted files only. Sites, usernames and passwords can't be read there. The code opens the list of sites and usernames, so keep it private; opening a password also takes an approved Mac and Touch ID.
-- If you lose a Mac, choose **Stop Sharing…** on the other, start again with a new code, and change your passwords. The lost Mac keeps the passwords it had, behind its own Touch ID or password.
+- If you lose a Mac, choose **Stop Sharing…** on the other and change your passwords. The lost Mac keeps the passwords it had, behind its own Touch ID or password.
 - Sync is not a backup: a deleted login is deleted on both. Use **Save Backup…** too.
 
 ## How it protects a password
@@ -67,6 +59,10 @@ iCloud can take a few minutes. The first sync joins both vaults and keeps every 
 - **Other software running as you.** Anything on this Mac that can run commands as you, Claude Code included, could swap the app or show its own approval prompt. Only approve a prompt you expected.
 - **Your email, bank and main accounts.** Keep those in an established password manager. This tool has had no outside security review.
 - It has no two-factor codes and no way to show a saved password.
+
+## Build
+
+`./build-app.sh` makes `dist/PassRat.dmg`. It needs Xcode and a signing certificate.
 
 ## Tests
 

@@ -13,13 +13,15 @@ public struct Login: Codable, Equatable, Identifiable {
     public var version: String?
 }
 
-/// Another Mac that shares this vault, with the public half of the key in its own security chip.
+/// Another Mac that shares this vault, with the public halves of two keys in its own security chip:
+/// one for passwords, which asks its owner each time, and one for the sync files, which doesn't.
 public struct Mac: Codable, Equatable, Identifiable {
     public let id: String
     public let name: String
     let publicKey: Data
-    /// The name is only for showing. A Mac with another key is another Mac.
-    public static func == (a: Mac, b: Mac) -> Bool { a.id == b.id && a.publicKey == b.publicKey }
+    let syncKey: Data?
+    /// The name is only for showing. A Mac with other keys is another Mac.
+    public static func == (a: Mac, b: Mac) -> Bool { a.id == b.id && a.publicKey == b.publicKey && a.syncKey == b.syncKey }
 }
 
 struct Seal: Codable, Equatable { let encapsulatedKey: Data; let ciphertext: Data }
@@ -174,12 +176,12 @@ public final class Vault {
 
     // MARK: Sharing
 
-    struct Shared: Codable, Equatable { let mac: Mac; let logins: [SealedLogin]; let retired: Set<String> }
+    struct Shared: Codable, Equatable { let logins: [SealedLogin]; let retired: Set<String> }
 
-    var shared: Shared {
-        lock.withLock {
-            Shared(mac: Mac(id: file.mac, name: name, publicKey: key.publicKey.x963Representation), logins: file.logins, retired: file.retired)
-        }
+    var shared: Shared { lock.withLock { Shared(logins: file.logins, retired: file.retired) } }
+
+    func thisMac(syncKey: Data) -> Mac {
+        Mac(id: lock.withLock { file.mac }, name: name, publicKey: key.publicKey.x963Representation, syncKey: syncKey)
     }
 
     public var macs: [Mac] { lock.withLock { file.macs } }
@@ -210,8 +212,8 @@ public final class Vault {
     }
 
     /// Takes in what an approved Mac has.
-    func merge(_ other: Shared) throws {
-        guard lock.withLock({ file.macs.contains(other.mac) }) else { return }
+    func merge(_ other: Shared, from mac: Mac) throws {
+        guard lock.withLock({ file.macs.contains(mac) }) else { return }
         try change { next in
             next.retired.formUnion(other.retired)
             for login in other.logins where Origin.normalize(login.site) == login.site && Self.isShowable(login.username) && Self.isShowable(login.savedOn) {

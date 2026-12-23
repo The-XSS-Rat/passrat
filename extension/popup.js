@@ -10,7 +10,7 @@ const $ = (id) => document.getElementById(id);
     $('note').textContent = {
       badSite: 'PassRat only works on https pages.',
       noApp: 'Open the PassRat app, then try again.',
-    }[reply?.code] || 'Chrome can\'t reach PassRat. Run its install.sh again, then restart Chrome.';
+    }[reply?.code] || 'Chrome can\'t reach PassRat. Open the PassRat app once, then restart Chrome.';
     return;
   }
   $('note').textContent = reply.logins.length ? 'Pick a login to fill:' : 'No login saved for this site.';
