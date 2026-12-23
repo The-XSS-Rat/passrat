@@ -86,6 +86,21 @@ struct ListView: View {
     private func reload() { logins = vault.list() }
 }
 
+struct NoticeView: View {
+    let title: String
+    let text: String
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.headline)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+            HStack { Spacer(); Button("OK", action: close).keyboardShortcut(.defaultAction) }
+        }
+        .padding(20).frame(width: 360)
+    }
+}
+
 struct BackupView: View {
     let vault: Vault
     let restoring: Bool

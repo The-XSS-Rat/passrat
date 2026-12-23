@@ -101,10 +101,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func allowFilling() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         guard AXIsProcessTrustedWithOptions(options) else { return }
-        let alert = NSAlert()
-        alert.messageText = "Page filling is on"
-        alert.informativeText = "PassRat can fill Claude's built-in browser and Google Chrome, after you approve each fill."
-        alert.runModal()
+        // A window, not an alert: an alert greys out the whole PassRat menu until someone closes it.
+        show("filling", "PassRat", secret: false, NoticeView(
+            title: "Page filling is on",
+            text: "PassRat can fill Claude's built-in browser and Google Chrome, after you approve each fill.",
+            close: closer("filling")))
     }
 
     @objc private func copyCommand() {

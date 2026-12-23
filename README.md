@@ -14,7 +14,9 @@ Do this on each Mac where Claude runs a browser for you. It builds the app on th
 ./install.sh
 ```
 
-If it says Swift is missing, run `xcode-select --install` first.
+If it says Swift is missing, run `xcode-select --install` first. If it says it "couldn't determine the current working directory", move the `passrat` folder out of Downloads into your home folder and run it from there.
+
+To update, replace the `passrat` folder with the new one and run `./install.sh` again. Your logins are kept in `~/Library/Application Support/PassRat`, which the installer does not touch. macOS may ask you to allow page filling again: in System Settings, under Accessibility, remove PassRat with the minus button, then choose **Allow Page Filling…** once more.
 
 Then:
 
