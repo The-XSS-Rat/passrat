@@ -9,7 +9,7 @@ A password manager for one person, on one Mac, that Claude can use without seein
 ## Install or update
 
 1. If PassRat is running, choose **Quit PassRat** from its key icon in the menu bar.
-2. Open `PassRat.dmg` and drag PassRat onto Applications.
+2. Double-click `PassRat.zip` and drag PassRat into your Applications folder. Choose **Replace** if Finder asks.
 3. Open PassRat from Applications. The app isn't checked by Apple (that needs a paid developer account), so macOS blocks it the first time. Click **Done**, open System Settings > Privacy & Security, scroll down and click **Open Anyway**.
 
 PassRat then connects itself to Claude Code and prepares the Chrome extension. Its setup window shows what still needs a click, such as **Allow…** for page filling. An older copy in the Applications folder inside your home folder goes to the Trash. Saved logins stay.
@@ -17,6 +17,16 @@ PassRat then connects itself to Claude Code and prepares the Chrome extension. I
 If an earlier install left files locked, PassRat lists them and offers to unlock them with your Mac password.
 
 Start a new Claude Code session, so it picks up the connection. Then ask Claude to "add a login for example.com" and try a sign-in with an account that doesn't matter. Touch ID appears on the Mac where the browser runs.
+
+## Automatic updates
+
+From version 0.5.0 on, PassRat updates itself. A new version goes in the PassRat folder in iCloud Drive as `PassRat Update.zip`. Each Mac where PassRat runs finds it, installs it and opens again, once PassRat's windows are closed and no fill is waiting. Saved logins and sharing stay. The old version goes to the Trash.
+
+- Only a newer version signed with the release key is installed. That key is in the security chip of the Mac where PassRat is built, and each signature needs Touch ID or the Mac password there. Any other `PassRat….zip` in the folder is refused with a message.
+- An update must also carry the same Apple certificate, so macOS should keep the page-filling permission. That certificate runs out on 5 December 2027.
+- macOS shouldn't show **Open Anyway** for these updates, because PassRat checks and installs them itself.
+- Chrome uses the new extension after a restart.
+- If the Mac with the release key is lost, one install by hand with a new key is needed.
 
 ## Chrome extension
 
@@ -26,7 +36,7 @@ It uses the same vault as the app and Claude, on the Mac it runs on.
 2. In Chrome, open `chrome://extensions`, turn on **Developer mode** and drag the folder onto that page.
 3. Open a login page you saved a login for. Click the key in the login box, then approve with Touch ID.
 
-To add a login, click the PassRat icon in Chrome's toolbar and choose **Add a login for this site…**. Do these steps on each Mac and in each Chrome profile. After an update, click the reload arrow on the PassRat card in `chrome://extensions`.
+To add a login, click the PassRat icon in Chrome's toolbar and choose **Add a login for this site…**. Do these steps on each Mac and in each Chrome profile. After an update, restart Chrome.
 
 The extension only learns which sites and usernames you saved for the page you're on. The app puts the password in the page itself, so the extension never has it. It doesn't fill sign-up forms, change-password forms or logins framed inside another site. It doesn't submit the form.
 
@@ -62,7 +72,9 @@ The first sync joins both vaults and keeps every login. If the two Macs hold dif
 
 ## Build
 
-`./build-app.sh` makes `dist/PassRat.dmg`. It needs Xcode and a signing certificate.
+`./build-app.sh` makes `dist/PassRat.zip`. It needs Xcode and a signing certificate.
+
+`./build-app.sh --release` also signs it, which asks for Touch ID, and puts it in iCloud Drive for every Mac. Raise `VERSION` and `BUILD` first, and the version in `extension/manifest.json` and `Sources/PassRat/MCP.swift`.
 
 ## Tests
 

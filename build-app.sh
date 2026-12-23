@@ -1,8 +1,11 @@
 #!/bin/bash
-# Builds PassRat for Apple silicon and Intel Macs and puts it in dist/PassRat.dmg.
+# Builds PassRat for Apple silicon and Intel Macs and puts it in dist/PassRat.zip.
+# With --release it also signs it as an update, which asks for Touch ID, and puts that in iCloud Drive,
+# where PassRat on each Mac finds it and installs it.
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION=0.4.0
+VERSION=0.5.0
+BUILD=6 # must go up with every release
 swift build -c release --arch arm64 --arch x86_64 --product PassRat
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 APP="$WORK/PassRat/PassRat.app"
@@ -21,7 +24,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>CFBundleIconFile</key><string>PassRat</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleVersion</key><string>$BUILD</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
@@ -31,7 +34,13 @@ ID=$(security find-identity -v -p codesigning | awk '/Developer ID Application|A
 [ -n "$ID" ] || { echo "No signing certificate on this Mac."; exit 1; }
 codesign --force --options runtime --sign "$ID" "$APP"
 codesign --verify --strict --deep "$APP"
-ln -s /Applications "$WORK/PassRat/Applications"
-rm -f dist/PassRat.dmg
-hdiutil create -quiet -volname PassRat -srcfolder "$WORK/PassRat" -format UDZO dist/PassRat.dmg
-echo "Built dist/PassRat.dmg ($VERSION)"
+rm -f dist/PassRat.zip
+ditto -c -k --norsrc --noextattr --noacl --keepParent "$APP" dist/PassRat.zip
+echo "Built dist/PassRat.zip ($VERSION)"
+[ "${1:-}" = --release ] || exit 0
+swift build -c release --product passrat-release
+FOLDER="$HOME/Library/Mobile Documents/com~apple~CloudDocs/PassRat"
+"$(swift build -c release --show-bin-path)/passrat-release" sign dist/PassRat.zip "$BUILD" "$VERSION" "$WORK/update.zip"
+mkdir -p "$FOLDER"
+mv "$WORK/update.zip" "$FOLDER/PassRat Update.zip"
+echo "Released $VERSION. Each Mac installs it when PassRat is running and not in use."

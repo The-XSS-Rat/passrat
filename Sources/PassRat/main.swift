@@ -12,13 +12,29 @@ if let caller = CommandLine.arguments.dropFirst().first, caller.hasPrefix("chrom
     exit(0)
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+/// Counts work that is going on right now, from any thread.
+final class Counter {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func during<T>(_ work: () -> T) -> T {
+        lock.withLock { count += 1 }
+        defer { lock.withLock { count -= 1 } }
+        return work()
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private var item: NSStatusItem!
     private var service: Service!
     private var sharing: ShareModel!
     private let installer = Installer(app: Bundle.main.bundleURL)
     private lazy var setup = SetupModel(installer)
     private var windows: [String: NSWindow] = [:]
+    private lazy var updater = Updater(app: Bundle.main.bundleURL)
+    private let versionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    /// Requests from Claude or Chrome that are being handled, such as a fill that waits for Touch ID.
+    private let requests = Counter()
 
     func applicationDidFinishLaunching(_ note: Notification) {
         prepare()
@@ -28,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } catch { fail(error.localizedDescription) }
         service.showEntryBox = { [weak self] site, username in self?.entry(site, username, fromClaude: true) ?? false }
         let service = self.service!
-        guard Socket.serve({ service.handle($0) }) else { fail("PassRat is already running, or its folder can't be used.") }
+        guard Socket.serve({ [requests] request in requests.during { service.handle(request) } }) else { fail("PassRat is already running, or its folder can't be used.") }
 
         // Without an Edit menu, paste does not work in the entry box.
         let edit = NSMenu(title: "Edit")
@@ -55,6 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         add(menu, "Save Backup…", #selector(backup))
         add(menu, "Restore Backup…", #selector(restore))
         menu.addItem(.separator())
+        menu.addItem(versionItem)
+        menu.delegate = self
         menu.addItem(withTitle: "Quit PassRat", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
 
@@ -70,7 +88,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if UserDefaults.standard.string(forKey: "setUp") != version {
             UserDefaults.standard.set(version, forKey: "setUp")
             showSetup()
+        } else if UserDefaults.standard.bool(forKey: "couldFill"), !AXIsProcessTrusted() { showSetup() }
+        UserDefaults.standard.removeObject(forKey: "couldFill")
+
+        updater?.isBusy = { [weak self] in
+            guard let self else { return true }
+            return !self.windows.isEmpty || self.requests.value > 0 || self.sharing.busy || self.sharing.state.looking
         }
+        updater?.folders = { [weak self] in
+            Array(Set([ShareModel.usual?.path, self?.sharing.state.folder].compactMap { $0 })).map { URL(fileURLWithPath: $0) }
+        }
+        updater?.tell = { [weak self] title, text in
+            guard let self else { return }
+            self.show("update", "PassRat", secret: false, NoticeView(title: title, text: text, close: self.closer("update")))
+        }
+        updater?.start()
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        versionItem.title = updater?.waiting == true ? "Update ready. Installs when PassRat isn't in use." : "Version \(version)"
     }
 
     /// Checks that nothing from an earlier install is in the way, before the vault is opened.
