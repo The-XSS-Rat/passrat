@@ -222,7 +222,7 @@ final class SharingTests: XCTestCase {
     func testOpensAVaultFromBeforeSharing() throws {
         let key = SoftKey(), id = "0b5e", site = "https://old.example", user = "rat"
         var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: Scheme.suite, info: Scheme.info)
-        let sealed = try sender.seal(Data("made-up-old".utf8), authenticating: SealedLogin.binding(id: id, site: site, username: user))
+        let sealed = try sender.seal(Data("made-up-old".utf8), authenticating: SealedLogin(id: id, site: site, username: user, savedOn: "", savedAt: Date(), seals: [:]).binding)
         let json: [String: Any] = ["version": 1, "logins": [["id": id, "site": site, "username": user,
             "encapsulatedKey": sender.encapsulatedKey.base64EncodedString(), "ciphertext": sealed.base64EncodedString()]]]
         let dir = root.appendingPathComponent("Pro")

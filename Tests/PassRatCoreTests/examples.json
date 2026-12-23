@@ -1,0 +1,41 @@
+{
+  "pair" : {
+    "file" : "k5IyLo3zuUY8585kewEvdENnNSbsuv2Jyy6ESRBXo00E3fGZjwpzyTCZo5sFbgrfgCoerpZv",
+    "from" : "3b77ece7-930e-4f0f-8745-380edeffe4f4",
+    "key" : "jOCkVx4oPERReyNgEbV2LVjVOfePHMAmx4TMPd7rFm0=",
+    "macPrivate" : "9heCCRv1lYmta45X4Pfdfe5Jx9S1EeJlpgkHpf2VQaA=",
+    "macPublic" : "BEh+c71cxG/Gunsr8cwe48JxJxwVRnvevsh2LNC/Mhg7fgp9faQzel2UeCq0Ge6RJL90WT9/C1hRk5zGHThmn0Q=",
+    "pcPrivate" : "Q2+lyOLxeEw3r+vgvVtlLz0h6fM+ujPMpwZSuXVTn6s=",
+    "pcPublic" : "BGJ26uLQ5043ZVJ04ltr+u1CCyxqFf6pkNohCUtYFIiwGnWCrPahnKLAeZkXLB94WDxtV2+LXGpr9McXoZ/i+jg=",
+    "plain" : "{\"logins\":[],\"retired\":[]}",
+    "to" : "d4b570b5-90a5-4fc8-bc3e-ae6b8c0f7dd7"
+  },
+  "readerPrivate" : "xW5utiMCCGO8Xysn+OO6CQsAjRxc9uuFn7N22YBsvdQ=",
+  "readerPublic" : "BOW/hGx3qbTR8TghcqDjSJTPYuusp4Od5W7Gz/2JONYHPXMbwMDnpn05QXLb+GvLH58Qe7cIbbx8C/It9CKDmQo=",
+  "seals" : [
+    {
+      "binding" : "AAAAJGI0Yjc5MWEzLTllY2EtNDE1Yi1hODc2LTNiN2ZjZWJkMmM0YgAAABNodHRwczovL2V4YW1wbGUuY29tAAAAD3NhbUBleGFtcGxlLmNvbQ==",
+      "ciphertext" : "czRSTvsiiowWtgXLLMnl07ThE1FXHwz8lZXO0kZwuy+8+A==",
+      "encapsulatedKey" : "BPv28vq2rEOv6lchBvjeTx0fXYlQJnHV3VLs4W1Qzcl8tvqF9Z/w287j3U7xkznkXF8SDxV50QsAN+VwWER8QDE=",
+      "parts" : [
+        "b4b791a3-9eca-415b-a876-3b7fcebd2c4b",
+        "https://example.com",
+        "sam@example.com"
+      ],
+      "value" : "made-up password 1"
+    },
+    {
+      "binding" : "AAAABnNlY3JldAAAACRiNGI3OTFhMy05ZWNhLTQxNWItYTg3Ni0zYjdmY2ViZDJjNGIAAAAkOTM4MmE4OWItZjBmYS00ZjBkLTk3NzYtMjI0ZTg5MGI5Y2MwAAAABHByb2QAAAALRVhBTVBMRV9LRVk=",
+      "ciphertext" : "NOf3OmjCwgt037bQsrKPxN1N6sg7tD1BZGFMW6v+OKBqx2lPEaYoVHD4",
+      "encapsulatedKey" : "BKPcW66QWk3Sq/LjPx71KHv+v4yVhwAoXb1arMCNZvHU953b+8YMkQanYsbX5koqIr6Yp0gBZVUf3UntGruKePA=",
+      "parts" : [
+        "secret",
+        "b4b791a3-9eca-415b-a876-3b7fcebd2c4b",
+        "9382a89b-f0fa-4f0d-9776-224e890b9cc0",
+        "prod",
+        "EXAMPLE_KEY"
+      ],
+      "value" : "made-up wachtwoord é 🐀"
+    }
+  ]
+}

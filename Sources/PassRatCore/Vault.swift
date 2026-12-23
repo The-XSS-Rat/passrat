@@ -26,9 +26,40 @@ public struct Mac: Codable, Equatable, Identifiable {
 
 struct Seal: Codable, Equatable { let encapsulatedKey: Data; let ciphertext: Data }
 
+/// Something secret in the vault, sealed once for each Mac that may open it.
+protocol Sealed: Codable, Equatable {
+    var id: String { get }
+    var savedOn: String { get }
+    var savedAt: Date { get }
+    var seals: [String: Seal] { get set }
+    /// Everything but the secret itself.
+    var boundParts: [String] { get }
+    /// What to share to give someone this: its project, or `project/environment/name` for just this one.
+    /// A login goes by site and username. Nothing is shared with someone else unless the owner picked it.
+    var scopes: [String] { get }
+    /// Whether something from another Mac makes sense here.
+    var isValid: Bool { get }
+    /// The same thing saved at another time or on another Mac.
+    func isSame(as other: Self) -> Bool
+}
+
+extension Sealed {
+    /// Bound into the encryption, so editing the site, name or project in the file makes
+    /// the secret impossible to open.
+    var binding: Data {
+        var out = Data()
+        for part in boundParts {
+            let bytes = Data(part.utf8)
+            withUnsafeBytes(of: UInt32(bytes.count).bigEndian) { out.append(contentsOf: $0) }
+            out.append(bytes)
+        }
+        return out
+    }
+}
+
 /// One saved password. It never changes: saving again makes a new one and retires the old.
 /// The password is sealed once for each Mac that may open it.
-struct SealedLogin: Codable, Equatable {
+struct SealedLogin: Sealed {
     let id: String
     let site: String
     let username: String
@@ -36,19 +67,11 @@ struct SealedLogin: Codable, Equatable {
     let savedAt: Date
     var seals: [String: Seal]
 
-    func isSameLogin(as other: SealedLogin) -> Bool { site == other.site && username == other.username }
+    func isSame(as other: SealedLogin) -> Bool { site == other.site && username == other.username }
 
-    /// Bound into the encryption, so editing the site or username in the file makes
-    /// the password impossible to open.
-    static func binding(id: String, site: String, username: String) -> Data {
-        var out = Data()
-        for part in [id, site, username] {
-            let bytes = Data(part.utf8)
-            withUnsafeBytes(of: UInt32(bytes.count).bigEndian) { out.append(contentsOf: $0) }
-            out.append(bytes)
-        }
-        return out
-    }
+    var boundParts: [String] { [id, site, username] }
+    var scopes: [String] { ["login/\(site)/\(username)"] }
+    var isValid: Bool { Origin.normalize(site) == site && Vault.isShowable(username) && Vault.isShowable(savedOn) }
 }
 
 /// Holds the private key. Sealing needs only the public key; opening asks the person.
@@ -93,11 +116,38 @@ public final class Vault {
     /// `retired` holds the ids of replaced and deleted logins and only ever grows. Merging two vaults is
     /// joining both lists and dropping what either side retired, so the order and timing don't matter,
     /// and two passwords saved at the same time on two Macs both survive.
-    struct File: Codable { var version = 2; var mac: String; var macs: [Mac] = []; var logins: [SealedLogin] = []; var retired: Set<String> = [] }
+    struct File: Codable, Equatable {
+        var version = 3; var mac: String; var macs: [Mac] = []; var logins: [SealedLogin] = []; var retired: Set<String> = []
+        var projects: [Project] = []; var secrets: [SealedSecret] = []; var people: [Person] = []
+        /// Ids of what someone could open who no longer may. Replacing a value gives it a new id, which clears it here.
+        var exposed: Set<String> = []
+
+        mutating func dropRetired() {
+            people.removeAll { retired.contains($0.id) }
+            logins.removeAll { retired.contains($0.id) }
+            projects.removeAll { retired.contains($0.id) }
+            secrets.removeAll { retired.contains($0.id) || retired.contains($0.project) }
+            exposed.formUnion(Self.tidy(&logins, people, retired))
+            exposed.formUnion(Self.tidy(&secrets, people, retired))
+            exposed.formIntersection(logins.map(\.id) + secrets.map(\.id))
+        }
+
+        /// What someone may no longer open isn't kept for them either, also when another Mac still sends it.
+        private static func tidy<T: Sealed>(_ items: inout [T], _ people: [Person], _ retired: Set<String>) -> Set<String> {
+            var exposed: Set<String> = []
+            for index in items.indices {
+                let item = items[index]
+                items[index].seals = item.seals.filter { seal in !retired.contains(seal.key) && (people.first { $0.id == seal.key }?.mayOpen(item) ?? true) }
+                if items[index].seals.count < item.seals.count { exposed.insert(item.id) }
+            }
+            return exposed
+        }
+    }
+    private struct SecondFile: Codable { let mac: String; let macs: [Mac]; let logins: [SealedLogin]; let retired: Set<String> }
 
     private let fileURL: URL
     private let key: VaultKey
-    private let name: String
+    let name: String
     private var file: File
     private let lock = NSLock()
     /// Called after every change to the file.
@@ -110,7 +160,14 @@ public final class Vault {
         let (found, isNew) = try Self.read(fileURL)
         file = found
         // This Mac's id has to stay the same from the start.
-        if isNew { try Self.writePrivate(try JSONEncoder().encode(file), to: fileURL) }
+        if isNew {
+            // Older versions of PassRat can't read the new file, so the old one stays next to it.
+            let old = directory.appendingPathComponent("vault-before-0.6.json")
+            if FileManager.default.fileExists(atPath: fileURL.path), !FileManager.default.fileExists(atPath: old.path) {
+                try Self.writePrivate(Data(contentsOf: fileURL), to: old)
+            }
+            try Self.writePrivate(try JSONEncoder().encode(file), to: fileURL)
+        }
     }
 
     /// Opens the real vault, making its key the first time.
@@ -120,7 +177,8 @@ public final class Vault {
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         let keyURL = directory.appendingPathComponent("key.bin")
         if !fm.fileExists(atPath: keyURL.path) {
-            guard try read(directory.appendingPathComponent("vault.json")).file.logins.isEmpty else { throw PassRatError.keyMissing }
+            let file = try read(directory.appendingPathComponent("vault.json")).file
+            guard file.logins.isEmpty && file.secrets.isEmpty else { throw PassRatError.keyMissing }
             try writePrivate(EnclaveKey.create(), to: keyURL)
         }
         return try Vault(directory: directory, key: EnclaveKey(blob: Data(contentsOf: keyURL)))
@@ -129,7 +187,7 @@ public final class Vault {
     public func list() -> [Login] {
         lock.withLock {
             file.logins.map { login in
-                let others = file.logins.filter { $0.isSameLogin(as: login) }.count > 1
+                let others = file.logins.filter { $0.isSame(as: login) }.count > 1
                 return Login(id: login.id, site: login.site, username: login.username,
                              ready: login.seals[file.mac] != nil,
                              version: others ? "saved on \(login.savedOn), \(login.savedAt.formatted(date: .abbreviated, time: .shortened))" : nil)
@@ -143,21 +201,40 @@ public final class Vault {
     /// replaces the old password.
     @discardableResult
     public func save(site: String, username: String, password: String) throws -> Login {
-        guard let origin = Origin.normalize(site) else { throw PassRatError.badSite }
-        let name = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard Self.isShowable(name) else { throw PassRatError.badUsername }
-        guard !password.isEmpty else { throw PassRatError.emptyPassword }
-        let id = UUID().uuidString.lowercased()
-        try change { next in
-            var login = SealedLogin(id: id, site: origin, username: name, savedOn: self.name, savedAt: Date(), seals: [:])
-            for (mac, publicKey) in try readers(next) { login.seals[mac] = try Self.seal(password, login, publicKey) }
-            retire(&next) { $0.isSameLogin(as: login) }
-            next.logins.append(login)
-        }
-        return self.login(id: id)!
+        let id = try save([NewLogin(site: site, username: username, password: password)])[0]
+        return login(id: id)!
     }
 
-    public func delete(id: String) throws { try change { next in retire(&next) { $0.id == id } } }
+    public struct NewLogin: Equatable {
+        public let site, username, password: String
+        public init(site: String, username: String, password: String) { self.site = site; self.username = username; self.password = password }
+    }
+
+    /// Saves all of them or none.
+    @discardableResult
+    public func save(_ items: [NewLogin]) throws -> [String] {
+        let new = try items.map { item -> (SealedLogin, String) in
+            guard let origin = Origin.normalize(item.site) else { throw PassRatError.badSite }
+            let name = item.username.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard Self.isShowable(name) else { throw PassRatError.badUsername }
+            guard !item.password.isEmpty else { throw PassRatError.emptyPassword }
+            return (SealedLogin(id: UUID().uuidString.lowercased(), site: origin, username: name, savedOn: self.name, savedAt: Date(), seals: [:]), item.password)
+        }
+        try change { next in try add(new, to: &next, \.logins) }
+        return new.map(\.0.id)
+    }
+
+    /// Seals new items for every Mac and retires what they replace.
+    func add<T: Sealed>(_ new: [(T, String)], to file: inout File, _ list: WritableKeyPath<File, [T]>) throws {
+        for (item, value) in new {
+            var item = item
+            for (mac, publicKey) in try readers(file, item) { item.seals[mac] = try Self.seal(value, item, publicKey) }
+            retire(&file, list) { $0.isSame(as: item) }
+            file[keyPath: list].append(item)
+        }
+    }
+
+    public func delete(id: String) throws { try change { next in retire(&next, \.logins) { $0.id == id } } }
 
     /// Opens one password. With the real key this shows the system approval prompt.
     /// Only the filler, the backup and sharing call this; no reply to Claude is built from it.
@@ -176,9 +253,23 @@ public final class Vault {
 
     // MARK: Sharing
 
-    struct Shared: Codable, Equatable { let logins: [SealedLogin]; let retired: Set<String> }
+    /// Macs with a version from before projects leave everything after `retired` out.
+    struct Shared: Codable, Equatable {
+        let logins: [SealedLogin]; let retired: Set<String>
+        var projects: [Project]?; var secrets: [SealedSecret]?
+        var name: String?
+        var people: [Person]?
+        var exposed: Set<String>?
+        /// Only in what a person gets: "member", the version of this format, and the owner's Macs.
+        var kind: String?; var format: Int?; var owners: [Owner]?
+        /// Where that Mac keeps its sync files, and when it wrote this one.
+        var home: Sharing.Home?; var at: Date?
+    }
 
-    var shared: Shared { lock.withLock { Shared(logins: file.logins, retired: file.retired) } }
+    var shared: Shared { lock.withLock { Shared(logins: file.logins, retired: file.retired, projects: file.projects, secrets: file.secrets, people: file.people, exposed: file.exposed) } }
+
+    /// The current contents, for the parts of the vault in other files.
+    var contents: File { lock.withLock { file } }
 
     func thisMac(syncKey: Data) -> Mac {
         Mac(id: lock.withLock { file.mac }, name: name, publicKey: key.publicKey.x963Representation, syncKey: syncKey)
@@ -192,22 +283,38 @@ public final class Vault {
         // Goes round again for a login that was saved while the person was approving.
         while true {
             let start = lock.withLock { file }
-            let todo = start.logins.filter { $0.seals[start.mac] != nil && !done.contains($0.id) }
-            if todo.isEmpty && macs.allSatisfy(start.macs.contains) { return }
-            var opened: [String: String] = [:]
-            for login in todo { opened[login.id] = try open(login, start.mac, context) }
+            let logins = try openAll(start.logins, start.mac, except: done, context), secrets = try openAll(start.secrets, start.mac, except: done, context)
+            if logins.isEmpty && secrets.isEmpty && macs.allSatisfy(start.macs.contains) { return }
             try change { next in
                 next.macs.removeAll { old in macs.contains { $0.id == old.id } }
                 next.macs += macs
-                for index in next.logins.indices {
-                    guard let password = opened[next.logins[index].id] else { continue }
-                    for mac in macs {
-                        let publicKey = try P256.KeyAgreement.PublicKey(x963Representation: mac.publicKey)
-                        next.logins[index].seals[mac.id] = try Self.seal(password, next.logins[index], publicKey)
-                    }
-                }
+                try Self.share(logins, in: &next.logins, with: macs)
+                try Self.share(secrets, in: &next.secrets, with: macs)
             }
-            done.formUnion(opened.keys)
+            done.formUnion(logins.keys)
+            done.formUnion(secrets.keys)
+        }
+    }
+
+    private func openAll<T: Sealed>(_ items: [T], _ mac: String, except done: Set<String>, _ context: LAContext) throws -> [String: String] {
+        var opened: [String: String] = [:]
+        for item in items where item.seals[mac] != nil && !done.contains(item.id) { opened[item.id] = try open(item, mac, context) }
+        return opened
+    }
+
+    private static func share<T: Sealed>(_ opened: [String: String], in items: inout [T], with macs: [Mac]) throws {
+        for index in items.indices {
+            guard let value = opened[items[index].id] else { continue }
+            for mac in macs { items[index].seals[mac.id] = try seal(value, items[index], P256.KeyAgreement.PublicKey(x963Representation: mac.publicKey)) }
+        }
+    }
+
+    static func join<T: Sealed>(_ theirs: [T], into mine: inout [T]) {
+        for item in theirs where item.isValid {
+            if let index = mine.firstIndex(where: { $0.id == item.id }) {
+                guard mine[index].isSame(as: item) else { continue }
+                mine[index].seals.merge(item.seals) { mine, _ in mine }
+            } else { mine.append(item) }
         }
     }
 
@@ -216,68 +323,92 @@ public final class Vault {
         guard lock.withLock({ file.macs.contains(mac) }) else { return }
         try change { next in
             next.retired.formUnion(other.retired)
-            for login in other.logins where Origin.normalize(login.site) == login.site && Self.isShowable(login.username) && Self.isShowable(login.savedOn) {
-                if let index = next.logins.firstIndex(where: { $0.id == login.id }) {
-                    guard next.logins[index].isSameLogin(as: login) else { continue }
-                    next.logins[index].seals.merge(login.seals) { mine, _ in mine }
-                } else { next.logins.append(login) }
+            Self.join(other.logins, into: &next.logins)
+            Self.join(other.secrets ?? [], into: &next.secrets)
+            for project in other.projects ?? [] where project.isValid {
+                if let index = next.projects.firstIndex(where: { $0.id == project.id }) {
+                    if project.isNewer(than: next.projects[index]) { next.projects[index] = project }
+                } else { next.projects.append(project) }
             }
-            next.logins.removeAll { next.retired.contains($0.id) }
+            for person in other.people ?? [] where person.isValid {
+                if let index = next.people.firstIndex(where: { $0.id == person.id }) {
+                    if person.isNewer(than: next.people[index]) { next.people[index] = person }
+                } else { next.people.append(person) }
+            }
+            next.exposed.formUnion(other.exposed ?? [])
+            next.dropRetired()
+            if let name = other.name, !name.isEmpty, Self.isShowable(name), let index = next.macs.firstIndex(of: mac), next.macs[index].name != name {
+                next.macs[index] = Mac(id: mac.id, name: name, publicKey: mac.publicKey, syncKey: mac.syncKey)
+            }
         }
+    }
+
+    /// A copy of the vault file next to it, before something big changes. It stays encrypted.
+    func saveCopy() throws {
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        try Self.writePrivate(try JSONEncoder().encode(contents), to: fileURL.deletingLastPathComponent().appendingPathComponent("vault-copy-\(stamp).json"))
     }
 
     /// Two Macs that held the same login before they were joined. Drops the copy when the passwords are equal.
     /// Every Mac keeps the lowest id, so two Macs doing this at once agree.
     func dropEqualCopies(context: LAContext) throws {
         let start = lock.withLock { file }
-        var kept: [String: String] = [:], copies: Set<String> = []
-        for login in start.logins.sorted(by: { $0.id < $1.id })
-        where login.seals[start.mac] != nil && start.logins.contains(where: { $0.id != login.id && $0.isSameLogin(as: login) }) {
-            let password = try open(login, start.mac, context)
-            let same = [login.site, login.username, password].joined(separator: "\n")
-            if kept[same] == nil { kept[same] = login.id } else { copies.insert(login.id) }
+        let copies = try equalCopies(start.logins, start.mac, context).union(equalCopies(start.secrets, start.mac, context))
+        try change { next in
+            retire(&next, \.logins) { copies.contains($0.id) }
+            retire(&next, \.secrets) { copies.contains($0.id) }
         }
-        try change { next in retire(&next) { copies.contains($0.id) } }
+    }
+
+    private func equalCopies<T: Sealed>(_ items: [T], _ mac: String, _ context: LAContext) throws -> Set<String> {
+        var kept: [(T, String)] = [], copies: Set<String> = []
+        for item in items.sorted(by: { $0.id < $1.id }) where item.seals[mac] != nil && items.contains(where: { $0.id != item.id && $0.isSame(as: item) }) {
+            let value = try open(item, mac, context)
+            if kept.contains(where: { $0.0.isSame(as: item) && $0.1 == value }) { copies.insert(item.id) } else { kept.append((item, value)) }
+        }
+        return copies
     }
 
     /// Stops sharing. Logins this Mac can't open stay on the Mac that can.
     func forgetMacs() throws {
         try change { next in
-            next.macs = []
+            next.macs = []; next.people = []
             next.logins.removeAll { $0.seals[next.mac] == nil }
             for index in next.logins.indices { next.logins[index].seals = next.logins[index].seals.filter { $0.key == next.mac } }
+            next.secrets.removeAll { $0.seals[next.mac] == nil }
+            for index in next.secrets.indices { next.secrets[index].seals = next.secrets[index].seals.filter { $0.key == next.mac } }
         }
     }
 
     // MARK: Parts
 
-    private func readers(_ file: File) throws -> [(String, P256.KeyAgreement.PublicKey)] {
+    private func readers<T: Sealed>(_ file: File, _ item: T) throws -> [(String, P256.KeyAgreement.PublicKey)] {
         try [(file.mac, key.publicKey)] + file.macs.map { ($0.id, try P256.KeyAgreement.PublicKey(x963Representation: $0.publicKey)) }
+            + file.people.filter { $0.mayOpen(item) }.map { ($0.id, try P256.KeyAgreement.PublicKey(x963Representation: $0.publicKey)) }
     }
 
-    private static func seal(_ password: String, _ login: SealedLogin, _ publicKey: P256.KeyAgreement.PublicKey) throws -> Seal {
+    static func seal<T: Sealed>(_ value: String, _ item: T, _ publicKey: P256.KeyAgreement.PublicKey) throws -> Seal {
         var sender = try HPKE.Sender(recipientKey: publicKey, ciphersuite: Scheme.suite, info: Scheme.info)
-        let ciphertext = try sender.seal(Data(password.utf8), authenticating: SealedLogin.binding(id: login.id, site: login.site, username: login.username))
+        let ciphertext = try sender.seal(Data(value.utf8), authenticating: item.binding)
         return Seal(encapsulatedKey: sender.encapsulatedKey, ciphertext: ciphertext)
     }
 
-    private func open(_ login: SealedLogin, _ mac: String, _ context: LAContext) throws -> String {
-        guard let seal = login.seals[mac] else { throw PassRatError.notReady }
-        let data = try key.open(encapsulatedKey: seal.encapsulatedKey, ciphertext: seal.ciphertext,
-                                binding: SealedLogin.binding(id: login.id, site: login.site, username: login.username), context: context)
+    func open<T: Sealed>(_ item: T, _ mac: String, _ context: LAContext) throws -> String {
+        guard let seal = item.seals[mac] else { throw PassRatError.notReady }
+        let data = try key.open(encapsulatedKey: seal.encapsulatedKey, ciphertext: seal.ciphertext, binding: item.binding, context: context)
         return String(decoding: data, as: UTF8.self)
     }
 
-    private func retire(_ file: inout File, where matches: (SealedLogin) -> Bool) {
-        file.retired.formUnion(file.logins.filter(matches).map(\.id))
-        file.logins.removeAll(where: matches)
+    func retire<T: Sealed>(_ file: inout File, _ list: WritableKeyPath<File, [T]>, where matches: (T) -> Bool) {
+        file.retired.formUnion(file[keyPath: list].filter(matches).map(\.id))
+        file[keyPath: list].removeAll(where: matches)
     }
 
-    private func change(_ edit: (inout File) throws -> Void) throws {
+    func change(_ edit: (inout File) throws -> Void) throws {
         let wrote = try lock.withLock {
             var next = file
             try edit(&next)
-            guard next.logins != file.logins || next.retired != file.retired || next.macs != file.macs else { return false }
+            guard next != file || zip(next.macs, file.macs).contains(where: { $0.name != $1.name }) else { return false }
             try Self.writePrivate(try JSONEncoder().encode(next), to: fileURL)
             file = next
             return true
@@ -311,7 +442,10 @@ public final class Vault {
                                 seals: [file.mac: Seal(encapsulatedKey: $0.encapsulatedKey, ciphertext: $0.ciphertext)])
                 }
                 return (file, true)
-            case 2: return (try JSONDecoder().decode(File.self, from: data), false)
+            case 2:
+                let old = try JSONDecoder().decode(SecondFile.self, from: data)
+                return (File(mac: old.mac, macs: old.macs, logins: old.logins, retired: old.retired), true)
+            case 3: return (try JSONDecoder().decode(File.self, from: data), false)
             default: throw PassRatError.vaultDamaged("It was made by another version.")
             }
         } catch let error as PassRatError { throw error } catch {

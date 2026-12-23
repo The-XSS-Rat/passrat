@@ -11,20 +11,44 @@ public protocol SyncKey {
 extension P256.KeyAgreement.PrivateKey: SyncKey {}
 extension SecureEnclave.P256.KeyAgreement.PrivateKey: SyncKey {}
 
-/// Shares the vault between Macs through a folder that both can see. In iCloud Drive that means Macs
-/// signed in to the same Apple Account.
+/// Keeps the vault in a place that all the person's Macs can reach: a folder that syncs, such as iCloud
+/// Drive, or a bucket in their own Cloudflare R2.
 ///
 /// Each Mac writes one file for each Mac it approved, encrypted with a key that only those two can work
-/// out from their security chips. No key is ever in the folder, and the folder never has two Macs
-/// editing the same file. Passwords inside are sealed once more, to a key that needs Touch ID.
+/// out from their security chips. No key is ever in that place, and no two Macs write the same file, so
+/// changes made at the same time can't overwrite each other. Passwords and values inside are sealed once
+/// more, to a key that needs Touch ID.
 public final class Sharing {
-    private struct Settings: Codable { let folder: String }
+    public enum Home: String, Codable { case folder, cloud }
+
+    private struct Settings: Codable {
+        var folder: String?
+        var cloud: R2Place?
+        /// The place in use. Version 0.5 had only folders and doesn't write this.
+        var home: Home?
+        /// Still using the other place too, until every Mac has moved.
+        var leaving: Bool?
+        /// Delete this Mac's files from the old place once everyone has left it.
+        var tidy: Bool?
+        /// Ids of projects that stay on this Mac, or `Sharing.logins`.
+        var leaveOut: [String]?
+
+        var now: Home { home ?? .folder }
+        var places: [Home] { leaving == true ? [now, now == .folder ? .cloud : .folder] : [now] }
+    }
+    /// Stands for all logins in the list of what stays on this Mac.
+    public static let logins = "logins"
     private static let cardEnding = "passrat-mac", syncEnding = "passrat-sync"
     /// How long a click on Share keeps looking for another Mac.
     static let patience: TimeInterval = 30 * 60
 
     public struct State: Equatable {
+        public var home: Home?
         public var folder: String?
+        public var bucket: String?
+        /// Some Macs still have to move to the new place.
+        public var moving = false
+        public var leaveOut: Set<String> = []
         public var looking = false
         /// Macs that also clicked Share, with the number both should show.
         public var found: [Found] = []
@@ -32,7 +56,7 @@ public final class Sharing {
         public var waitingFor: [Mac] = []
         public var sharedWith: [Mac] = []
         public var problem: String?
-        public var isOn: Bool { folder != nil }
+        public var isOn: Bool { home != nil }
         public init() {}
     }
     public struct Found: Equatable, Identifiable {
@@ -40,20 +64,24 @@ public final class Sharing {
         public let number: String
         public var id: String { mac.id + number }
     }
+    public struct Report: Equatable { public let logins, projects, secrets: Int }
 
     private let vault: Vault
     private let syncKey: SyncKey
     private let me: Mac
     private let settingsURL: URL
+    private let openCloud: (R2Place) throws -> SyncStore
     /// Held for a whole operation, which can wait for the network or for Touch ID.
     private let lock = NSLock()
     private var settings: Settings?
+    private var stores: [Home: SyncStore] = [:]
     private var pairing: Pairing?
     private var lookingSince: Date?
     private var allowed: [Pairing.Match] = []
     private var linkedBefore: [Mac] = []
     private var pairKeys: [Data: SymmetricKey] = [:]
     private var written: [String: Vault.Shared] = [:]
+    private var cleaned: [Home: Set<String>] = [:]
 
     private let stateLock = NSLock()
     private var current = State()
@@ -61,19 +89,21 @@ public final class Sharing {
     public var state: State { stateLock.withLock { current } }
     private func tell(_ edit: (inout State) -> Void) { stateLock.withLock { edit(&current) } }
 
-    public init(vault: Vault, directory: URL, syncKey: SyncKey) {
+    /// `openCloud` gets the key for a bucket, normally from the Keychain.
+    public init(vault: Vault, directory: URL, syncKey: SyncKey, openCloud: @escaping (R2Place) throws -> SyncStore = { _ in throw StoreProblem.noKey }) {
         self.vault = vault
         self.syncKey = syncKey
+        self.openCloud = openCloud
         me = vault.thisMac(syncKey: syncKey.publicKey.x963Representation)
         settingsURL = directory.appendingPathComponent("sharing.json")
         settings = (try? Data(contentsOf: settingsURL)).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) }
         // Sharing from 0.3.0, which used a typed code, never reached a second Mac.
-        if vault.macs.allSatisfy({ $0.syncKey == nil }) { settings = nil }
-        current.folder = settings?.folder
-        current.waitingFor = settings == nil ? [] : vault.macs
+        if settings?.now == .folder, vault.macs.allSatisfy({ $0.syncKey == nil }) { settings = nil }
+        show()
+        tell { $0.waitingFor = settings == nil ? [] : vault.macs }
     }
 
-    public static func openOnThisMac(vault: Vault, directory: URL) throws -> Sharing {
+    public static func openOnThisMac(vault: Vault, directory: URL, openCloud: @escaping (R2Place) throws -> SyncStore) throws -> Sharing {
         let url = directory.appendingPathComponent("sync.bin")
         if !FileManager.default.fileExists(atPath: url.path) {
             var error: Unmanaged<CFError>?
@@ -82,33 +112,106 @@ public final class Sharing {
             try Vault.writePrivate(SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access).dataRepresentation, to: url)
         }
         let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: Data(contentsOf: url))
-        return Sharing(vault: vault, directory: directory, syncKey: key)
+        return Sharing(vault: vault, directory: directory, syncKey: key, openCloud: openCloud)
     }
 
+    private func show() {
+        let settings = settings
+        tell {
+            $0.home = settings?.now
+            $0.folder = settings?.folder
+            $0.bucket = settings?.cloud?.bucket
+            $0.moving = settings?.leaving == true
+            $0.leaveOut = Set(settings?.leaveOut ?? [])
+            $0.looking = pairing != nil
+            if settings == nil { $0 = State() }
+        }
+    }
+
+    private func set(_ next: Settings?) throws {
+        if let next { try Vault.writePrivate(try JSONEncoder().encode(next), to: settingsURL) } else if FileManager.default.fileExists(atPath: settingsURL.path) {
+            try FileManager.default.removeItem(at: settingsURL)
+        }
+        settings = next
+        written = [:]; cleaned = [:]
+        show()
+    }
+
+    private func store(_ home: Home) throws -> SyncStore {
+        if let store = stores[home] { return store }
+        let store: SyncStore
+        switch home {
+        case .folder: store = FolderStore(folder: URL(fileURLWithPath: settings?.folder ?? "/nonexistent"))
+        case .cloud:
+            guard let place = settings?.cloud else { throw StoreProblem.noKey }
+            store = try openCloud(place)
+        }
+        stores[home] = store
+        return store
+    }
+
+    // MARK: Sharing
+
     /// The one click. Starts looking for other Macs where the person clicked it too.
+    /// The folder is used only when nothing is set up yet.
     public func share(in folder: URL) throws {
         try lock.withLock {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let next = Settings(folder: folder.path)
-            try Vault.writePrivate(try JSONEncoder().encode(next), to: settingsURL)
-            settings = next; written = [:]
-            pairing = Pairing(me: me); lookingSince = Date(); allowed = []
-            linkedBefore = vault.macs.filter { read(from: $0) != nil }
-            tell { $0.folder = next.folder; $0.looking = true; $0.found = [] }
+            if settings == nil {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                stores = [:]
+                try set(Settings(folder: folder.path, home: .folder))
+            }
+            startLooking()
         }
         sync()
+    }
+
+    private func startLooking() {
+        // Other people can't read a bucket, but Cloudflare can, so this Mac's name isn't written there.
+        let name = settings?.now == .cloud ? "Mac" : me.name
+        pairing = Pairing(me: Mac(id: me.id, name: name, publicKey: me.publicKey, syncKey: me.syncKey))
+        lookingSince = Date(); allowed = []
+        linkedBefore = vault.macs.filter { mac in settings!.places.contains { (try? read(from: mac, in: $0)) != nil } }
+        tell { $0.looking = true; $0.found = [] }
     }
 
     /// Lets a found Mac open the passwords on this one. The person has compared the number and approved.
     public func approve(_ found: Found, context: LAContext) throws {
         try lock.withLock {
             let match = Pairing.Match(mac: found.mac, number: found.number)
-            guard pairing?.matches.contains(match) == true else { throw PassRatError.notPaired }
+            // Someone else's device never gets everything.
+            guard pairing?.matches.contains(match) == true, !vault.people.contains(where: { $0.id == found.mac.id }) else { throw PassRatError.notPaired }
             try vault.approve([found.mac], context: context)
-            if let theirs = read(from: found.mac) { try vault.merge(theirs, from: found.mac) }
+            for place in settings?.places ?? [] { if let theirs = try? read(from: found.mac, in: place) { try vault.merge(theirs, from: found.mac) } }
             try vault.dropEqualCopies(context: context)
             allowed.append(match)
         }
+        sync()
+    }
+
+    /// Lets a found device of someone else open only what is shared with them. They can't change anything.
+    public func approve(_ found: Found, name: String, shared: Set<String>, context: LAContext) throws {
+        try lock.withLock {
+            let match = Pairing.Match(mac: found.mac, number: found.number)
+            guard pairing?.matches.contains(match) == true, let syncKey = found.mac.syncKey, !vault.macs.contains(where: { $0.id == found.mac.id }) else { throw PassRatError.notPaired }
+            try vault.setPerson(id: found.mac.id, name: name, publicKey: found.mac.publicKey, syncKey: syncKey, shared: shared, context: context)
+            allowed.append(match)
+        }
+        sync()
+    }
+
+    /// Changes what someone may open. More needs approval, because those secrets are opened and sealed again.
+    public func edit(person id: String, name: String, shared: Set<String>, context: LAContext) throws {
+        try lock.withLock {
+            guard let person = vault.people.first(where: { $0.id == id }) else { throw PassRatError.notFound }
+            try vault.setPerson(id: id, name: name, publicKey: person.publicKey, syncKey: person.syncKey, shared: shared, context: context)
+        }
+        sync()
+    }
+
+    /// They get nothing new from now on. What they opened before can't be taken back.
+    public func remove(person id: String) throws {
+        try vault.removePerson(id: id)
         sync()
     }
 
@@ -116,78 +219,169 @@ public final class Sharing {
     public func sync() {
         lock.withLock {
             guard let settings else { return }
-            do {
-                var linked: [Mac] = []
-                for mac in vault.macs {
-                    guard let theirs = read(from: mac) else { continue }
-                    try vault.merge(theirs, from: mac)
-                    linked.append(mac)
+            var problem: String?
+            func attempt(_ work: () throws -> Void) {
+                do { try work() } catch let error as StoreProblem { problem = problem ?? error.localizedDescription } catch {
+                    problem = problem ?? "The shared folder can't be used right now. Changes stay on this Mac until it can."
                 }
-                try look(settings, linked: linked)
-                let macs = vault.macs
-                try publish(settings, to: macs)
-                let matches = pairing?.matches ?? []
-                tell {
-                    $0.looking = pairing != nil
-                    $0.found = matches.filter { !allowed.contains($0) }.map { Found(mac: $0.mac, number: $0.number) }
-                    $0.sharedWith = linked
-                    $0.waitingFor = macs.filter { !linked.contains($0) }
-                    $0.problem = nil
+            }
+            var linked: [Mac] = [], moved = true
+            for mac in vault.macs {
+                var newest: Vault.Shared?
+                for place in settings.places {
+                    attempt {
+                        guard let theirs = try read(from: mac, in: place) else { return }
+                        try vault.merge(theirs, from: mac)
+                        if newest == nil || (theirs.at ?? .distantPast) > (newest!.at ?? .distantPast) { newest = theirs }
+                    }
                 }
-            } catch { tell { $0.problem = "The shared folder can't be used right now. Changes stay on this Mac until it can." } }
+                if newest != nil { linked.append(mac) }
+                if newest?.home != settings.now { moved = false }
+            }
+            attempt { try look(linked: linked) }
+            for place in settings.places { attempt { try publish(in: place) } }
+            if settings.leaving == true, moved, problem == nil { attempt { try leaveOldPlace() } }
+            let matches = pairing?.matches ?? [], macs = vault.macs
+            linked = macs.filter(linked.contains)
+            tell {
+                $0.looking = pairing != nil
+                $0.found = matches.filter { !allowed.contains($0) }.map { Found(mac: $0.mac, number: $0.number) }
+                $0.sharedWith = linked
+                $0.waitingFor = macs.filter { !linked.contains($0) }
+                $0.problem = problem
+            }
         }
     }
 
+    /// Stops sharing at once, also when the shared place can't be reached.
     public func stop() throws {
         try lock.withLock {
             guard let settings else { return }
-            for url in files(settings) {
-                let name = url.lastPathComponent
-                if name == "\(me.id).\(Self.cardEnding)" || (url.pathExtension == Self.syncEnding && name.contains(me.id)) { try? FileManager.default.removeItem(at: url) }
-            }
-            try? FileManager.default.removeItem(at: settingsURL)
-            self.settings = nil; pairing = nil; written = [:]
-            tell { $0 = State() }
-            try vault.forgetMacs()
+            for place in settings.places { try? removeFiles(in: place) }
+            try backToThisMac()
         }
+    }
+
+    private func backToThisMac() throws {
+        pairing = nil
+        try set(nil)
+        stores = [:]
+        try vault.forgetMacs()
+    }
+
+    // MARK: Moving
+
+    /// Moves to R2. Nothing is switched until everything was read back from the bucket. The vault on this Mac stays
+    /// complete, and the old shared folder keeps working until every approved Mac has moved.
+    public func moveToCloud(_ place: R2Place, store cloud: SyncStore, leaveOut: Set<String>, tidy: Bool) throws -> Report {
+        let report = try lock.withLock { () -> Report in
+            if let cloud = cloud as? R2Store { try cloud.check() }
+            try vault.saveCopy()
+            let hadFolder = settings?.now == .folder && settings?.folder != nil
+            let next = Settings(folder: settings?.folder, cloud: place, home: .cloud, leaving: hadFolder, tidy: tidy, leaveOut: leaveOut.sorted())
+            let report = try deliver(to: cloud, next)
+            stores[.cloud] = cloud
+            try set(next)
+            if vault.macs.isEmpty { startLooking() }
+            return report
+        }
+        sync()
+        return report
+    }
+
+    /// Moves out of R2, to a synced folder or to this Mac alone. First takes in the last changes of the other Macs.
+    public func moveFromCloud(to folder: URL?, tidy: Bool) throws {
+        try lock.withLock {
+            guard var next = settings, next.now == .cloud else { return }
+            for mac in vault.macs { if let theirs = try read(from: mac, in: .cloud) { try vault.merge(theirs, from: mac) } }
+            try vault.saveCopy()
+            guard let folder else {
+                if tidy { try removeFiles(in: .cloud) }
+                return try backToThisMac()
+            }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            next.folder = folder.path; next.home = .folder; next.leaving = true; next.tidy = tidy
+            let store = FolderStore(folder: folder)
+            _ = try deliver(to: store, next)
+            stores[.folder] = store
+            pairing = nil
+            try set(next)
+        }
+        sync()
+    }
+
+    /// Changes what stays on this Mac from now on. What was sent before is replaced at the next sync.
+    public func setLeaveOut(_ ids: Set<String>) throws {
+        try lock.withLock { guard var next = settings else { return }; next.leaveOut = ids.sorted(); try set(next) }
+        sync()
+    }
+
+    /// Everyone who gets a file from this Mac in that place, and what is in it. A bucket also holds a copy that
+    /// only this Mac can open, so the vault is there with one Mac too.
+    private func outbox(_ settings: Settings, _ place: Home) -> [(Mac, Vault.Shared)] {
+        let mine = content(settings)
+        return (vault.macs + (place == .cloud ? [me] : [])).filter { $0.syncKey != nil }.map { ($0, mine) }
+            + (place == settings.now ? vault.people.map { ($0.device, vault.content(for: $0, from: mine, me: me)) } : [])
+    }
+
+    private func deliver(to store: SyncStore, _ next: Settings) throws -> Report {
+        for (mac, content) in outbox(next, next.now) {
+            let data = try lockUp(content, for: mac), name = file(from: me.id, to: mac.id)
+            try store.write(name, data)
+            guard try store.read(name) == data, mac != me || same(try unlock(data, from: me), content) else {
+                try? store.delete(name)
+                throw StoreProblem.notArrived
+            }
+        }
+        let content = content(next)
+        return Report(logins: content.logins.count, projects: content.projects?.count ?? 0, secrets: content.secrets?.count ?? 0)
+    }
+
+    private func leaveOldPlace() throws {
+        guard var next = settings, let old = next.places.last, old != next.now else { return }
+        if next.tidy == true { try removeFiles(in: old) }
+        if old == .folder { next.folder = nil } else { next.cloud = nil }
+        next.leaving = nil; next.tidy = nil
+        stores[old] = nil
+        try set(next)
+    }
+
+    private func removeFiles(in place: Home) throws {
+        let store = try store(place)
+        // Files another Mac wrote stay, because that Mac may still use them.
+        for name in try store.names() where name == "\(me.id).\(Self.cardEnding)" || (name.hasPrefix("\(me.id)_") && name.hasSuffix(".\(Self.syncEnding)")) { try store.delete(name) }
     }
 
     // MARK: Finding the other Mac
 
-    private func look(_ settings: Settings, linked: [Mac]) throws {
-        let mine = URL(fileURLWithPath: settings.folder).appendingPathComponent("\(me.id).\(Self.cardEnding)")
+    private func look(linked: [Mac]) throws {
+        let store = try store(settings!.now), mine = "\(me.id).\(Self.cardEnding)"
         if let pairing {
-            let others = files(settings).filter { $0.pathExtension == Self.cardEnding && $0 != mine }.compactMap { url -> Card? in
-                guard let data = try? Data(contentsOf: url), data.count < 1_000_000, let card = try? JSONDecoder().decode(Card.self, from: data),
-                      card.id != me.id, "\(card.id).\(Self.cardEnding)" == url.lastPathComponent, UUID(uuidString: card.id) != nil,
+            let others = try store.names().filter { $0.hasSuffix(".\(Self.cardEnding)") && $0 != mine }.compactMap { name -> Card? in
+                guard let data = try store.read(name), data.count < 1_000_000, let card = try? JSONDecoder().decode(Card.self, from: data),
+                      card.id != me.id, "\(card.id).\(Self.cardEnding)" == name, UUID(uuidString: card.id) != nil,
                       !card.name.isEmpty, card.name.count <= 80, Vault.isShowable(card.name) else { return nil }
                 return card
             }
-            let open = others.filter { card in !linked.contains { $0.id == card.id } }
+            let known = vault.people
+            let open = others.filter { card in !linked.contains { $0.id == card.id } && !known.contains { $0.id == card.id } }
             // Done once a new Mac was approved on both sides and no other one is still looking.
             if (open.isEmpty && !linked.allSatisfy(linkedBefore.contains)) || Date().timeIntervalSince(lookingSince ?? .distantPast) > Self.patience {
                 self.pairing = nil
             } else {
                 let before = pairing.card
                 pairing.step(open)
-                if pairing.card != before || !FileManager.default.fileExists(atPath: mine.path) {
-                    try JSONEncoder().encode(pairing.card).write(to: mine, options: .atomic)
-                }
+                if try pairing.card != before || !store.has(mine) { try store.write(mine, try JSONEncoder().encode(pairing.card)) }
                 return
             }
         }
-        if FileManager.default.fileExists(atPath: mine.path) { try FileManager.default.removeItem(at: mine) }
+        // Once is enough after looking ended. A folder is checked each time, because that costs nothing.
+        if store is FolderStore || lookingSince != nil { try store.delete(mine); lookingSince = nil }
     }
 
     // MARK: Sync files
 
-    private func files(_ settings: Settings) -> [URL] {
-        (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: settings.folder), includingPropertiesForKeys: nil)) ?? []
-    }
-
-    private func file(_ settings: Settings, from: String, to: String) -> URL {
-        URL(fileURLWithPath: settings.folder).appendingPathComponent("\(from)_\(to).\(Self.syncEnding)")
-    }
+    private func file(from: String, to: String) -> String { "\(from)_\(to).\(Self.syncEnding)" }
 
     private func key(for mac: Mac) throws -> SymmetricKey {
         guard let data = mac.syncKey else { throw PassRatError.notPaired }
@@ -198,22 +392,42 @@ public final class Sharing {
         return key
     }
 
-    /// Nil when the file isn't there yet, or wasn't made by that Mac for this one.
-    private func read(from mac: Mac) -> Vault.Shared? {
-        guard let settings, let data = try? Data(contentsOf: file(settings, from: mac.id, to: me.id)),
-              let box = try? AES.GCM.SealedBox(combined: data), let key = try? key(for: mac),
+    private func lockUp(_ content: Vault.Shared, for mac: Mac) throws -> Data {
+        var content = content
+        content.at = Date()
+        return try AES.GCM.seal(try JSONEncoder().encode(content), using: key(for: mac), authenticating: Data("\(me.id)>\(mac.id)".utf8)).combined!
+    }
+
+    /// Nil when it wasn't made by that Mac for this one.
+    private func unlock(_ data: Data, from mac: Mac) -> Vault.Shared? {
+        guard let box = try? AES.GCM.SealedBox(combined: data), let key = try? key(for: mac),
               let plain = try? AES.GCM.open(box, using: key, authenticating: Data("\(mac.id)>\(me.id)".utf8)) else { return nil }
         return try? JSONDecoder().decode(Vault.Shared.self, from: plain)
     }
 
-    private func publish(_ settings: Settings, to macs: [Mac]) throws {
-        let now = vault.shared
-        for mac in macs where mac.syncKey != nil {
-            let url = file(settings, from: me.id, to: mac.id)
-            if written[mac.id] == now, FileManager.default.fileExists(atPath: url.path) { continue }
-            let box = try AES.GCM.seal(try JSONEncoder().encode(now), using: key(for: mac), authenticating: Data("\(me.id)>\(mac.id)".utf8))
-            try box.combined!.write(to: url, options: .atomic)
-            written[mac.id] = now
+    private func read(from mac: Mac, in place: Home) throws -> Vault.Shared? { try store(place).read(file(from: mac.id, to: me.id)).flatMap { unlock($0, from: mac) } }
+
+    private func content(_ settings: Settings) -> Vault.Shared {
+        let all = vault.shared, out = Set(settings.leaveOut ?? [])
+        return Vault.Shared(logins: out.contains(Self.logins) ? [] : all.logins, retired: all.retired,
+                            projects: all.projects?.filter { !out.contains($0.id) }, secrets: all.secrets?.filter { !out.contains($0.project) },
+                            name: me.name, people: all.people, exposed: all.exposed, home: settings.now)
+    }
+
+    private func same(_ a: Vault.Shared?, _ b: Vault.Shared) -> Bool { var a = a; a?.at = nil; return a == b }
+
+    private func publish(in place: Home) throws {
+        let store = try store(place), outbox = outbox(settings!, place)
+        for (mac, now) in outbox {
+            let name = file(from: me.id, to: mac.id), mark = "\(place) \(name)"
+            if written[mark] == now, try store.has(name) { continue }
+            try store.write(name, try lockUp(now, for: mac))
+            written[mark] = now
         }
+        // Files for someone who was removed.
+        let names = Set(outbox.map { file(from: me.id, to: $0.0.id) })
+        guard cleaned[place] != names else { return }
+        for name in try store.names() where name.hasPrefix("\(me.id)_") && name.hasSuffix(".\(Self.syncEnding)") && !names.contains(name) { try store.delete(name) }
+        cleaned[place] = names
     }
 }

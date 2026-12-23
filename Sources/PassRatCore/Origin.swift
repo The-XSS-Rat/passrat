@@ -4,6 +4,7 @@ public enum PassRatError: Error, LocalizedError, Equatable {
     case badSite, badUsername, emptyPassword, vaultDamaged(String), keyMissing, notFound
     case notReady, twoVersions, notPaired, notApproved
     case shortPassphrase, wrongPassphrase, badBackup
+    case badProjectName, projectExists, badEnvironment, badSecretName, emptySecret, secretNotFound, badPersonName
 
     public var errorDescription: String? {
         switch self {
@@ -19,6 +20,13 @@ public enum PassRatError: Error, LocalizedError, Equatable {
         case .notApproved: return "That was not approved, so nothing was shared."
         case .shortPassphrase: return "Use a passphrase of at least 14 characters."
         case .wrongPassphrase: return "Wrong passphrase, or the backup file is damaged."
+        case .badProjectName: return "Give the project a name of at most 60 characters."
+        case .projectExists: return "There is already a project with that name."
+        case .badPersonName: return "Give this person a name of at most 60 characters."
+        case .badEnvironment: return "An environment name can have letters, numbers, dots, dashes and underscores, up to 40."
+        case .badSecretName: return "A secret's name starts with a letter or underscore. Letters, numbers, dots, dashes and underscores can follow."
+        case .emptySecret: return "Type or paste a value first."
+        case .secretNotFound: return "That secret is not in the vault."
         case .badBackup: return "That is not a PassRat backup."
         }
     }

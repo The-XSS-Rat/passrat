@@ -1,0 +1,101 @@
+import CryptoKit
+import Foundation
+import LocalAuthentication
+
+/// Someone else's device, such as an employee's PC. It gets what was shared with it,
+/// can't change anything, and is never in `macs`, which opens everything.
+public struct Person: Codable, Equatable, Identifiable {
+    /// The id of the device.
+    public let id: String
+    public internal(set) var name: String
+    let publicKey: Data
+    let syncKey: Data
+    /// Whole projects by id, single secrets as `project/environment/name`, and logins as `login/site/username`.
+    public internal(set) var shared: Set<String>
+    var changedAt: Date
+    var changedOn: String
+
+    var device: Mac { Mac(id: id, name: name, publicKey: publicKey, syncKey: syncKey) }
+    var isValid: Bool {
+        Project.isName(name) && UUID(uuidString: id) != nil && [publicKey, syncKey].allSatisfy { (try? P256.KeyAgreement.PublicKey(x963Representation: $0)) != nil }
+    }
+    func mayOpen<T: Sealed>(_ item: T) -> Bool { !shared.isDisjoint(with: item.scopes) }
+    func isNewer(than other: Person) -> Bool { (changedAt, changedOn) > (other.changedAt, other.changedOn) }
+}
+
+/// One of the owner's Macs, in what a person gets. The person's device takes files from these only.
+struct Owner: Codable, Equatable { let id: String; let publicKey: Data; let syncKey: Data? }
+
+extension Vault {
+    public var people: [Person] { contents.people.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) } }
+
+    /// How many shared items this person should be able to open but can't yet, because another Mac saved them
+    /// before it knew about this person.
+    public func waiting(for person: Person) -> Int { lacking(contents.secrets, person) + lacking(contents.logins, person) }
+    private func lacking<T: Sealed>(_ items: [T], _ person: Person) -> Int { items.filter { person.mayOpen($0) && $0.seals[person.id] == nil }.count }
+
+    func setPerson(id: String, name: String, publicKey: Data, syncKey: Data, shared: Set<String>, context: LAContext) throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Project.isName(name) else { throw PassRatError.badPersonName }
+        let theirs = try P256.KeyAgreement.PublicKey(x963Representation: publicKey)
+        var values: [String: String] = [:]
+        func todo<T: Sealed>(_ items: [T], _ mac: String) -> [T] {
+            items.filter { !shared.isDisjoint(with: $0.scopes) && $0.seals[id] == nil && $0.seals[mac] != nil }
+        }
+        func give<T: Sealed>(_ items: inout [T]) throws {
+            for index in items.indices where !shared.isDisjoint(with: items[index].scopes) && items[index].seals[id] == nil {
+                if let value = values[items[index].id] { items[index].seals[id] = try Self.seal(value, items[index], theirs) }
+            }
+        }
+        while true {
+            let start = contents
+            for item in todo(start.secrets, start.mac) where values[item.id] == nil { values[item.id] = try open(item, start.mac, context) }
+            for item in todo(start.logins, start.mac) where values[item.id] == nil { values[item.id] = try open(item, start.mac, context) }
+            var missed = false
+            try change { next in
+                // Something was saved while the owner was approving: once more.
+                missed = (todo(next.secrets, next.mac).map(\.id) + todo(next.logins, next.mac).map(\.id)).contains { values[$0] == nil }
+                if missed { return }
+                guard !next.retired.contains(id) else { throw PassRatError.notPaired }
+                let before = next.people.first { $0.id == id }?.changedAt ?? .distantPast
+                next.people.removeAll { $0.id == id }
+                next.people.append(Person(id: id, name: name, publicKey: publicKey, syncKey: syncKey, shared: shared,
+                                          changedAt: max(Date(), before.addingTimeInterval(0.001)), changedOn: next.mac))
+                next.dropRetired()
+                try give(&next.secrets)
+                try give(&next.logins)
+            }
+            if !missed { return }
+        }
+    }
+
+    /// The device's id is remembered for good, so its access can't come back from a Mac that hasn't heard yet.
+    func removePerson(id: String) throws {
+        try change { next in
+            if next.people.contains(where: { $0.id == id }) { next.retired.insert(id) }
+            next.dropRetired()
+        }
+    }
+
+    /// What one person gets: only what is shared with them. The newest file replaces the one before it, so
+    /// there is nothing about deleted items, and nothing about other people or devices.
+    func content(for person: Person, from all: Shared, me: Mac) -> Shared {
+        func only<T: Sealed>(_ items: [T]) -> [T] {
+            items.filter { person.mayOpen($0) && $0.seals[person.id] != nil }.map { item in
+                var item = item
+                item.seals = item.seals.filter { $0.key == person.id }
+                return item
+            }
+        }
+        let secrets = only(all.secrets ?? [])
+        let projects = (all.projects ?? []).compactMap { project -> Project? in
+            if person.shared.contains(project.id) { return project }
+            // With single secrets, only the environments those are in.
+            var project = project
+            project.environments = Set(secrets.filter { $0.project == project.id }.map(\.environment)).sorted()
+            return project.environments.isEmpty ? nil : project
+        }
+        return Shared(logins: only(all.logins), retired: [], projects: projects, secrets: secrets, kind: "member", format: 1,
+                      owners: ([me] + contents.macs).map { Owner(id: $0.id, publicKey: $0.publicKey, syncKey: $0.syncKey) }, home: all.home)
+    }
+}

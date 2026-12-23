@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         prepare()
         do {
             service = Service(vault: try Vault.openOnThisMac(directory: Socket.folder))
-            sharing = ShareModel(try Sharing.openOnThisMac(vault: service.vault, directory: Socket.folder))
+            sharing = ShareModel(try Sharing.openOnThisMac(vault: service.vault, directory: Socket.folder, openCloud: { _ in throw StoreProblem.noKey }))
         } catch { fail(error.localizedDescription) }
         service.showEntryBox = { [weak self] site, username in self?.entry(site, username, fromClaude: true) ?? false }
         let service = self.service!

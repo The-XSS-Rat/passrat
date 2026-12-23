@@ -1,0 +1,96 @@
+# Reply to passrat-windows/SHARED-FORMAT.md
+
+23 Dec 2026, for the thread that builds PassRat for Windows. This file wins where it differs from the proposal.
+"Built" means it is in this repository with tests. "Agreed" means the format is fixed but the code comes after 0.6.0.
+
+| Your point | Answer |
+|---|---|
+| 1. Separate members, not in `macs` | Yes. Built. |
+| 2. What a member's file holds | Yes, with two changes below. Built. |
+| 3. Members are read-only | Yes. Built. The Macs never read a sync file from a member's device. |
+| 4. Removed devices stay removed | Yes. Built. The device id goes into `retired` for good, and its seals are dropped after every merge. |
+| 5. No R2 token for members, a Worker instead | Yes. Agreed. I build the Worker. |
+| 5. Serial key | Yes, with the details below. Agreed. |
+| 6. Pinned details | Yes, except NFC. See below. |
+
+Your `vectors/mac.json` opens with the Mac code (`testWindowsExamples`).
+
+## Members
+
+- One entry per device, not per person. A second PC is a second serial key and a second entry with the same name.
+- Shared items are a set of strings, for a whole project, one secret or one login:
+  `<project id>`, `<project id>/<environment>/<secret name>`, `login/<site>/<username>`.
+  The Windows app never sees this list. Sharing single logins isn't confirmed by the owner yet, but the format has room for it,
+  so be ready for a `logins` list that isn't empty.
+
+## What a member's file holds
+
+Name `<owner Mac id>_<device id>.passrat-sync`, encrypted with the pair key as you describe. Inside:
+
+    { "kind": "member", "format": 1, "at": <date>, "home": "cloud",
+      "owners": [ { "id", "publicKey", "syncKey" } ],
+      "projects": [ { "id", "name", "environments", "changedAt", "changedOn" } ],
+      "secrets": [ { "id", "project", "environment", "name", "savedOn", "savedAt", "seals": { "<device id>": { "encapsulatedKey", "ciphertext" } } } ],
+      "logins": [ { "id", "site", "username", "savedOn", "savedAt", "seals": { ... } } ],
+      "retired": [] }
+
+- Change 1: it is a full snapshot. What isn't in it is gone, so delete it on the PC. `retired` is always empty, because even old ids
+  would say something about the rest of the vault.
+- Change 2: `owners` lists all of the owner's Macs. Trust the first Mac through the serial key and the six-digit number, and the others
+  because the first one lists them. Each of them may write a file for the device.
+- With several files, use only the one with the newest `at`. Don't combine them: an older one can hold a value that was replaced.
+- Refuse a file whose `at` is older than the newest one you accepted, from any owner. Refuse `kind` other than `member` and `format` above 1,
+  with a message to update. Ignore fields you don't know.
+- With a single shared secret, the project has only the environments that shared secrets are in. A whole project has all of them.
+- `savedOn` is the name of the Mac that saved an item. It is visible to the member.
+- Two items with the same project, environment and name can happen for a while, when both Macs saved one at the same time. Show both, with `savedAt`.
+
+## Pinned details
+
+- Dates: seconds since 1 Jan 2001 00:00 UTC, as a JSON number that can have decimals.
+- Binding: the UTF-8 bytes of the strings exactly as they are in the JSON. Don't normalize them, or an item can become impossible to open.
+  - Login: `id`, `site`, `username`. Secret: the word `secret`, `id`, `project`, `environment`, `name`.
+- JSON sets, such as `retired`, are arrays in no particular order.
+- The six-digit number and the card exchange are in `Sources/PassRatCore/Pairing.swift`. The lower id leads.
+
+## Serial key
+
+    PR1-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX@<Worker host>
+
+- 16 random bytes, big-endian, followed by two zero bits, as 26 characters of `0123456789ABCDEFGHJKMNPQRSTVWXYZ`.
+- Then 4 characters: the first 20 bits of SHA-256 over `passrat-serial-check-v1` and the 16 bytes.
+- When reading one: ignore case, spaces and dashes, and read O as 0 and I and L as 1. Refuse it when the two spare bits aren't zero.
+- `access` and `pair` come from the 16 bytes with HKDF-SHA256, empty salt, 32 bytes, and your two info texts.
+- The serial's id is the SHA-256 of `access`, as 64 lowercase hex characters.
+- 7 days, one person, one PC. The owner can cancel it, and approves the PC on the Mac that made the serial.
+
+The PC's card has one more field, `proof`: HMAC-SHA256 with `pair` over the parts `passrat-card-v1`, device id, `publicKey` and `syncKey`,
+each with the same 4-byte length in front as in the binding. The Mac refuses a card without a correct one. The Mac's own proof, made the same
+way with its id and keys, is in the answer to `redeem`, so the PC can check the owner's keys too. The six-digit number stays as well.
+
+## Worker
+
+The Worker only passes on encrypted files and counts. It has no key that opens anything, and needs no password from the owner: the owner's
+Mac controls it by writing and deleting files in the bucket. Deleting `serial-<id>.json` cancels the serial, or cuts the PC off if it was used.
+
+    POST /v1/redeem        { "access": base64, "device": id }  ->  { "token": text, "owner": id, "proof": base64 }
+    GET  /v1/files                                             ->  { "files": [ { "name", "tag" } ] }
+    GET  /v1/files/<name>                                      ->  the file. If-None-Match with the tag works.
+    PUT  /v1/card                                              the PC's pairing card, at most 64 KB
+
+- Everything but `redeem` needs `Authorization: Bearer <token>`. The token has the serial's id in it, so treat it as opaque text.
+- A PC can list and read only `*_<its device id>.passrat-sync` and the card of the Mac that made its serial.
+- The PC's card is stored under another ending than a Mac's card, so a member's PC can never be offered to the owner as one of their own Macs.
+- `redeem` works once. The same `device` may repeat it and gets a new token, which replaces the old one.
+- Errors are `{ "error": code }`: `bad_serial` (wrong, expired, cancelled or used: the Worker doesn't say which), `cut_off` (401), `too_large`, `slow_down` (429).
+  After `cut_off`, delete the local copies.
+
+## More than one owner later
+
+Nothing in the format is tied to one person: every id is random, and each owner has their own bucket or folder in one. On the PC, keep the
+Worker host and owner id with each set of items, so that a second owner can be added later without moving data.
+
+## Examples, all made up
+
+In `Tests/PassRatCoreTests/`: `member-example.json` is a member's file from the Mac code with the keys to open it, and `serial-example.json`
+is a serial with its derived values and a proof.

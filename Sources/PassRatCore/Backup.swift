@@ -7,6 +7,10 @@ import LocalAuthentication
 /// It is also how logins move to another Mac.
 public enum Backup {
     private struct Item: Codable { let site, username, password: String }
+    private struct Folder: Codable { let name: String; let environments: [String]; let secrets: [Value] }
+    private struct Value: Codable { let environment, name, value: String }
+    private struct Everything: Codable { let logins: [Item]; let projects: [Folder] }
+    /// Version 1 has only logins.
     private struct Envelope: Codable { let passrat: Int; let rounds: Int; let salt: Data; let box: Data }
     static let rounds = 1_000_000
 
@@ -19,25 +23,41 @@ public enum Backup {
             let opened = try vault.openPassword(id: login.id, context: context)
             return Item(site: login.site, username: login.username, password: opened.password)
         }
+        let projects = try vault.projects.map { project -> Folder in
+            let secrets = vault.secrets(project: project.id)
+            guard secrets.allSatisfy({ !$0.twoVersions }) else { throw PassRatError.twoVersions }
+            guard secrets.allSatisfy(\.ready) else { throw PassRatError.notReady }
+            return Folder(name: project.name, environments: project.environments, secrets: try secrets.map {
+                Value(environment: $0.environment, name: $0.name, value: try vault.openSecrets(ids: [$0.id], context: context)[$0.name]!)
+            })
+        }
         var salt = Data(count: 16)
         guard salt.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }) == errSecSuccess
         else { throw CocoaError(.featureUnsupported) }
-        let box = try AES.GCM.seal(try JSONEncoder().encode(items), using: derive(passphrase, salt, rounds)).combined!
-        return try JSONEncoder().encode(Envelope(passrat: 1, rounds: rounds, salt: salt, box: box))
+        let box = try AES.GCM.seal(try JSONEncoder().encode(Everything(logins: items, projects: projects)), using: derive(passphrase, salt, rounds)).combined!
+        return try JSONEncoder().encode(Envelope(passrat: 2, rounds: rounds, salt: salt, box: box))
     }
 
-    /// Adds logins that are not in the vault yet. Never overwrites one that is.
+    /// Adds logins and secrets that are not in the vault yet. Never overwrites one that is.
     public static func restore(_ data: Data, passphrase: String, into vault: Vault) throws -> (added: Int, skipped: Int) {
-        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data), envelope.passrat == 1,
+        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data), [1, 2].contains(envelope.passrat),
               (rounds...10_000_000).contains(envelope.rounds) else { throw PassRatError.badBackup }
         guard let sealed = try? AES.GCM.SealedBox(combined: envelope.box),
               let plain = try? AES.GCM.open(sealed, using: derive(passphrase, envelope.salt, envelope.rounds)),
-              let items = try? JSONDecoder().decode([Item].self, from: plain) else { throw PassRatError.wrongPassphrase }
-        var added = 0, skipped = 0
-        for item in items {
-            if vault.list().contains(where: { $0.site == item.site && $0.username == item.username }) { skipped += 1; continue }
-            try vault.save(site: item.site, username: item.username, password: item.password)
-            added += 1
+              let all = envelope.passrat == 1 ? (try? JSONDecoder().decode([Item].self, from: plain)).map({ Everything(logins: $0, projects: []) })
+                : try? JSONDecoder().decode(Everything.self, from: plain) else { throw PassRatError.wrongPassphrase }
+        let have = vault.list()
+        let new = all.logins.filter { item in !have.contains { $0.site == item.site && $0.username == item.username } }
+        try vault.save(new.map { Vault.NewLogin(site: $0.site, username: $0.username, password: $0.password) })
+        var added = new.count, skipped = all.logins.count - new.count
+        for folder in all.projects {
+            let project = try vault.projects.first { $0.name.lowercased() == folder.name.lowercased() } ?? vault.addProject(name: folder.name, environments: folder.environments)
+            let have = vault.secrets(project: project.id)
+            for (environment, values) in Dictionary(grouping: folder.secrets, by: \.environment) {
+                let new = values.filter { value in !have.contains { $0.environment == environment && $0.name == value.name } }
+                if !new.isEmpty { try vault.saveSecrets(new.map { Vault.NewSecret(name: $0.name, value: $0.value) }, project: project.id, environment: environment) }
+                added += new.count; skipped += values.count - new.count
+            }
         }
         return (added, skipped)
     }
