@@ -15,7 +15,7 @@ struct EntryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if fromClaude { Text("Claude asked for this login. Check that the site is right before you type.").font(.callout) }
+            if fromClaude { Text("Claude asked for this login. Check that the site is right before you type.").font(.callout).fixedSize(horizontal: false, vertical: true) }
             Form {
                 TextField("Site", text: $site, prompt: Text("https://example.com"))
                 TextField("Username", text: $username, prompt: Text("name or email"))
