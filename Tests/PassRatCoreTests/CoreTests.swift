@@ -133,4 +133,26 @@ final class CoreTests: XCTestCase {
         // Nothing a browser reports can look like a name.
         for page in ["name:Home Wi-Fi", "name:Router", "https://name:Router"] { XCTAssertNil(Origin.ofPage(page)); XCTAssertNil(Origin.normalize(page)) }
     }
+
+    func testCopyLoginsIntoAProject() throws {
+        let vault = try Vault(directory: dir, key: key), context = LAContext()
+        let project = try vault.addProject(name: "Backend").id
+        let mail = try vault.save(site: "https://www.mail-box.example", username: "rat", password: "one")
+        let other = try vault.save(site: "https://mail-box.example", username: "", password: "two")
+        let wifi = try vault.save(site: "name:4 Café Wi-Fi", username: "", password: "three")
+        let names = Pick.names([mail, other, wifi], taken: ["MAIL_BOX_EXAMPLE_PASSWORD"])
+        XCTAssertEqual([mail, other, wifi].map { names[$0.id] }, ["MAIL_BOX_EXAMPLE_2_PASSWORD", "MAIL_BOX_EXAMPLE_3_PASSWORD", "_4_CAFE_WI_FI_PASSWORD"])
+        XCTAssertTrue(names.values.allSatisfy(Secret.isName))
+
+        func values() throws -> [String: String] { try vault.openSecrets(ids: vault.secrets(project: project, environment: "dev").map(\.id), context: context) }
+        try vault.copyLogins([Pick(id: mail.id, name: "MAIL_PASSWORD"), Pick(id: other.id, name: "OTHER")], usernames: true, project: project, environment: "dev", context: context)
+        XCTAssertEqual(try values(), ["MAIL_PASSWORD": "one", "MAIL_USERNAME": "rat", "OTHER": "two"])
+        // A name that is there, or used twice, changes nothing.
+        for bad in [[Pick(id: wifi.id, name: "WIFI"), Pick(id: other.id, name: "MAIL_USERNAME")], [Pick(id: wifi.id, name: "A"), Pick(id: other.id, name: "A")]] {
+            XCTAssertThrowsError(try vault.copyLogins(bad, usernames: true, project: project, environment: "dev", context: context)) { XCTAssertEqual($0 as? PassRatError, .secretExists) }
+        }
+        // It is a copy: the login stays, and changing it leaves the project alone.
+        try vault.save(site: mail.site, username: "rat", password: "changed")
+        XCTAssertEqual(try values()["MAIL_PASSWORD"], "one"); XCTAssertEqual(try values().count, 3); XCTAssertEqual(vault.list().count, 3)
+    }
 }

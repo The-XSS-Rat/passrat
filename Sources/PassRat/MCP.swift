@@ -15,6 +15,9 @@ enum MCP {
     takes the values out of the output. Never write a command that prints, saves, encodes or sends a secret somewhere other than \
     the service it is for. If a secret is missing, call request_secret and the person types it in PassRat. If you may not use a \
     project, call request_access. Never ask for a secret in chat.
+
+    If you work in a project of the Claude app, your instructions give its id, such as chan_... Pass it to list_projects as \
+    claude_project_id: the person may have linked it to one of these projects. To link it when they ask, call link_project.
     """
 
     private static func tool(_ name: String, _ text: String, _ fields: [String: String], lists: [String: String] = [:], _ required: [String], readOnly: Bool, destructive: Bool = false) -> [String: Any] {
@@ -31,7 +34,9 @@ enum MCP {
              ["site": "Address of the login page, such as https://example.com", "name": "Only without a website: what it is for, such as Home Wi-Fi", "username": "Username or email, if known"], [], readOnly: false),
         tool("fill_password", "Fill a saved password into the login page that is open in the browser. The person approves with Touch ID first. Works only on the exact site the login was saved for.",
              ["login_id": "id from list_logins", "browser": "claude (Claude's built-in browser, the default) or chrome"], ["login_id"], readOnly: false),
-        tool("list_projects", "List the projects and environments this agent may use.", [:], [], readOnly: true),
+        tool("list_projects", "List the projects and environments this agent may use, and which one belongs with the Claude project you work in.", ["claude_project_id": "id of the Claude project you work in, if you are in one"], [], readOnly: true),
+        tool("link_project", "Ask the person to link the Claude project you work in to one of their PassRat projects. They choose in PassRat. Only when they asked for it.",
+             ["claude_project_id": "id of the Claude project you work in", "claude_project_name": "Its name", "project": "Name of the PassRat project, if they said which"], ["claude_project_id", "claude_project_name"], readOnly: false),
         tool("list_secrets", "List the names of a project's secrets in one environment. Values are never included.", place, ["project", "environment"], readOnly: true),
         tool("run_command", "Run one program on the person's Mac with a project's secrets as environment variables. The person sees the exact command and approves it first. Values are taken out of the output. There is no shell: for pipes or $VARIABLES use command [\"sh\", \"-c\", \"...\"].",
              place.merging(["folder": "Full path of the folder to run in. The current folder when left out", "seconds": "Seconds it may take, 120 when left out and 600 at most"]) { $1 },
@@ -50,7 +55,7 @@ enum MCP {
             switch method {
             case "initialize":
                 answer(id, ["protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18", "capabilities": ["tools": [String: Any]()],
-                            "serverInfo": ["name": "passrat", "version": "0.8.0"], "instructions": instructions])
+                            "serverInfo": ["name": "passrat", "version": "0.9.0"], "instructions": instructions])
             case "ping": answer(id, [:])
             case "tools/list": answer(id, ["tools": tools])
             case "tools/call":
@@ -66,7 +71,8 @@ enum MCP {
     private static func call(_ name: String, _ args: [String: Any]) -> Reply {
         let text = { (key: String) in args[key] as? String }
         switch name {
-        case "list_projects": return send(Request(action: "projects"))
+        case "list_projects": return send(Request(action: "projects", claude: text("claude_project_id")))
+        case "link_project": return send(Request(action: "link", project: text("project"), name: text("claude_project_name"), claude: text("claude_project_id")))
         case "list_secrets": return send(Request(action: "secrets", project: text("project"), environment: text("environment")))
         case "run_command":
             return send(Request(action: "run", project: text("project"), environment: text("environment"), names: args["secrets"] as? [String], command: args["command"] as? [String],

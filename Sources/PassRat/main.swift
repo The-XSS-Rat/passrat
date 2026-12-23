@@ -51,6 +51,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.model.access = ask
             self.open(.agents)
         }
+        service.showLink = { [weak self] ask in
+            // One at a time, so an agent can't keep swapping what the person is reading.
+            guard let self, self.model.link == nil else { return }
+            self.model.link = ask
+            self.open(.agents)
+        }
         service.askToRun = { [weak self] ask in self?.askToRun(ask) ?? .deny }
         model = AppModel(service)
         model.addLogin = { [weak self] in self?.addLogin() }

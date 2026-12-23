@@ -107,6 +107,7 @@ final class AppTests: XCTestCase {
         try service.vault.addFile(Data(count: 40_000), name: "certificate.p12", project: project.id)
         for section in Section.allCases {
             if section == .agents { model.access = AccessAsk(agentID: Agent.claude, agent: "Claude", project: "Backend", environment: "prod", reason: "Check the live API") }
+            if section == .agents { try service.book.link(ClaudeLink(id: "chan_other", name: "Shop", project: project.id), agent: Agent.claude, environments: ["dev"]); model.link = LinkAsk(agentID: Agent.claude, agent: "Claude", id: "chan_test", name: "My site", project: "backend"); model.reload() }
             model.section = section
             try draw(section.rawValue, MainView(model: model, share: share, setup: setup, allowFilling: {}), NSSize(width: 900, height: 600))
         }
@@ -119,6 +120,8 @@ final class AppTests: XCTestCase {
         try draw("MoveToR2", MoveToCloudView(model: share, app: model, close: {}))
         try draw("MoveOut", MoveFromCloudView(model: share, people: true, close: {}))
         try draw("Files", ProjectView(model: model, project: project, edit: {}, showFiles: true), NSSize(width: 700, height: 400))
+        let picks = Pick.names(Array(model.logins.prefix(1)), taken: [])
+        try draw("Pick", PickView(model: model, project: project, environment: "dev", close: {}, picked: picks))
         try draw("SendOnce", SendOnceView(model: share, vault: service.vault, source: .typed, close: {}))
         try draw("NewSerial", NewSerialView(model: share, app: model, close: {}))
         try draw("Backup", BackupView(vault: service.vault, restoring: false, close: {}))
@@ -178,5 +181,32 @@ final class AppTests: XCTestCase {
         let reply = service.handle(Request(action: "fill", id: wifi.id))
         XCTAssertFalse(reply.ok); XCTAssertTrue(reply.message.contains("no website")); XCTAssertFalse(reply.message.contains("made-up"))
         XCTAssertFalse(service.handle(Request(action: "match", site: "name:Home Wi-Fi")).ok)
+    }
+
+    func testLinkedClaudeProject() throws {
+        let shop = try service.vault.addProject(name: "Shop")
+        func list(_ id: String?) -> String { service.handle(Request(action: "projects", claude: id)).message }
+        var asked: LinkAsk?
+        let shown = expectation(description: "shown")
+        service.showLink = { asked = $0; shown.fulfill() }
+        // Asking changes nothing by itself.
+        XCTAssertTrue(service.handle(Request(action: "link", project: "Shop", name: "My\nsite", claude: "chan_1")).ok)
+        wait(for: [shown], timeout: 5)
+        XCTAssertEqual(asked, LinkAsk(agentID: Agent.claude, agent: "Claude", id: "chan_1", name: "Mysite", project: "Shop"))
+        XCTAssertEqual(service.book.links, []); XCTAssertFalse(list("chan_1").contains("Shop"))
+        for bad in [Request(action: "link", name: "x"), Request(action: "link", name: "x", claude: "a b/c"), Request(action: "link", claude: "chan_1")] { XCTAssertFalse(service.handle(bad).ok) }
+
+        try service.book.setGrant(agent: Agent.claude, project: project.id, environments: ["dev"])
+        try service.book.link(ClaudeLink(id: "chan_1", name: "My site", project: shop.id), agent: Agent.claude, environments: ["prod"])
+        XCTAssertTrue(list("chan_1").hasPrefix("This Claude project is linked to:\n- Shop: prod\n")); XCTAssertTrue(list("chan_1").contains("- Backend: dev"))
+        for other in [nil, "chan_2"] { XCTAssertFalse(list(other).contains("linked")) }
+        // Kept on disk. A link gives no access of its own, and one Claude project has one link.
+        XCTAssertEqual(AgentBook(directory: dir).links.map(\.name), ["My site"])
+        try service.book.setGrant(agent: Agent.claude, project: shop.id, environments: [])
+        XCTAssertTrue(list("chan_1").contains("may not use it")); XCTAssertFalse(service.handle(Request(action: "secrets", project: "Shop", environment: "prod")).ok)
+        try service.book.link(ClaudeLink(id: "chan_1", name: "My site", project: project.id), agent: Agent.claude, environments: ["dev"])
+        XCTAssertEqual(service.book.links.count, 1); XCTAssertTrue(list("chan_1").contains("linked to:\n- Backend"))
+        try service.book.unlink(id: "chan_1")
+        XCTAssertFalse(list("chan_1").contains("linked"))
     }
 }

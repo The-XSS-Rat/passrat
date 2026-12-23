@@ -31,6 +31,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var activity: [Activity] = []
     @Published private(set) var allowed: [Allowances.Item] = []
     @Published var access: AccessAsk?
+    @Published var link: LinkAsk?
+    @Published private(set) var links: [ClaudeLink] = []
     @Published var note = ""
 
     let service: Service
@@ -57,7 +59,7 @@ final class AppModel: ObservableObject {
     }
 
     func reload() {
-        logins = vault.list(); projects = vault.projects; people = vault.people; agents = service.book.agents; activity = service.log.all.reversed(); allowed = service.allowances.all
+        logins = vault.list(); projects = vault.projects; people = vault.people; agents = service.book.agents; links = service.book.links; activity = service.log.all.reversed(); allowed = service.allowances.all
         if project == nil || !projects.contains(where: { $0.id == project }) { project = projects.first?.id }
     }
 
@@ -288,6 +290,7 @@ struct ProjectView: View {
     @State private var search = ""
     @State private var doomed: Secret?
     @State private var deleting = false
+    @State private var picking = false
     @State var showFiles = false
 
     private var current: String { project.environments.contains(environment) ? environment : project.environments.first ?? "" }
@@ -307,10 +310,11 @@ struct ProjectView: View {
                     Picker("Environment", selection: Binding(get: { current }, set: { environment = $0 })) { ForEach(project.environments, id: \.self) { Text($0) } }.fixedSize()
                     TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 180)
                     Spacer()
+                    Button("From Logins…") { picking = true }.disabled(model.logins.isEmpty || current.isEmpty)
                     Button("Add Secret…") { model.addSecret(project.id, current, "") }
                 } }
             }.padding(12)
-            if showFiles { FilesView(model: model, project: project) } else if all.isEmpty { Empty(title: "No secrets in \(current)", text: "Add one here, or import a file.", icon: "key") } else {
+            if showFiles { FilesView(model: model, project: project) } else if all.isEmpty { Empty(title: "No secrets in \(current)", text: "Add one, pick from your logins, or import a file.", icon: "key") } else {
                 List(all.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { secret in
                     HStack {
                         VStack(alignment: .leading) {
@@ -333,6 +337,7 @@ struct ProjectView: View {
                 }
             }
         }
+        .sheet(isPresented: $picking) { PickView(model: model, project: project, environment: current) { picking = false } }
         .alert("Delete this secret?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } }), presenting: doomed) { secret in
             Button("Delete", role: .destructive) { model.attempt { try model.vault.deleteSecret(id: secret.id) } }
             Button("Cancel", role: .cancel) {}

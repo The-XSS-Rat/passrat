@@ -5,6 +5,9 @@ import PassRatCore
 /// An agent asks for a project it may not use yet. The names are its own words, so they can be anything.
 struct AccessAsk: Equatable { let agentID, agent, project, environment, reason: String }
 
+/// Claude asks to link the Claude project it works in. The person picks what it is linked to.
+struct LinkAsk: Equatable { let agentID, agent, id, name, project: String }
+
 /// A command that waits for the person.
 struct RunAsk {
     let agent, project, environment: String
@@ -49,9 +52,21 @@ extension Service {
         switch request.action {
         case "projects":
             let mine = vault.projects.compactMap { project in agent.grants[project.id].map { "- \(project.name): \($0.sorted().joined(separator: ", "))" } }
+            if let link = book.links.first(where: { $0.id == request.claude }), let project = vault.projects.first(where: { $0.id == link.project }) {
+                guard let allowed = agent.grants[project.id] else {
+                    return Reply(ok: true, message: "This Claude project is linked to \(project.name), but this agent may not use it. Call request_access with that name.")
+                }
+                return Reply(ok: true, message: "This Claude project is linked to:\n- \(project.name): \(allowed.sorted().joined(separator: ", "))\nUse that one unless the person names another."
+                    + (mine.count > 1 ? "\n\nOther projects this agent may use:\n" + mine.filter { !$0.hasPrefix("- \(project.name): ") }.joined(separator: "\n") : ""))
+            }
             return Reply(ok: true, message: mine.isEmpty ? "This agent may not use any project yet. Call request_access with the name of the project." : "Projects this agent may use:\n" + mine.joined(separator: "\n"))
+        case "link":
+            let name = clean(request.name, 60).trimmingCharacters(in: .whitespaces)
+            guard let id = request.claude, ClaudeLink.isID(id), !name.isEmpty else { return Reply(ok: false, message: "Give the id and the name of the Claude project you work in. If you don't have them, you aren't in a Claude project.") }
+            let ask = LinkAsk(agentID: agent.id, agent: agent.name, id: id, name: name, project: clean(request.project, 60))
+            DispatchQueue.main.async { self.showLink?(ask) }
+            return Reply(ok: true, message: "PassRat shows the person a box to link this Claude project. They choose the project and environments there. Call list_projects with the same id later to see the result.")
         case "access":
-            func clean(_ text: String?, _ most: Int) -> String { String((text ?? "").prefix(most)).unicodeScalars.filter { Vault.isPlain($0) }.map(String.init).joined() }
             let ask = AccessAsk(agentID: agent.id, agent: agent.name, project: clean(request.project, 60), environment: clean(request.environment, 40), reason: clean(request.reason, 200))
             DispatchQueue.main.async { self.showAccess?(ask) }
             // The same answer whether the project exists or not.
@@ -75,6 +90,9 @@ extension Service {
         default: return run(request, agent, project, environment)
         }
     }
+
+    /// An agent's own words, made safe to show.
+    private func clean(_ text: String?, _ most: Int) -> String { String((text ?? "").prefix(most)).unicodeScalars.filter { Vault.isPlain($0) }.map(String.init).joined() }
 
     private func granted(_ request: Request, _ agent: Agent) -> Project? {
         guard let name = request.project?.lowercased(), let environment = request.environment else { return nil }

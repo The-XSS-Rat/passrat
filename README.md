@@ -65,11 +65,15 @@ The first sync joins both vaults and keeps every login. If the two Macs hold dif
 
 Open PassRat from its menu and choose **Projects**. Each project has environments, such as dev, staging and prod, and each environment has its own secrets. **Copy…** and **Show…** need Touch ID. A copied value is cleared after 45 seconds, but until then every program on the Mac can read it, including commands Claude runs.
 
+**From Logins…** copies saved logins into the project, as secrets. It is a copy: change it there too when the password changes. Agents and people who may use the project can use the copy.
+
 A project's **Files** tab holds files up to 45 MB, encrypted like everything else. **Save As…** makes an open copy again after Touch ID. Agents can't use files.
 
 ## Agents
 
 Under **Agents** you choose which projects and environments an agent may use. Giving access needs Touch ID, and taking it away works at once. Claude's normal connection is there already, without access to any project. **Add Agent…** makes a separate connection with its own access. These choices are kept per Mac.
+
+Ask Claude, in a project of the Claude app, to link that project to a PassRat project. PassRat then shows a box where you choose the project and its environments. From then on Claude uses that one when it works there on this Mac. The link is a signpost and not a lock: Claude says itself which project it is in, and access holds for all Claude sessions on this Mac. Claude sessions in the cloud can't reach PassRat.
 
 An agent sees the names of secrets, never values. To use them it asks PassRat to run a command, and you see the exact command, folder and secret names first:
 

@@ -10,6 +10,7 @@ struct AgentsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let ask = model.access { request(ask) }
+                if let ask = model.link { LinkBox(model: model, ask: ask).id(ask.id + ask.project) }
                 HStack(alignment: .top) {
                     words("An agent sees the names of the secrets you allow here, never their values. It can use them in a command, and you approve that command first.").foregroundStyle(.secondary)
                     Spacer()
@@ -25,6 +26,17 @@ struct AgentsView: View {
                             Spacer()
                             Button("Stop") { model.service.allowances.drop { key, _ in key == item.key } }
                         }.padding(4)
+                    }
+                }
+                if !model.links.isEmpty {
+                    GroupBox("Linked Claude projects") {
+                        ForEach(model.links) { link in
+                            HStack {
+                                Text("\(link.name) uses \(model.projects.first { $0.id == link.project }?.name ?? "a deleted project")")
+                                Spacer()
+                                Button("Unlink") { model.attempt { try model.service.book.unlink(id: link.id) } }
+                            }.padding(4)
+                        }
                     }
                 }
                 ForEach(model.agents) { AgentBox(model: model, agent: $0, remove: { doomed = $0 }) }
@@ -59,6 +71,50 @@ struct AgentsView: View {
                     }
                 }
             }.padding(4)
+        }
+    }
+}
+
+/// Claude asked to link the Claude project it works in.
+struct LinkBox: View {
+    @ObservedObject var model: AppModel
+    let ask: LinkAsk
+    @State private var chosen = ""
+    @State private var environments: Set<String>?
+
+    private var project: Project? { model.projects.first { $0.id == chosen } ?? model.projects.first { $0.name.lowercased() == ask.project.lowercased() } ?? model.projects.first }
+    private func granted(_ project: Project) -> Set<String> { model.agents.first { $0.id == ask.agentID }?.grants[project.id] ?? [] }
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Link the Claude project “\(ask.name)”").font(.headline)
+                if let project {
+                    let ticked = environments ?? granted(project)
+                    words("Claude then uses this PassRat project when it works there, without asking which one.")
+                    Picker("PassRat project", selection: Binding(get: { project.id }, set: { chosen = $0; environments = nil })) { ForEach(model.projects) { Text($0.name).tag($0.id) } }.fixedSize()
+                    HStack(spacing: 14) {
+                        Text("\(ask.agent) may use")
+                        ForEach(project.environments, id: \.self) { name in
+                            Toggle(name, isOn: Binding(get: { ticked.contains(name) }, set: { environments = $0 ? ticked.union([name]) : ticked.subtracting([name]) }))
+                        }
+                    }
+                    words("This holds for all \(ask.agent) sessions on this Mac, not only in that Claude project. You still approve each command.").font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Spacer()
+                        Button("Not Now") { model.link = nil }
+                        Button("Link…") {
+                            model.approve("link \(ask.name) to \(project.name)") { _ in
+                                try model.service.book.link(ClaudeLink(id: ask.id, name: ask.name, project: project.id), agent: ask.agentID, environments: ticked)
+                                DispatchQueue.main.async { model.link = nil }
+                            }
+                        }.disabled(ticked.isEmpty)
+                    }
+                } else {
+                    words("Make a project under Projects first. This box stays here.")
+                    HStack { Spacer(); Button("Not Now") { model.link = nil } }
+                }
+            }.padding(4).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

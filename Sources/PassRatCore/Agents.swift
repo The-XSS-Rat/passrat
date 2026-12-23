@@ -18,9 +18,20 @@ public struct Agent: Codable, Equatable, Identifiable {
     public internal(set) var lastUsed: Date?
 }
 
+/// A project in the Claude app that belongs with one of the vault's projects. Claude tells its own project's id, which
+/// PassRat can't check, so a link only says which project to use. What may be used is still up to `grants`.
+public struct ClaudeLink: Codable, Equatable, Identifiable {
+    public let id: String
+    public let name: String
+    /// The id of the project in the vault.
+    public let project: String
+    public init(id: String, name: String, project: String) { self.id = id; self.name = name; self.project = project }
+    public static func isID(_ text: String) -> Bool { text.range(of: "^[A-Za-z0-9_-]{4,100}$", options: .regularExpression) != nil }
+}
+
 /// The agents on this Mac. They don't sync: each Mac decides for itself.
 public final class AgentBook {
-    private struct File: Codable { var agents: [Agent] }
+    private struct File: Codable, Equatable { var agents: [Agent]; var links: [ClaudeLink]? }
     private let url: URL
     private let lock = NSLock()
     private var file: File
@@ -33,6 +44,8 @@ public final class AgentBook {
     }
 
     public var agents: [Agent] { lock.withLock { file.agents } }
+
+    public var links: [ClaudeLink] { lock.withLock { file.links ?? [] } }
 
     /// Without a token it is the built-in Claude connection. A wrong or removed token is nobody.
     public func agent(token: String?) -> Agent? {
@@ -58,16 +71,28 @@ public final class AgentBook {
         try edit(agent) { $0.grants[project] = environments.isEmpty ? nil : environments }
     }
 
+    /// Links a Claude project and gives Claude these environments, in one go. An earlier link of that Claude project is replaced.
+    public func link(_ link: ClaudeLink, agent: String, environments: Set<String>) throws {
+        guard ClaudeLink.isID(link.id), Project.isName(link.name) else { throw PassRatError.badProjectName }
+        try changeFile { file in
+            file.links = (file.links ?? []).filter { $0.id != link.id } + [link]
+            if let index = file.agents.firstIndex(where: { $0.id == agent }) { file.agents[index].grants[link.project] = environments.isEmpty ? nil : environments }
+        }
+    }
+    public func unlink(id: String) throws { try changeFile { $0.links?.removeAll { $0.id == id } } }
+
     public func setLogins(agent: String, _ allowed: Bool) throws { try edit(agent) { $0.logins = allowed || $0.id == Agent.claude } }
     public func used(agent: String) { try? edit(agent) { $0.lastUsed = Date() } }
 
     private func edit(_ id: String, _ work: (inout Agent) -> Void) throws { try change { all in if let index = all.firstIndex(where: { $0.id == id }) { work(&all[index]) } } }
 
-    private func change(_ work: (inout [Agent]) -> Void) throws {
+    private func change(_ work: (inout [Agent]) -> Void) throws { try changeFile { work(&$0.agents) } }
+
+    private func changeFile(_ work: (inout File) -> Void) throws {
         try lock.withLock {
             var next = file
-            work(&next.agents)
-            guard next.agents != file.agents else { return }
+            work(&next)
+            guard next != file else { return }
             try Vault.writePrivate(try JSONEncoder().encode(next), to: url)
             file = next
         }
