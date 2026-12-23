@@ -1,0 +1,116 @@
+import CryptoKit
+import LocalAuthentication
+import XCTest
+@testable import PassRatCore
+
+/// Stands in for the Secure Enclave, which needs a person to approve each use.
+final class SoftKey: VaultKey {
+    let key = P256.KeyAgreement.PrivateKey()
+    var opens = 0
+    var publicKey: P256.KeyAgreement.PublicKey { key.publicKey }
+    func open(encapsulatedKey: Data, ciphertext: Data, binding: Data, context: LAContext) throws -> Data {
+        opens += 1
+        var r = try HPKE.Recipient(privateKey: key, ciphersuite: Scheme.suite, info: Scheme.info, encapsulatedKey: encapsulatedKey)
+        return try r.open(ciphertext, authenticating: binding)
+    }
+}
+
+final class CoreTests: XCTestCase {
+    var dir: URL!
+    let key = SoftKey(), secret = "made-up-NOTREAL-é-\"7\""
+    var file: URL { dir.appendingPathComponent("vault.json") }
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    override func tearDown() { try? FileManager.default.removeItem(at: dir) }
+
+    func testOrigins() {
+        XCTAssertEqual(Origin.normalize("Example.com/login?x=1"), "https://example.com")
+        XCTAssertEqual(Origin.normalize("https://example.com:443"), "https://example.com")
+        XCTAssertEqual(Origin.normalize("https://example.com.:8443"), "https://example.com:8443")
+        XCTAssertEqual(Origin.normalize("http://localhost:3000"), "http://localhost:3000")
+        for bad in ["http://example.com", "javascript:alert(1)", "https://good.com@evil.com", "file:///etc/passwd", "", "https://", "data:text/html,x"] {
+            XCTAssertNil(Origin.normalize(bad), bad)
+        }
+        XCTAssertNil(Origin.ofPage("example.com"))
+        XCTAssertNil(Origin.ofPage("about:blank"))
+        XCTAssertNotEqual(Origin.normalize("https://раypal.com"), "https://paypal.com")
+        XCTAssertNotEqual(Origin.normalize("https://login.example.com"), Origin.normalize("https://example.com"))
+        XCTAssertNotEqual(Origin.normalize("https://example.com.evil.com"), Origin.normalize("https://example.com"))
+    }
+
+    func testSaveAndReopenWithoutLeaking() throws {
+        let vault = try Vault(directory: dir, key: key)
+        let login = try vault.save(site: "example.com", username: "rat", password: secret)
+        XCTAssertEqual(key.opens, 0, "saving must not need the private key")
+        let raw = String(decoding: try Data(contentsOf: file), as: UTF8.self)
+        XCTAssertFalse(raw.contains("NOTREAL"))
+        XCTAssertFalse(raw.contains(Data(secret.utf8).base64EncodedString()))
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(vault.list()), as: UTF8.self).contains("NOTREAL"))
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+        let again = try Vault(directory: dir, key: key)
+        XCTAssertEqual(try again.openPassword(id: login.id, context: LAContext()).password, secret)
+    }
+
+    func testMovingAPasswordToAnotherSiteBreaksIt() throws {
+        let vault = try Vault(directory: dir, key: key)
+        let login = try vault.save(site: "example.com", username: "rat", password: secret)
+        for (from, to) in [("example.com", "evilsite.com"), ("\"rat\"", "\"cat\"")] {
+            let original = try Data(contentsOf: file)
+            let text = String(decoding: original, as: UTF8.self)
+            XCTAssertTrue(text.contains(from))
+            try Data(text.replacingOccurrences(of: from, with: to).utf8).write(to: file)
+            let changed = try Vault(directory: dir, key: key)
+            XCTAssertThrowsError(try changed.openPassword(id: login.id, context: LAContext()))
+            try original.write(to: file)
+        }
+    }
+
+    func testReplaceDeleteAndBadInput() throws {
+        let vault = try Vault(directory: dir, key: key)
+        let a = try vault.save(site: "example.com", username: "rat", password: "one")
+        let b = try vault.save(site: "https://example.com/", username: " rat ", password: "two")
+        XCTAssertEqual(a.id, b.id)
+        XCTAssertEqual(try vault.openPassword(id: a.id, context: LAContext()).password, "two")
+        XCTAssertThrowsError(try vault.save(site: "example.com", username: "rat\u{202E}", password: "x"))
+        XCTAssertThrowsError(try vault.save(site: "example.com", username: "rat\nevil", password: "x"))
+        XCTAssertThrowsError(try vault.save(site: "example.com", username: "rat", password: ""))
+        try vault.delete(id: a.id)
+        XCTAssertTrue(try Vault(directory: dir, key: key).list().isEmpty)
+    }
+
+    func testDamagedFileIsNeverOverwritten() throws {
+        try Data("{broken".utf8).write(to: file)
+        XCTAssertThrowsError(try Vault(directory: dir, key: key))
+        XCTAssertEqual(try Data(contentsOf: file), Data("{broken".utf8))
+    }
+
+    func testBackupMovesToAnotherMac() throws {
+        let vault = try Vault(directory: dir, key: key)
+        try vault.save(site: "example.com", username: "rat", password: secret)
+        XCTAssertThrowsError(try Backup.export(vault, passphrase: "short", context: LAContext()))
+        let data = try Backup.export(vault, passphrase: "a long made-up phrase", context: LAContext())
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("example.com"))
+        let otherDir = dir.appendingPathComponent("other")
+        try FileManager.default.createDirectory(at: otherDir, withIntermediateDirectories: true)
+        let other = try Vault(directory: otherDir, key: SoftKey())
+        XCTAssertThrowsError(try Backup.restore(data, passphrase: "the wrong phrase!!", into: other))
+        XCTAssertEqual(try Backup.restore(data, passphrase: "a long made-up phrase", into: other).added, 1)
+        XCTAssertEqual(try Backup.restore(data, passphrase: "a long made-up phrase", into: other).skipped, 1)
+        XCTAssertEqual(try other.openPassword(id: other.list()[0].id, context: LAContext()).password, secret)
+    }
+
+    func testRealKeyRefusesWithoutApproval() throws {
+        try XCTSkipUnless(SecureEnclave.isAvailable)
+        let vault = try Vault.openOnThisMac(directory: dir)
+        let login = try vault.save(site: "example.com", username: "rat", password: secret)
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        XCTAssertThrowsError(try vault.openPassword(id: login.id, context: context))
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("key.bin"))
+        XCTAssertThrowsError(try Vault.openOnThisMac(directory: dir)) { XCTAssertEqual($0 as? PassRatError, .keyMissing) }
+    }
+}

@@ -1,0 +1,76 @@
+import AppKit
+import LocalAuthentication
+import PassRatCore
+
+/// What Claude can ask for. Replies are fixed sentences plus site names and usernames:
+/// nothing here puts a password, or an error made from one, into a reply.
+struct Request: Codable { var action: String; var site: String?; var username: String?; var id: String?; var browser: String? }
+struct Reply: Codable { var ok: Bool; var message: String; var logins: [Login]? }
+
+final class Service {
+    let vault: Vault
+    var showEntryBox: ((_ site: String, _ username: String) -> Bool)?
+    private let filling = NSLock()
+
+    init(vault: Vault) { self.vault = vault }
+
+    func handle(_ request: Request) -> Reply {
+        switch request.action {
+        case "list":
+            // Only once allowed: asking earlier would pop up a system question out of nowhere.
+            if AXIsProcessTrusted() { for browser in Browser.allCases { if let pid = browser.pid { Filler.wake(pid: pid) } } }
+            let logins = vault.list()
+            return Reply(ok: true, message: logins.isEmpty ? "The vault is empty." : "\(logins.count) saved.", logins: logins)
+        case "add": return add(request)
+        case "fill": return fill(request)
+        default: return Reply(ok: false, message: "Unknown request.")
+        }
+    }
+
+    private func add(_ request: Request) -> Reply {
+        guard let site = Origin.normalize(request.site ?? "") else { return Reply(ok: false, message: PassRatError.badSite.localizedDescription) }
+        let username = String((request.username ?? "").prefix(200))
+        let shown = DispatchQueue.main.sync { showEntryBox?(site, username) ?? false }
+        return shown
+            ? Reply(ok: true, message: "The secret entry box is open on the person's Mac for \(site). They type the password there. Call list_logins later to see whether it was saved.")
+            : Reply(ok: false, message: "An entry box is already open. The person needs to finish or close it first.")
+    }
+
+    private func fill(_ request: Request) -> Reply {
+        guard filling.try() else { return Reply(ok: false, message: "Another fill is waiting for approval.") }
+        defer { filling.unlock() }
+        guard let login = vault.login(id: request.id ?? "") else { return Reply(ok: false, message: PassRatError.notFound.localizedDescription) }
+        guard let browser = Browser(rawValue: request.browser ?? "claude") else { return Reply(ok: false, message: "browser must be claude or chrome.") }
+        guard AXIsProcessTrusted() else {
+            return Reply(ok: false, message: "PassRat is not allowed to fill pages yet. The person can turn it on from the PassRat menu: Allow Page Filling.")
+        }
+        guard let pid = browser.pid else { return Reply(ok: false, message: "\(browser.title) is not running, or its signature could not be confirmed.") }
+        let before = browser.filler.check(pid: pid, site: login.site)
+        guard before == .ready else { return explain(before, login, browser) }
+
+        let context = LAContext()
+        let who = login.username.isEmpty ? "" : " for \(login.username)"
+        context.localizedReason = "fill the password\(who) on \(login.site) in \(browser.title)"
+        let timeout = DispatchWorkItem { context.invalidate() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 120, execute: timeout)
+        defer { timeout.cancel(); context.invalidate() }
+        guard let opened = try? vault.openPassword(id: login.id, context: context) else {
+            return Reply(ok: false, message: "Not filled: the person did not approve it within two minutes, or this login could not be opened. Ask them before trying again.")
+        }
+        guard opened.login == login else { return Reply(ok: false, message: "The login changed while waiting. Nothing was filled.") }
+        return explain(browser.filler.fill(pid: pid, site: opened.login.site, password: opened.password), login, browser)
+    }
+
+    private func explain(_ outcome: FillOutcome, _ login: Login, _ browser: Browser) -> Reply {
+        let where_ = "\(login.site) in \(browser.title)"
+        switch outcome {
+        case .filled: return Reply(ok: true, message: "Filled the password on \(where_). Submit the form now. Do not read the password box or run scripts on this page while it is filled.")
+        case .ready: return Reply(ok: false, message: "Nothing was filled.")
+        case .noPage: return Reply(ok: false, message: "No open page matches \(where_) exactly. Show the browser with that login page in front, then try again. A password is never filled on a different address.")
+        case .noField: return Reply(ok: false, message: "The page \(where_) has no visible password box yet. Go to the step that asks for the password.")
+        case .severalFields: return Reply(ok: false, message: "The page \(where_) shows more than one password box, so nothing was filled. The person should type it themself.")
+        case .embedded: return Reply(ok: false, message: "The login box for \(where_) sits inside another website, so nothing was filled. Open \(login.site) directly.")
+        case .refusedByPage: return Reply(ok: false, message: "The page did not take the password properly. The person should check the box and type it themself.")
+        }
+    }
+}
