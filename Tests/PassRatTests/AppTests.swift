@@ -104,6 +104,7 @@ final class AppTests: XCTestCase {
         _ = try service.book.add(name: "Deploy helper")
         service.log.add(Activity(agent: "Claude", what: "Ran with API_KEY: /usr/bin/curl https://api.example", project: "Backend", environment: "dev", ok: true))
         model.reload()
+        try service.vault.addFile(Data(count: 40_000), name: "certificate.p12", project: project.id)
         for section in Section.allCases {
             if section == .agents { model.access = AccessAsk(agentID: Agent.claude, agent: "Claude", project: "Backend", environment: "prod", reason: "Check the live API") }
             model.section = section
@@ -115,12 +116,39 @@ final class AppTests: XCTestCase {
         try draw("Entry", EntryView(vault: service.vault, fromClaude: true, close: {}, site: "https://mail.example", username: "rat"))
         try draw("Reveal", RevealView(title: "API_KEY from Backend, dev", value: "made-up-value", close: {}))
         try draw("MoveToR2", MoveToCloudView(model: share, app: model, close: {}))
-        try draw("MoveOut", MoveFromCloudView(model: share, close: {}))
+        try draw("MoveOut", MoveFromCloudView(model: share, people: true, close: {}))
+        try draw("Files", ProjectView(model: model, project: project, edit: {}, showFiles: true), NSSize(width: 700, height: 400))
+        try draw("SendOnce", SendOnceView(model: share, vault: service.vault, source: .typed, close: {}))
+        try draw("NewSerial", NewSerialView(model: share, app: model, close: {}))
+        try draw("Backup", BackupView(vault: service.vault, restoring: false, close: {}))
+        // The same pages with everything set up.
+        final class Bucket: SyncStore {
+            var files: [String: Data] = [:]
+            func names() -> [String] { Array(files.keys) }
+            func read(_ name: String) -> Data? { files[name] }
+            func write(_ name: String, _ data: Data) { files[name] = data }
+            func delete(_ name: String) { files[name] = nil }
+            func has(_ name: String) -> Bool { files[name] != nil }
+        }
+        let bucket = Bucket(), sharing = Sharing(vault: service.vault, directory: dir, syncKey: P256.KeyAgreement.PrivateKey()) { _ in bucket }
+        _ = try sharing.moveToCloud(R2Place(endpoint: URL(string: "https://test.invalid")!, bucket: "made-up"), store: bucket, leaveOut: [], tidy: false)
+        try sharing.setWorker("passrat.example.workers.dev")
+        _ = try sharing.makeSerial(name: "Sam", shared: [project.id])
+        try service.vault.setPerson(id: UUID().uuidString.lowercased(), name: "Alex", publicKey: P256.KeyAgreement.PrivateKey().publicKey.x963Representation,
+                                    syncKey: P256.KeyAgreement.PrivateKey().publicKey.x963Representation, shared: [project.id, "login/https://bank.example/rat"], context: LAContext())
+        _ = try sharing.makeLink(.text("x"), label: "API_KEY from Backend, dev", lasts: 3600)
+        let ready = ShareModel(sharing)
+        ready.loadLinks(); model.reload()
+        for section in [Section.links, .people] {
+            model.section = section
+            try draw("\(section.rawValue) ready", MainView(model: model, share: ready, setup: setup, allowFilling: {}), NSSize(width: 900, height: 600))
+        }
     }
 
     private func draw<V: View>(_ name: String, _ view: V, _ size: NSSize? = nil) throws {
-        let host = NSHostingController(rootView: view), window = NSWindow(contentViewController: host)
+        let host = NSHostingController(rootView: view.background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .light)), window = NSWindow(contentViewController: host)
         window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
         window.setContentSize(size ?? host.view.fittingSize)
         for _ in 0..<6 { window.layoutIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         let content = window.contentView!

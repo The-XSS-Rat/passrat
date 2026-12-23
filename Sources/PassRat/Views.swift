@@ -87,14 +87,16 @@ struct BackupView: View {
     @State private var again = ""
     @State private var note = ""
     @State private var busy = false
+    @State private var files = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(restoring ? "Type the passphrase of the backup, then pick the file. What you already have is kept as it is."
-                 : "The backup holds all logins, projects and secrets. Pick a passphrase of at least 14 characters. Anyone with the file and the passphrase can read everything in it, and PassRat can't recover a lost passphrase.")
+                 : "The backup holds all logins, projects, secrets and files. Pick a passphrase of at least 14 characters. Anyone with the file and the passphrase can read everything in it, and PassRat can't recover a lost passphrase.")
                 .fixedSize(horizontal: false, vertical: true)
             SecureField("Passphrase", text: $passphrase)
             if !restoring { SecureField("Passphrase again", text: $again) }
+            if !restoring && size > 0 { Toggle("Include files (\(Int64(size).formatted(.byteCount(style: .file))))", isOn: $files) }
             if !note.isEmpty { Text(note) }
             HStack {
                 if busy { ProgressView().controlSize(.small) }
@@ -106,6 +108,8 @@ struct BackupView: View {
         }
         .padding(20).frame(width: 440)
     }
+
+    private var size: Int { vault.projects.flatMap { vault.files(project: $0.id) }.reduce(0) { $0 + $1.size } }
 
     private func go() {
         let url: URL?
@@ -119,7 +123,7 @@ struct BackupView: View {
         }
         guard let url else { return }
         busy = true
-        let secret = passphrase
+        let secret = passphrase, files = files
         DispatchQueue.global().async {
             let result: String
             do {
@@ -128,8 +132,8 @@ struct BackupView: View {
                     result = "Added \(count.added). Already there: \(count.skipped)."
                 } else {
                     let context = LAContext()
-                    context.localizedReason = "put every saved password and secret in a backup file"
-                    let data = try Backup.export(vault, passphrase: secret, context: context)
+                    context.localizedReason = "put everything you saved in a backup file"
+                    let data = try Backup.export(vault, passphrase: secret, files: files, context: context)
                     context.invalidate()
                     try data.write(to: url, options: .atomic)
                     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)

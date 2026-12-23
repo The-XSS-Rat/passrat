@@ -3,13 +3,15 @@ import PassRatCore
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case logins = "Logins", projects = "Projects", agents = "Agents", importing = "Import", activity = "Activity", storage = "Storage", setup = "Setup"
+    case logins = "Logins", projects = "Projects", agents = "Agents", links = "Links", people = "People", importing = "Import", activity = "Activity", storage = "Storage", setup = "Setup"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .logins: return "person.badge.key"
         case .projects: return "folder"
         case .agents: return "cpu"
+        case .links: return "link"
+        case .people: return "person.2"
         case .importing: return "square.and.arrow.down"
         case .activity: return "clock"
         case .storage: return "externaldrive.badge.icloud"
@@ -25,6 +27,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var logins: [Login] = []
     @Published private(set) var projects: [Project] = []
     @Published private(set) var agents: [Agent] = []
+    @Published private(set) var people: [Person] = []
     @Published private(set) var activity: [Activity] = []
     @Published private(set) var allowed: [Allowances.Item] = []
     @Published var access: AccessAsk?
@@ -33,6 +36,8 @@ final class AppModel: ObservableObject {
     let service: Service
     var vault: Vault { service.vault }
     var addLogin: () -> Void = {}
+    var newSerial: () -> Void = {}
+    var sendOnce: (LinkSource) -> Void = { _ in }
     var addSecret: (_ project: String, _ environment: String, _ name: String) -> Void = { _, _, _ in }
     /// Shows a value in its own window, which stays out of screenshots.
     var reveal: (_ title: String, _ value: String) -> Void = { _, _ in }
@@ -52,7 +57,7 @@ final class AppModel: ObservableObject {
     }
 
     func reload() {
-        logins = vault.list(); projects = vault.projects; agents = service.book.agents; activity = service.log.all.reversed(); allowed = service.allowances.all
+        logins = vault.list(); projects = vault.projects; people = vault.people; agents = service.book.agents; activity = service.log.all.reversed(); allowed = service.allowances.all
         if project == nil || !projects.contains(where: { $0.id == project }) { project = projects.first?.id }
     }
 
@@ -112,6 +117,8 @@ struct MainView: View {
                     case .logins: LoginsView(model: model)
                     case .projects: ProjectsView(model: model)
                     case .agents: AgentsView(model: model)
+                    case .links: LinksView(model: share, app: model)
+                    case .people: PeopleView(model: share, app: model)
                     case .importing: ImportView(model: model)
                     case .activity: ActivityView(model: model)
                     case .storage: StorageView(model: share, app: model)
@@ -281,6 +288,7 @@ struct ProjectView: View {
     @State private var search = ""
     @State private var doomed: Secret?
     @State private var deleting = false
+    @State var showFiles = false
 
     private var current: String { project.environments.contains(environment) ? environment : project.environments.first ?? "" }
 
@@ -294,14 +302,15 @@ struct ProjectView: View {
                     Button("Edit…", action: edit)
                     Button("Delete…") { deleting = true }
                 }
-                HStack {
+                Picker("Show", selection: $showFiles) { Text("Secrets").tag(false); Text("Files (\(model.vault.files(project: project.id).count))").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                if !showFiles { HStack {
                     Picker("Environment", selection: Binding(get: { current }, set: { environment = $0 })) { ForEach(project.environments, id: \.self) { Text($0) } }.fixedSize()
                     TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 180)
                     Spacer()
                     Button("Add Secret…") { model.addSecret(project.id, current, "") }
-                }
+                } }
             }.padding(12)
-            if all.isEmpty { Empty(title: "No secrets in \(current)", text: "Add one here, or import a file.", icon: "key") } else {
+            if showFiles { FilesView(model: model, project: project) } else if all.isEmpty { Empty(title: "No secrets in \(current)", text: "Add one here, or import a file.", icon: "key") } else {
                 List(all.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { secret in
                     HStack {
                         VStack(alignment: .leading) {
@@ -315,6 +324,7 @@ struct ProjectView: View {
                         if secret.ready {
                             Button("Copy…") { model.copy(title(secret)) { try open(secret, $0) } }
                             Button("Show…") { model.show(title(secret)) { try open(secret, $0) } }
+                            Button("Send Once…") { model.sendOnce(.value(title: title(secret)) { try open(secret, $0) }) }
                             if secret.twoVersions { Button("Keep This One…") { model.approve("keep \(title(secret)) and drop the other one") { try model.vault.keepSecret(id: secret.id, context: $0) } } }
                         }
                         Button("Replace…") { model.addSecret(project.id, current, secret.name) }
@@ -330,7 +340,7 @@ struct ProjectView: View {
         .alert("Delete \(project.name)?", isPresented: $deleting) {
             Button("Delete Project", role: .destructive) { model.attempt { try model.vault.deleteProject(id: project.id) } }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("All \(model.vault.secrets(project: project.id).count) secrets in it are deleted on all your Macs. This can't be undone.") }
+        } message: { Text("All \(model.vault.secrets(project: project.id).count) secrets and \(model.vault.files(project: project.id).count) files in it are deleted on all your Macs. This can't be undone.") }
     }
 
     private func old(_ secret: Secret) -> Bool { secret.savedAt < Date().addingTimeInterval(-90 * 86400) }

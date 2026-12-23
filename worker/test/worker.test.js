@@ -3,21 +3,23 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID, webcrypto } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { after, before, test } from "node:test";
+import { after, before, beforeEach, test } from "node:test";
 import { createTestHarness } from "wrangler";
 
-let server, url, vault;
+let server, url, vault, address = "192.0.2.1", tests = 1;
 const soon = () => Math.floor(Date.now() / 1000) + 600, sha = (data) => createHash("sha256").update(data).digest("hex");
 const put = (name, value) => vault.put("passrat/" + name, typeof value === "string" || Buffer.isBuffer(value) ? value : JSON.stringify(value));
 const has = async (name) => !!(await vault.head("passrat/" + name));
 const ask = (method, path, { token, body, headers = {} } = {}) =>
-  fetch(new URL(path, url), { method, body, headers: { ...headers, ...(token ? { Authorization: "Bearer " + token } : {}) } });
+  fetch(new URL(path, url), { method, body, headers: { "CF-Connecting-IP": address, ...headers, ...(token ? { Authorization: "Bearer " + token } : {}) } });
 
 before(async () => {
   server = createTestHarness({ workers: [{ configPath: new URL("../wrangler.jsonc", import.meta.url).pathname }] });
   url = (await server.listen()).url;
   vault = (await server.getWorker().getEnv()).VAULT;
 });
+// Each test has its own address, because together they reach the limit for one.
+beforeEach(() => { address = `192.0.2.${++tests}`; });
 after(() => server.close());
 
 async function serial(more = {}) {
@@ -27,7 +29,6 @@ async function serial(more = {}) {
 }
 const redeem = (access, device) => ask("POST", "/v1/redeem", { body: JSON.stringify({ access, device }) });
 
-// First, because the requests of the other tests together reach the limit for one address.
 test("a browser opens text and a file", { skip: !process.env.BROWSER }, async () => {
   const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT), browser = await chromium.launch({ executablePath: process.env.BROWSER });
   try {
@@ -134,4 +135,12 @@ test("the nightly cleanup removes only what is over", async () => {
   await new Promise((done) => setTimeout(done, 300));
   for (const [name, stays] of [[`link-${old.id}.json`, false], [`link-${old.id}.bin`, false], [`link-${fresh.id}.bin`, true], [`serial-${late.id}.json`, false], [`serial-${good.id}.json`, true], [`serial-${used.id}.json`, true], ["opened-1.json", false], ["a_b.passrat-sync", true]])
     assert.equal(await has(name), stays, name);
+});
+
+test("too many requests from one address are slowed down", async () => {
+  const all = [];
+  for (let i = 0; i < 70; i++) all.push((await redeem("%", "x")).status);
+  assert.deepEqual([...new Set(all)], [403, 429]);
+  address = "192.0.2.250";
+  assert.equal((await redeem("%", "x")).status, 403);
 });

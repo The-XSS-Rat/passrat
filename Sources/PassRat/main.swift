@@ -55,6 +55,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model = AppModel(service)
         model.addLogin = { [weak self] in self?.addLogin() }
         model.addSecret = { [weak self] in self?.secretEntry($0, $1, $2, nil) }
+        model.sendOnce = { [weak self] source in
+            guard let self else { return }
+            guard self.sharing.worker != nil else { self.open(.links); return }
+            self.show("link", "PassRat", secret: true, SendOnceView(model: self.sharing, vault: self.service.vault, source: source, close: self.closer("link")))
+        }
+        model.newSerial = { [weak self] in
+            guard let self else { return }
+            self.show("serial", "PassRat", secret: true, NewSerialView(model: self.sharing, app: self.model, close: self.closer("serial")))
+        }
         model.reveal = { [weak self] title, value in
             guard let self else { return }
             self.windows["value"]?.close()
@@ -100,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.service.allowances.drop { key, _ in !ids.isSuperset(of: key.secrets) }
             self.sharing.sync()
         }
-        sharing.wantsAttention = { [weak self] in self?.open(.storage) }
+        sharing.wantsAttention = { [weak self] in self?.open($0) }
         sharing.sync()
         setup.run()
         // Shown once for each version, because that is when something may need a click.

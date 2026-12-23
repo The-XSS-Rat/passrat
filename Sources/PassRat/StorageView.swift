@@ -28,7 +28,7 @@ struct StorageView: View {
             let close = { sheet = nil }
             switch which {
             case .toCloud: MoveToCloudView(model: model, app: app, close: close)
-            case .fromCloud: MoveFromCloudView(model: model, close: close)
+            case .fromCloud: MoveFromCloudView(model: model, people: !app.people.isEmpty || !model.state.serials.isEmpty, close: close)
             case .key: ReplaceKeyView(model: model, close: close)
             case .choose: ChooseView(model: model, app: app, close: close)
             case .save: BackupView(vault: app.vault, restoring: false, close: close)
@@ -124,7 +124,7 @@ private struct Choice: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle("Logins (\(app.logins.count))", isOn: on(Sharing.logins))
-            ForEach(app.projects) { project in Toggle("\(project.name) (\(app.vault.secrets(project: project.id).count) secrets)", isOn: on(project.id)) }
+            ForEach(app.projects) { project in Toggle("\(project.name) (\(app.vault.secrets(project: project.id).count) secrets, \(app.vault.files(project: project.id).count) files)", isOn: on(project.id)) }
         }
     }
     private func on(_ id: String) -> Binding<Bool> { Binding(get: { !leaveOut.contains(id) }, set: { if $0 { leaveOut.remove(id) } else { leaveOut.insert(id) } }) }
@@ -198,6 +198,7 @@ struct MoveToCloudView: View {
 
 struct MoveFromCloudView: View {
     @ObservedObject var model: ShareModel
+    let people: Bool
     let close: () -> Void
     @State private var toCloudDrive = ShareModel.usual != nil
     @State private var tidy = false
@@ -210,6 +211,7 @@ struct MoveFromCloudView: View {
                 Text("This Mac only").tag(false)
             }.pickerStyle(.radioGroup)
             if !toCloudDrive && !model.state.sharedWith.isEmpty { words("Your other Mac keeps its copy, but the two no longer share changes.").foregroundStyle(.orange) }
+            if people { words("Other people's PCs get no more changes, and one-time links stop working here.").foregroundStyle(.orange) }
             Toggle("Delete this Mac's files from the bucket\(toCloudDrive ? " once all your Macs have moved" : "")", isOn: $tidy)
             words("PassRat takes in the newest changes and saves a copy of the vault on this Mac first.").foregroundStyle(.secondary)
             if !model.note.isEmpty { words(model.note).foregroundStyle(.red) }
