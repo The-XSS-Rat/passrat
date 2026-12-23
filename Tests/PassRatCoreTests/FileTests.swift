@@ -237,5 +237,11 @@ final class FileTests: XCTestCase {
         m.sharing.sync()
         XCTAssertTrue(m.sharing.state.serials.isEmpty)
         XCTAssertFalse(bucket.files.keys.contains { $0.hasPrefix("serial-") })
+        let two = Serial(try m.sharing.makeSerial(name: "Sam", shared: []))!
+        m.sharing.sync()
+        XCTAssertEqual(m.sharing.state.serials.count, 1)
+        bucket.files["serial-\(two.id).json"] = nil
+        m.sharing.sync()
+        XCTAssertTrue(m.sharing.state.serials.isEmpty, "cancelled on the admin page")
     }
 }

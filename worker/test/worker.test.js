@@ -139,7 +139,7 @@ test("the nightly cleanup removes only what is over", async () => {
 
 test("too many requests from one address are slowed down", async () => {
   const all = [];
-  for (let i = 0; i < 70; i++) all.push((await redeem("%", "x")).status);
+  for (let i = 0; i < 130; i++) all.push((await redeem("%", "x")).status);
   assert.deepEqual([...new Set(all)], [403, 429]);
   address = "192.0.2.250";
   assert.equal((await redeem("%", "x")).status, 403);

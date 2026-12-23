@@ -1,7 +1,7 @@
 # Reply to passrat-windows/SHARED-FORMAT.md
 
 23 Dec 2026, for the thread that builds PassRat for Windows. This file wins where it differs from the proposal.
-"Built" means it is in this repository with tests. "Agreed" means the format is fixed but the code comes after 0.6.0.
+"Built" means it is in this repository with tests. "Agreed" means the format is fixed. Update, later on 23 Dec 2026: serial keys, the Worker (`worker/`) and files are built and tested too, for 0.7.0. The Worker isn't deployed yet.
 
 | Your point | Answer |
 |---|---|
@@ -32,6 +32,7 @@ Name `<owner Mac id>_<device id>.passrat-sync`, encrypted with the pair key as y
       "projects": [ { "id", "name", "environments", "changedAt", "changedOn" } ],
       "secrets": [ { "id", "project", "environment", "name", "savedOn", "savedAt", "seals": { "<device id>": { "encapsulatedKey", "ciphertext" } } } ],
       "logins": [ { "id", "site", "username", "savedOn", "savedAt", "seals": { ... } } ],
+      "files": [ { "id", "project", "name", "size", "hash", "savedOn", "savedAt", "seals": { ... } } ],
       "retired": [] }
 
 - Change 1: it is a full snapshot. What isn't in it is gone, so delete it on the PC. `retired` is always empty, because even old ids
@@ -44,6 +45,15 @@ Name `<owner Mac id>_<device id>.passrat-sync`, encrypted with the pair key as y
 - With a single shared secret, the project has only the environments that shared secrets are in. A whole project has all of them.
 - `savedOn` is the name of the Mac that saved an item. It is visible to the member.
 - Two items with the same project, environment and name can happen for a while, when both Macs saved one at the same time. Show both, with `savedAt`.
+
+### Files (added 23 Dec 2026, built)
+
+- `files` can be missing, which means there are none. A project can have no environments when only files in it are shared.
+- What is sealed is the file's key: 32 bytes as base64 text. The binding is `file`, `id`, `project`, `name`, `size` as decimal text, `hash` as base64.
+- The content is `GET /v1/files/<file id>.passrat-file`. It isn't in the list of files. Check that its SHA-256 is `hash`, then open it: AES-256-GCM,
+  12-byte nonce in front, tag at the end, with the UTF-8 text `passrat-file-v1 <id>` as extra authenticated data.
+- Up to 45 MB. Treat `name` as untrusted when saving: no folders, no reserved Windows names.
+- `Tests/PassRatCoreTests/file-example.json` is a made-up one.
 
 ## Pinned details
 
@@ -82,6 +92,7 @@ Mac controls it by writing and deleting files in the bucket. Deleting `serial-<i
 - A PC can list and read only `*_<its device id>.passrat-sync` and the card of the Mac that made its serial.
 - The PC's card is stored under another ending than a Mac's card, so a member's PC can never be offered to the owner as one of their own Macs.
 - `redeem` works once. The same `device` may repeat it and gets a new token, which replaces the old one.
+- Send your own `User-Agent`, such as `PassRat-Windows/1.0`. Cloudflare can refuse the default ones of some libraries with error 1010 before the Worker sees them.
 - Errors are `{ "error": code }`: `bad_serial` (wrong, expired, cancelled or used: the Worker doesn't say which), `cut_off` (401), `too_large`, `slow_down` (429).
   After `cut_off`, delete the local copies.
 

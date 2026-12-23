@@ -6,6 +6,8 @@ A password and secrets manager for your own Macs, that Claude can use without se
 - Claude can ask to fill a login. You approve each fill with Touch ID or your Mac password.
 - It fills Claude's built-in browser and Google Chrome.
 - Projects keep API keys and other secrets, apart for each environment. Agents use them in commands you approve.
+- Projects also hold files. One-time links send a secret or file to someone once.
+- Someone else's PC can get only the projects or items you share with it.
 - The vault can stay on this Mac, be shared through iCloud Drive, or live in your own Cloudflare R2 bucket.
 
 ## Install or update
@@ -62,6 +64,8 @@ The first sync joins both vaults and keeps every login. If the two Macs hold dif
 
 Open PassRat from its menu and choose **Projects**. Each project has environments, such as dev, staging and prod, and each environment has its own secrets. **Copy…** and **Show…** need Touch ID. A copied value is cleared after 45 seconds, but until then every program on the Mac can read it, including commands Claude runs.
 
+A project's **Files** tab holds files up to 45 MB, encrypted like everything else. **Save As…** makes an open copy again after Touch ID. Agents can't use files.
+
 ## Agents
 
 Under **Agents** you choose which projects and environments an agent may use. Giving access needs Touch ID, and taking it away works at once. Claude's normal connection is there already, without access to any project. **Add Agent…** makes a separate connection with its own access. These choices are kept per Mac.
@@ -93,6 +97,42 @@ Under **Storage**, choose **Move to R2…**. The window has the steps for making
 - Every Mac keeps a full copy, so PassRat works without internet. A Mac without the other's approval can't read anything in the bucket.
 - The bucket is not a backup. If you lose all your Macs, only a file from **Save Backup…** can bring the vault back.
 
+## One-time links
+
+**Send Once…** next to a secret or saved file, or the **Links** page for any text or file, makes a link that opens once.
+
+- The content is encrypted on this Mac. The key is in the link after the `#`, which browsers don't send, so Cloudflare never gets it. PassRat doesn't keep it either.
+- Opening takes a click on the page, so previews in chat apps don't use the link up. It ends after 1 hour, 1 day or 7 days, or when you cancel it.
+- Anyone who has the link can be the one to open it. If the other person says it was already opened, treat the content as leaked.
+
+This needs the vault in R2 and the Worker below.
+
+## Someone else's PC
+
+Under **People**, make a serial key for one PC and choose what it may open: whole projects, or single secrets, files and logins.
+
+1. Give the person the serial key in a private way. PassRat for Windows asks for it.
+2. When the PC used it, a six-digit number appears on both. Ask the person for theirs, and choose **Allow…** only when it's the same.
+3. Change or remove access at any time. PassRat marks everything the PC could open, because what was opened can't be taken back.
+
+The PC never gets the R2 key, can't change anything, and doesn't learn what else is in the vault. A serial key works once, within 7 days.
+
+## The Cloudflare Workers
+
+`worker/` holds two small Workers for your own Cloudflare account. Neither has a key that opens anything.
+
+- `passrat` hands out one-time links and passes encrypted files to other people's PCs. It is public and limits requests.
+- `passrat-admin` is a page with the PCs, serial keys, links, storage and recent activity, and buttons to end them. It shows short codes instead of names, because names are encrypted. PassRat shows the same codes. It refuses everyone until Cloudflare Access is set up.
+
+To put them online:
+
+1. Put your bucket's name in `wrangler.jsonc` and `wrangler.admin.jsonc`.
+2. In `worker/`, run `npm install`, `npx wrangler login` and `npx wrangler deploy`. Then type the address it shows in PassRat, under **Links**.
+3. Run `npx wrangler deploy -c wrangler.admin.jsonc`. In the Cloudflare dashboard, turn on Cloudflare Access for that Worker and allow only your own email address.
+4. Put your Access team name and the application's AUD tag in `wrangler.admin.jsonc` and deploy it once more.
+
+Anyone who can sign in to your Cloudflare account can delete the encrypted files or change the Workers. A changed link page could steal the key of a link that is opened on it, so protect that account with two-factor sign-in.
+
 ## How it protects a password
 
 - Each password is encrypted with HPKE (Apple CryptoKit) to a key inside the Mac's Secure Enclave. The chip refuses to open one without your approval. In a shared vault it is encrypted once for each approved Mac, and no Mac's key ever leaves it.
@@ -117,6 +157,10 @@ Under **Storage**, choose **Move to R2…**. The window has the steps for making
 
 ```bash
 swift test
+```
+
+```bash
+cd worker && npm test
 ```
 
 The R2 test uses a stand-in on this Mac that checks signatures. It needs `python3` with `botocore`, and is skipped without it. `PASSRAT_PICTURES=folder swift test --filter testPagesDraw` saves a picture of each page.

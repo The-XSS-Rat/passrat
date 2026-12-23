@@ -267,6 +267,8 @@ extension Sharing {
             proofs[device] = (try? JSONDecoder().decode(Proof.self, from: data))?.proof
             cards.append(card)
         }
+        // Cancelled on the admin page.
+        for serial in serials where serial.device == nil { if try !store.has("serial-\(serial.id).json") { serials.removeAll { $0.id == serial.id } } }
         for serial in serials where serial.device == nil && serial.expires < Date() { try end(serial, in: store) }
         serials.removeAll { $0.device == nil && $0.expires < Date() }
         if serials != waitingSerials { try keep(serials: serials) }
