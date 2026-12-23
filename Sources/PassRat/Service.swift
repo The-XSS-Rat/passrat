@@ -48,6 +48,7 @@ final class Service {
         guard let login = vault.login(id: request.id ?? "") else { return Reply(ok: false, message: PassRatError.notFound.localizedDescription, code: "notFound") }
         // The extension also says which page it is on. It must be the login's own site.
         if let site = request.site, site != login.site { return Reply(ok: false, message: "That login belongs to another site.", code: "noPage") }
+        guard login.ready else { return Reply(ok: false, message: PassRatError.notReady.localizedDescription, code: "notReady") }
         guard let browser = Browser(rawValue: request.browser ?? "claude") else { return Reply(ok: false, message: "browser must be claude or chrome.") }
         guard AXIsProcessTrusted() else {
             return Reply(ok: false, message: "PassRat is not allowed to fill pages yet. The person can turn it on from the PassRat menu: Allow Page Filling.", code: "notAllowed")

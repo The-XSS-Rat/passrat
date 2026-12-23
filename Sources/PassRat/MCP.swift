@@ -33,13 +33,13 @@ enum MCP {
             switch method {
             case "initialize":
                 answer(id, ["protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18", "capabilities": ["tools": [String: Any]()],
-                            "serverInfo": ["name": "passrat", "version": "0.1.0"], "instructions": instructions])
+                            "serverInfo": ["name": "passrat", "version": "0.3.0"], "instructions": instructions])
             case "ping": answer(id, [:])
             case "tools/list": answer(id, ["tools": tools])
             case "tools/call":
                 let reply = call(params["name"] as? String ?? "", params["arguments"] as? [String: Any] ?? [:])
                 var text = reply.message
-                for login in reply.logins ?? [] { text += "\n- \(login.id) | \(login.site) | \(login.username)" }
+                for login in reply.logins ?? [] { text += "\n- \(login.id) | \(login.site) | \(login.username)\(login.version.map { " | two passwords exist, this one was \($0)" } ?? "")\(login.ready ? "" : " | waiting for approval on another Mac")" }
                 answer(id, ["content": [["type": "text", "text": text]], "isError": !reply.ok])
             default: write(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found"]])
             }

@@ -6,6 +6,7 @@
     notAllowed: 'Choose "Allow Page Filling…" from the PassRat menu first.',
     notApproved: 'Not filled, because it wasn\'t approved.',
     busy: 'Another login is waiting for your approval.',
+    notReady: 'Approve this Mac in PassRat on your other Mac first.',
     notFound: 'That login is no longer in PassRat.',
     severalFields: 'More than one password box is open for this site, so nothing was filled.',
     embedded: 'This login box belongs to another website, so nothing was filled.',
@@ -77,7 +78,7 @@
     if (logins.length === 1) { fill(logins[0]); return; }
     list.replaceChildren(...logins.map((login) => {
       const row = document.createElement('button');
-      row.textContent = login.username || 'No username';
+      row.textContent = (login.username || 'No username') + (login.version ? ` (${login.version})` : '');
       row.addEventListener('click', (e) => { if (e.isTrusted) fill(login); });
       return row;
     }));

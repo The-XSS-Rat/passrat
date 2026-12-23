@@ -16,7 +16,7 @@ const $ = (id) => document.getElementById(id);
   $('note').textContent = reply.logins.length ? 'Pick a login to fill:' : 'No login saved for this site.';
   for (const login of reply.logins) {
     const row = document.createElement('button');
-    row.textContent = login.username || 'No username';
+    row.textContent = (login.username || 'No username') + (login.version ? ` (${login.version})` : '');
     row.onclick = async () => {
       try { await chrome.tabs.sendMessage(tab.id, { login }, { frameId: 0 }); window.close(); } catch (error) {
         if (/Receiving end/.test(error.message)) $('note').textContent = 'Reload the page, then try again.'; else window.close();

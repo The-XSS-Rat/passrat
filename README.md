@@ -41,11 +41,22 @@ The extension only learns which sites and usernames you saved for the page you'r
 
 ## Two Macs
 
-Each Mac has its own vault, and its key can't leave that Mac. To move logins, use **Save Backup…** on one and **Restore Backup…** on the other. Keep a backup: if the Mac is lost or erased, the vault goes with it.
+Both Macs can share one vault. It syncs through a folder both can see: iCloud Drive if you have it, or any synced folder you choose. Update PassRat on both Macs first and save a backup on each.
+
+1. On the first Mac, choose **Share Between Macs…** from the PassRat menu and click **Start Sharing**. It shows a code.
+2. On the second Mac, choose **Share Between Macs…**, type the code, click **Join…** and approve with Touch ID.
+3. Back on the first Mac, a window asks about the second one. Click **Approve…**.
+
+iCloud can take a few minutes. The first sync joins both vaults and keeps every login. If the two Macs hold different passwords for the same login, both are kept and **Logins…** lets you choose.
+
+- Changes sync while PassRat runs. Without internet, each Mac keeps working and catches up later.
+- The folder holds encrypted files only. Sites, usernames and passwords can't be read there. The code opens the list of sites and usernames, so keep it private; opening a password also takes an approved Mac and Touch ID.
+- If you lose a Mac, choose **Stop Sharing…** on the other, start again with a new code, and change your passwords. The lost Mac keeps the passwords it had, behind its own Touch ID or password.
+- Sync is not a backup: a deleted login is deleted on both. Use **Save Backup…** too.
 
 ## How it protects a password
 
-- Each password is encrypted with HPKE (Apple CryptoKit) to a key inside the Mac's Secure Enclave. The chip refuses to open one without your approval.
+- Each password is encrypted with HPKE (Apple CryptoKit) to a key inside the Mac's Secure Enclave. The chip refuses to open one without your approval. In a shared vault it is encrypted once for each approved Mac, and no Mac's key ever leaves it.
 - The site and username are part of the encryption. If someone edits the vault file to point a login at another site, the password no longer opens.
 - A fill needs the exact site address. Subdomains, look-alikes, plain http, and logins framed inside another site are refused. The address is checked again after you approve.
 - Claude's connection has three tools: list logins, open the entry box, and ask for a fill. None returns a password.
@@ -55,7 +66,7 @@ Each Mac has its own vault, and its key can't leave that Mac. To move logins, us
 - **A filled password can be read on that page.** Until the form is sent, the site's own scripts can read it, and so can Claude if it runs a script there. Claude's page reader hides password boxes, and PassRat tells Claude not to look, but that is a rule and not a lock.
 - **Other software running as you.** Anything on this Mac that can run commands as you, Claude Code included, could swap the app or show its own approval prompt. Only approve a prompt you expected.
 - **Your email, bank and main accounts.** Keep those in an established password manager. This tool has had no outside security review.
-- It has no two-factor codes, no sync, and no way to show a saved password.
+- It has no two-factor codes and no way to show a saved password.
 
 ## Tests
 

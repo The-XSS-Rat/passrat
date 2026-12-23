@@ -73,12 +73,13 @@ final class CoreTests: XCTestCase {
         let vault = try Vault(directory: dir, key: key)
         let a = try vault.save(site: "example.com", username: "rat", password: "one")
         let b = try vault.save(site: "https://example.com/", username: " rat ", password: "two")
-        XCTAssertEqual(a.id, b.id)
-        XCTAssertEqual(try vault.openPassword(id: a.id, context: LAContext()).password, "two")
+        XCTAssertEqual(vault.list().map(\.id), [b.id])
+        XCTAssertThrowsError(try vault.openPassword(id: a.id, context: LAContext()))
+        XCTAssertEqual(try vault.openPassword(id: b.id, context: LAContext()).password, "two")
         XCTAssertThrowsError(try vault.save(site: "example.com", username: "rat\u{202E}", password: "x"))
         XCTAssertThrowsError(try vault.save(site: "example.com", username: "rat\nevil", password: "x"))
         XCTAssertThrowsError(try vault.save(site: "example.com", username: "rat", password: ""))
-        try vault.delete(id: a.id)
+        try vault.delete(id: b.id)
         XCTAssertTrue(try Vault(directory: dir, key: key).list().isEmpty)
     }
 

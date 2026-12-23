@@ -12,7 +12,10 @@ public enum Backup {
 
     public static func export(_ vault: Vault, passphrase: String, context: LAContext) throws -> Data {
         guard passphrase.count >= 14 else { throw PassRatError.shortPassphrase }
-        let items = try vault.list().map { login -> Item in
+        let logins = vault.list()
+        guard logins.allSatisfy({ $0.version == nil }) else { throw PassRatError.twoVersions }
+        guard logins.allSatisfy(\.ready) else { throw PassRatError.notReady }
+        let items = try logins.map { login -> Item in
             let opened = try vault.openPassword(id: login.id, context: context)
             return Item(site: login.site, username: login.username, password: opened.password)
         }

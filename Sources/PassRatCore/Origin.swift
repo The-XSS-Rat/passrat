@@ -2,6 +2,7 @@ import Foundation
 
 public enum PassRatError: Error, LocalizedError, Equatable {
     case badSite, badUsername, emptyPassword, vaultDamaged(String), keyMissing, notFound
+    case notReady, twoVersions, badCode, noSharedVault, notApproved
     case shortPassphrase, wrongPassphrase, badBackup
 
     public var errorDescription: String? {
@@ -12,6 +13,11 @@ public enum PassRatError: Error, LocalizedError, Equatable {
         case .vaultDamaged(let why): return "The vault could not be read, so nothing was changed. \(why)"
         case .keyMissing: return "The vault has logins but its key is missing. Restore from a backup."
         case .notFound: return "That login is not in the vault."
+        case .notReady: return "This login is waiting for approval on the Mac it was saved on."
+        case .twoVersions: return "Some logins have two passwords. Choose which one to keep under Logins… first."
+        case .badCode: return "That code is not complete. It has 24 letters and numbers."
+        case .noSharedVault: return "No shared vault opens with that code yet. Check the code and the folder. A new vault can take a few minutes to arrive."
+        case .notApproved: return "That was not approved, so nothing was shared."
         case .shortPassphrase: return "Use a passphrase of at least 14 characters."
         case .wrongPassphrase: return "Wrong passphrase, or the backup file is damaged."
         case .badBackup: return "That is not a PassRat backup."
