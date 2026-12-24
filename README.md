@@ -58,7 +58,7 @@ The first sync joins both vaults and keeps every login. If the two Macs hold dif
 - If the numbers differ, don't approve: something between the Macs swapped a key.
 - The folder never holds a password, a login or a private key that can be read. While the Macs look for each other it shows their names and public keys. After that it holds one encrypted file in each direction, locked with keys from both Macs' security chips.
 - Changes sync while PassRat runs. Without internet, each Mac keeps working and catches up later.
-- If you lose a Mac, choose **Stop Sharing…** or move the other to **This Mac only**, and change your passwords and keys. With R2, also delete that Mac's token in Cloudflare. The lost Mac keeps the passwords it had, behind its own Touch ID or password.
+- If you lose a Mac, choose **Remove…** next to it under **Storage**. It gets nothing new, and your other Macs drop it too. It keeps the passwords it had, behind its own Touch ID or password, so change those. With R2, also delete that Mac's token in Cloudflare.
 - Sync is not a backup: a deleted login is deleted on both. Use **Save Backup…** too.
 
 ## iPhone
@@ -127,22 +127,24 @@ Under **Storage**, choose **Move to R2…**. The window has the steps for making
 
 This needs the vault in R2 and the Worker below.
 
-## Someone else's PC
+## Devices with a serial key
 
-Under **People**, make a serial key for one PC and choose what it may open: whole projects, or single secrets, files and logins.
+For a device that should get only some of your vault: your other Mac, your iPhone, or someone else's PC. Under **Devices**, make a serial key and choose what it may open: whole projects, all logins, or single secrets, files and logins. All logins and whole projects include what you add later.
 
-1. Give the person the serial key in a private way. PassRat for Windows asks for it.
-2. When the PC used it, a six-digit number appears on both. Ask the person for theirs, and choose **Allow…** only when it's the same.
-3. Change or remove access at any time. PassRat marks everything the PC could open, because what was opened can't be taken back.
+1. Use the key in PassRat on the other device. On a Mac that is **Devices**, **Use a Serial Key…**. Send someone else their key in a private way.
+2. A six-digit number appears on both. Choose **Allow…** only when it's the same. Ask by phone or in person if the device isn't with you.
+3. Change or remove access at any time. A removed device deletes what you shared when it next connects. PassRat marks the secrets and files it could open, because what was opened can't be taken back.
 
-The PC never gets the R2 key, can't change anything, and doesn't learn what else is in the vault. A serial key works once, within 7 days.
+The device never gets the R2 key, can't change what you share, and doesn't learn what else is in the vault. A serial key works once, within 7 days. A removed device can come back with a new one.
+
+On a Mac, shared items work like its own: filling, Chrome and agents. That Mac's own items stay there and aren't sent back.
 
 ## The Cloudflare Workers
 
 `worker/` holds two small Workers for your own Cloudflare account. Neither has a key that opens anything.
 
-- `passrat` hands out one-time links and passes encrypted files to other people's PCs. It is public and limits requests.
-- `passrat-admin` is a page with the PCs, serial keys, links, storage and recent activity, and buttons to end them. It shows short codes instead of names, because names are encrypted. PassRat shows the same codes. It refuses everyone until Cloudflare Access is set up.
+- `passrat` hands out one-time links and passes encrypted files to devices with a serial key. It is public and limits requests.
+- `passrat-admin` is a page with the devices, serial keys, links, storage and recent activity, and buttons to end them. It shows short codes instead of names, because names are encrypted. PassRat shows the same codes. It refuses everyone until Cloudflare Access is set up.
 
 To put them online:
 

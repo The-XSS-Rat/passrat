@@ -77,6 +77,9 @@ extension Service {
         guard let project = granted(request, agent), let environment = request.environment else {
             return Reply(ok: false, message: "This agent may not use that project and environment, or they don't exist. Call list_projects to see what it may use, or request_access to ask the person.")
         }
+        if project.received, ["secret", "import"].contains(request.action) {
+            return Reply(ok: false, message: "Another device shares \(project.name) with this Mac, so nothing can be added here. The person adds it on that device.")
+        }
         switch request.action {
         case "secrets":
             let secrets = vault.secrets(project: project.id, environment: environment)

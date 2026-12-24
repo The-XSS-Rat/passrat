@@ -13,7 +13,7 @@ struct FilesView: View {
             HStack {
                 Text("Up to 45 MB each. Agents can't use files.").foregroundStyle(.secondary)
                 Spacer()
-                Button("Add File…", action: add)
+                if !project.received { Button("Add File…", action: add) }
             }.padding(12)
             if files.isEmpty { Empty(title: "No files yet", text: "Certificates, recovery codes and other files that should stay private.", icon: "doc") } else {
                 List(files) { file in
@@ -30,7 +30,7 @@ struct FilesView: View {
                             Button("Save As…") { save(file) }
                             Button("Send Once…") { model.sendOnce(.stored(file)) }
                         }
-                        Button("Delete…") { doomed = file }
+                        if !file.received { Button("Delete…") { doomed = file } }
                     }.padding(.vertical, 2)
                 }
             }

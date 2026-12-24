@@ -53,6 +53,9 @@ final class ShareModel: ObservableObject {
     }
 
     func share(in folder: URL) { run("PassRat can't use that folder.") { [sharing] in try sharing.share(in: folder); return "" } }
+    func remove(_ mac: Mac) {
+        run("That Mac is removed here, but its files couldn't be deleted yet. PassRat tries again by itself.") { [sharing] in try sharing.remove(mac: mac.id); return "\(mac.name == "Mac" ? "The Mac" : mac.name) is removed." }
+    }
     func stop() { run("That did not work. Sharing may still be on.") { [sharing] in try sharing.stop(); return "" } }
 
     // MARK: Moving
@@ -111,7 +114,7 @@ final class ShareModel: ObservableObject {
         }
     }
 
-    // MARK: Links and other people's PCs
+    // MARK: Links and devices
 
     func connectWorker(_ address: String) {
         run("PassRat can't use that address.") { [sharing] in
@@ -160,11 +163,11 @@ final class ShareModel: ObservableObject {
     }
 
     func cancel(_ serial: SerialState) { run("The serial key could not be cancelled.") { [sharing] in try sharing.cancelSerial(id: serial.id); return "" } }
-    func remove(_ person: Person) { run("What you shared is taken away, but the Worker couldn't be reached to cut the PC off. Try again later.") { [sharing] in try sharing.remove(person: person.id); return "" } }
+    func remove(_ person: Person) { run("What you shared is taken away, but the Worker couldn't be reached to cut the device off. Try again later.") { [sharing] in try sharing.remove(person: person.id); return "" } }
 
     func allow(_ serial: SerialState) {
         guard let number = serial.number else { return }
-        approve("let \(serial.name)'s PC open what you share with it. Both should show \(number)") { [sharing] in try sharing.approve(serial: serial.id, number: number, context: $0) }
+        approve("let \(serial.name) open what you share with it. Both should show \(number)") { [sharing] in try sharing.approve(serial: serial.id, number: number, context: $0) }
     }
     func edit(_ person: Person, name: String, shared: Set<String>, done: @escaping (Bool) -> Void) {
         approve("change what \(name) may open", done) { [sharing] in try sharing.edit(person: person.id, name: name, shared: shared, context: $0) }

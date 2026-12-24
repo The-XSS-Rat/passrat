@@ -1,9 +1,10 @@
 import PassRatCore
 import SwiftUI
 
-/// Other people's PCs: serial keys, approval, and what each may open.
+/// Devices with a serial key, the person's own or someone else's: approval, and what each may open.
 struct PeopleView: View {
     @ObservedObject var model: ShareModel
+    @ObservedObject var join: JoinModel
     @ObservedObject var app: AppModel
     @State private var editing: Person?
     @State private var doomed: Person?
@@ -11,12 +12,14 @@ struct PeopleView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Someone else's PC gets only what you share with it, and can't change anything.").foregroundStyle(.secondary)
+                words("A device with a serial key gets only what you share with it, and can't change it.").foregroundStyle(.secondary)
                 Spacer()
                 Button("New Serial Key…", action: app.newSerial).disabled(model.worker == nil)
             }.padding(12)
+            // A Mac that hands out keys itself doesn't need one.
+            if model.worker == nil || join.state != .none { JoinBox(join: join) }
             if app.people.isEmpty && model.state.serials.isEmpty {
-                if model.worker == nil { ScrollView { WorkerBox(model: model) } } else { Empty(title: "Nobody yet", text: "Make a serial key for one PC. PassRat for Windows asks for it.", icon: "person.2") }
+                if model.worker == nil { ScrollView { WorkerBox(model: model) } } else { Empty(title: "No devices yet", text: "Make a serial key for one device: your other Mac, your iPhone, or someone's PC. PassRat there asks for it.", icon: "laptopcomputer.and.iphone") }
             } else {
                 List {
                     ForEach(model.state.serials) { serial in
@@ -25,8 +28,8 @@ struct PeopleView: View {
                                 Text(serial.name).font(.headline)
                                 if let number = serial.number {
                                     Text(number).font(.title.monospacedDigit())
-                                    Text("Ask \(serial.name) by phone or in person which number the PC shows. Allow it only when it's the same.").foregroundStyle(.secondary)
-                                } else { Text(serial.used ? "The serial key was used. Waiting for the PC to show a number." : "Not used yet. Works until \(serial.expires.formatted(date: .abbreviated, time: .shortened)).").foregroundStyle(.secondary) }
+                                    Text("Allow it only when \(serial.name) shows the same number. If it isn't with you, ask by phone or in person.").foregroundStyle(.secondary)
+                                } else { Text(serial.used ? "The serial key was used. Waiting for the device to show a number." : "Not used yet. Works until \(serial.expires.formatted(date: .abbreviated, time: .shortened)).").foregroundStyle(.secondary) }
                                 Text("Code \(serial.code)").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -41,7 +44,7 @@ struct PeopleView: View {
                                 Text(person.name).font(.headline)
                                 Text(summary(person)).foregroundStyle(.secondary)
                                 if waiting > 0 { Text("\(waiting) shared items still need your approval. Choose Edit, then Save.").font(.caption).foregroundStyle(.orange) }
-                                Text("PC \(person.id.prefix(6).uppercased())").font(.caption).foregroundStyle(.secondary)
+                                Text("Device \(person.id.prefix(6).uppercased())").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             Button("Edit…") { editing = person }
@@ -55,15 +58,17 @@ struct PeopleView: View {
         .disabled(model.busy)
         .onAppear { model.note = "" }
         .sheet(item: $editing) { EditPersonView(model: model, app: app, person: $0) { editing = nil } }
-        .alert("Remove this PC?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } }), presenting: doomed) { person in
+        .alert("Remove this device?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } }), presenting: doomed) { person in
             Button("Remove", role: .destructive) { model.remove(person) }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("\($0.name) gets nothing new from now on, and the PC deletes its copy when it next connects. What was opened before can't be taken back, so replace those keys. PassRat marks them.") }
+        } message: { Text("\($0.name) gets nothing new from now on, and the device deletes what you shared when it next connects. If it's lost or someone else's, replace the passwords and keys it could open, because those may have been read. PassRat marks the secrets and files. It can come back later with a new serial key.") }
     }
 
     private func summary(_ person: Person) -> String {
-        let projects = app.projects.filter { person.shared.contains($0.id) }.map(\.name), rest = person.shared.count - projects.count
-        let parts = (projects.isEmpty ? [] : ["All of \(projects.joined(separator: ", "))"]) + (rest == 0 ? [] : ["\(rest) single \(rest == 1 ? "item" : "items")"])
+        let projects = app.projects.filter { person.shared.contains($0.id) }.map(\.name), all = person.shared.contains(Sharing.logins)
+        // A single item under something shared whole adds nothing.
+        let rest = person.shared.filter { scope in scope.contains("/") && !(all && scope.hasPrefix("login/")) && !person.shared.contains(String(scope.prefix { $0 != "/" })) }.count
+        let parts = (all ? ["All logins"] : []) + (projects.isEmpty ? [] : ["All of \(projects.joined(separator: ", "))"]) + (rest == 0 ? [] : ["\(rest) single \(rest == 1 ? "item" : "items")"])
         return parts.isEmpty ? "Nothing shared" : parts.joined(separator: ", and ")
     }
 }
@@ -72,19 +77,24 @@ struct PeopleView: View {
 struct ShareChoice: View {
     @ObservedObject var app: AppModel
     @Binding var shared: Set<String>
+    @State private var search = ""
+
+    private var projects: [Project] { app.projects.filter { !$0.received } }
+    private var logins: [Login] { app.logins.filter { !$0.received && (search.isEmpty || "\($0.title) \($0.username)".localizedCaseInsensitiveContains(search)) } }
 
     var body: some View {
+        TextField("Search", text: $search).textFieldStyle(.roundedBorder)
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(app.projects) { project in
+                ForEach(projects) { project in
                     Toggle(isOn: on(project.id)) { Text("All of \(project.name)").bold() }
                     if !shared.contains(project.id) {
-                        ForEach(singles(project), id: \.scope) { item in Toggle(item.title, isOn: on(item.scope)).padding(.leading, 20) }
+                        ForEach(singles(project).filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }, id: \.scope) { item in Toggle(item.title, isOn: on(item.scope)).padding(.leading, 20) }
                     } else { Text("Also what you add to it later.").font(.caption).foregroundStyle(.secondary).padding(.leading, 20) }
                 }
-                if !app.logins.isEmpty {
-                    Text("Logins").bold()
-                    ForEach(app.logins) { login in Toggle("\(login.title) \(login.username)", isOn: on("login/\(login.site)/\(login.username)")).padding(.leading, 20) }
+                Toggle(isOn: on(Sharing.logins)) { Text("All logins").bold() }
+                if shared.contains(Sharing.logins) { Text("Also the ones you save later.").font(.caption).foregroundStyle(.secondary).padding(.leading, 20) } else {
+                    ForEach(logins) { login in Toggle("\(login.title) \(login.username)", isOn: on("login/\(login.site)/\(login.username)")).padding(.leading, 20) }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }.frame(height: 240)
@@ -111,7 +121,7 @@ private struct EditPersonView: View {
             Text("What \(person.name) may open").font(.headline)
             TextField("Name", text: $name)
             ShareChoice(app: app, shared: $shared)
-            words("Something you turn off may have been opened already. PassRat marks it, so you know what to replace.").foregroundStyle(.secondary)
+            words("Something you turn off may have been opened already. PassRat marks secrets and files, so you know what to replace.").foregroundStyle(.secondary)
             if !model.note.isEmpty { words(model.note).foregroundStyle(.red) }
             HStack {
                 Spacer()
@@ -136,14 +146,14 @@ struct NewSerialView: View {
         VStack(alignment: .leading, spacing: 12) {
             if made.isEmpty {
                 Text("New serial key").font(.headline)
-                TextField("Who is it for?", text: $name)
+                TextField("Name", text: $name, prompt: Text("MacBook Air, my iPhone, or Sam"))
                 Text("Share these")
                 ShareChoice(app: app, shared: $shared)
-                words("The key works for one PC, once, within 7 days. The PC gets nothing until you approve it here.").foregroundStyle(.secondary)
+                words("The key works for one device, once, within 7 days. The device gets nothing until you approve it here.").foregroundStyle(.secondary)
             } else {
                 Text("Serial key for \(name)").font(.headline)
                 Text(made).font(.body.monospaced()).textSelection(.enabled)
-                words("Give it to \(name) in a private way. PassRat can't show it again. When the PC used it, a number appears under People here and on the PC.").foregroundStyle(.secondary)
+                words("Type or paste it in PassRat there. For someone else, send it in a private way. PassRat can't show it again. When it was used, a number appears here under Devices and on the device.").foregroundStyle(.secondary)
             }
             if !model.note.isEmpty { words(model.note).foregroundStyle(.red) }
             HStack {

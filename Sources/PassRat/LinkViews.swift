@@ -18,7 +18,7 @@ struct WorkerBox: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
                 if model.state.home != .cloud { words("This needs your vault to be in R2. Move it there under Storage first.") } else {
-                    words("One-time links and other people's PCs go through a small Worker in your own Cloudflare account. It passes on encrypted files and has no key that opens them.")
+                    words("One-time links and devices with a serial key go through a small Worker in your own Cloudflare account. It passes on encrypted files and has no key that opens them.")
                     words("Ask Claude to deploy the PassRat Worker, and approve it in the Cloudflare page that opens. Then fill in its address here.").foregroundStyle(.secondary)
                     HStack {
                         TextField("Worker address", text: $address, prompt: Text("passrat.example.workers.dev")).textFieldStyle(.roundedBorder)

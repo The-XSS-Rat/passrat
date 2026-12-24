@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var item: NSStatusItem!
     private var service: Service!
     private var sharing: ShareModel!
+    private var join: JoinModel!
     private var model: AppModel!
     private let installer = Installer(app: Bundle.main.bundleURL)
     private lazy var setup = SetupModel(installer)
@@ -42,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         do {
             service = Service(vault: try Vault.openOnThisMac(directory: Socket.folder), book: AgentBook(directory: Socket.folder), log: ActivityLog(directory: Socket.folder))
             sharing = ShareModel(try Sharing.openOnThisMac(vault: service.vault, directory: Socket.folder, openCloud: R2Keychain.open))
+            join = JoinModel(try JoinModel.member(service.vault, Socket.folder))
         } catch { fail(error.localizedDescription) }
         service.showEntryBox = { [weak self] site, username in self?.entry(site, username, fromClaude: true) ?? false }
         service.showSecretBox = { [weak self] project, environment, name, agent in self?.secretEntry(project.id, environment, name, agent) ?? false }
@@ -136,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard let self else { return true }
             // The main window can stay open all day. It only counts while someone is using it.
             let main = self.windows["main"], inUse = main != nil && (NSApp.isActive || main?.attachedSheet != nil)
-            return inUse || self.windows.contains { $0.key != "main" } || self.requests.value > 0 || self.sharing.busy || self.sharing.state.looking
+            return inUse || self.windows.contains { $0.key != "main" } || self.requests.value > 0 || self.sharing.busy || self.sharing.state.looking || self.join.busy
         }
         updater?.folders = { [weak self] in
             Array(Set([ShareModel.usual?.path, self?.sharing.state.folder].compactMap { $0 })).map { URL(fileURLWithPath: $0) }
@@ -247,7 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // In the Dock only while this window is open.
         NSApp.setActivationPolicy(.regular)
         show("main", "PassRat", secret: false, inFront: inFront,
-             MainView(model: model, share: sharing, setup: setup, allowFilling: { [weak self] in self?.allowFilling() }))
+             MainView(model: model, share: sharing, join: join, setup: setup, allowFilling: { [weak self] in self?.allowFilling() }))
     }
     @objc private func showMain() { open(nil) }
     @objc private func showImport() { open(.importing) }

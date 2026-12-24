@@ -3,7 +3,7 @@ import PassRatCore
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case logins = "Logins", projects = "Projects", agents = "Agents", links = "Links", people = "People", importing = "Import", activity = "Activity", storage = "Storage", setup = "Setup"
+    case logins = "Logins", projects = "Projects", agents = "Agents", links = "Links", people = "Devices", importing = "Import", activity = "Activity", storage = "Storage", setup = "Setup"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -11,7 +11,7 @@ enum Section: String, CaseIterable, Identifiable {
         case .projects: return "folder"
         case .agents: return "cpu"
         case .links: return "link"
-        case .people: return "person.2"
+        case .people: return "laptopcomputer.and.iphone"
         case .importing: return "square.and.arrow.down"
         case .activity: return "clock"
         case .storage: return "externaldrive.badge.icloud"
@@ -105,6 +105,7 @@ final class AppModel: ObservableObject {
 struct MainView: View {
     @ObservedObject var model: AppModel
     let share: ShareModel
+    let join: JoinModel
     let setup: SetupModel
     let allowFilling: () -> Void
 
@@ -120,7 +121,7 @@ struct MainView: View {
                     case .projects: ProjectsView(model: model)
                     case .agents: AgentsView(model: model)
                     case .links: LinksView(model: share, app: model)
-                    case .people: PeopleView(model: share, app: model)
+                    case .people: PeopleView(model: share, join: join, app: model)
                     case .importing: ImportView(model: model)
                     case .activity: ActivityView(model: model)
                     case .storage: StorageView(model: share, app: model)
@@ -142,6 +143,9 @@ struct MainView: View {
 }
 
 func words(_ text: String) -> some View { Text(text).fixedSize(horizontal: false, vertical: true) }
+
+/// For what this Mac got through a serial key.
+var fromElsewhere: some View { Text("Shared by another device. Change it there.").font(.caption).foregroundStyle(.secondary) }
 
 struct Empty: View {
     let title, text, icon: String
@@ -192,14 +196,15 @@ struct LoginsView: View {
                             Text([login.username.isEmpty ? "No username" : login.username, login.hasSite ? nil : "no website"].compactMap { $0 }.joined(separator: ", ")).foregroundStyle(.secondary)
                             if let version = login.version { Text("Two passwords exist. This one was \(version).").font(.caption).foregroundStyle(.orange) }
                             if !login.ready { Text("Waiting for approval on your other Mac.").font(.caption).foregroundStyle(.orange) }
+                            if login.received { fromElsewhere }
                         }
                         Spacer()
                         if login.ready {
                             Button("Copy…") { model.copy(title(login)) { try model.vault.openPassword(id: login.id, context: $0).password } }
                             Button("Show…") { model.show(title(login)) { try model.vault.openPassword(id: login.id, context: $0).password } }
-                            if login.version != nil { Button("Keep This One…") { model.approve("keep \(title(login)) and drop the other one") { try model.vault.keep(id: login.id, context: $0) } } }
+                            if login.version != nil && !login.received { Button("Keep This One…") { model.approve("keep \(title(login)) and drop the other one") { try model.vault.keep(id: login.id, context: $0) } } }
                         }
-                        Button("Delete…") { doomed = login }
+                        if !login.received { Button("Delete…") { doomed = login } }
                     }.padding(.vertical, 2)
                 }
             }
@@ -223,7 +228,7 @@ struct ProjectsView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                List(model.projects, selection: $model.project) { Text($0.name).tag($0.id) }
+                List(model.projects, selection: $model.project) { project in Label(project.name, systemImage: project.received ? "folder.badge.person.crop" : "folder").tag(project.id) }
                 Button("New Project…") { adding = true }.padding(10)
             }.frame(width: 180)
             Divider()
@@ -302,19 +307,23 @@ struct ProjectView: View {
                 HStack {
                     Text(project.name).font(.title2.bold())
                     Spacer()
-                    Button("Edit…", action: edit)
-                    Button("Delete…") { deleting = true }
+                    if project.received { fromElsewhere } else {
+                        Button("Edit…", action: edit)
+                        Button("Delete…") { deleting = true }
+                    }
                 }
                 Picker("Show", selection: $showFiles) { Text("Secrets").tag(false); Text("Files (\(model.vault.files(project: project.id).count))").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 if !showFiles { HStack {
                     Picker("Environment", selection: Binding(get: { current }, set: { environment = $0 })) { ForEach(project.environments, id: \.self) { Text($0) } }.fixedSize()
                     TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 180)
                     Spacer()
-                    Button("From Logins…") { picking = true }.disabled(model.logins.isEmpty || current.isEmpty)
-                    Button("Add Secret…") { model.addSecret(project.id, current, "") }
+                    if !project.received {
+                        Button("From Logins…") { picking = true }.disabled(model.logins.isEmpty || current.isEmpty)
+                        Button("Add Secret…") { model.addSecret(project.id, current, "") }
+                    }
                 } }
             }.padding(12)
-            if showFiles { FilesView(model: model, project: project) } else if all.isEmpty { Empty(title: "No secrets in \(current)", text: "Add one, pick from your logins, or import a file.", icon: "key") } else {
+            if showFiles { FilesView(model: model, project: project) } else if all.isEmpty { Empty(title: "No secrets in \(current)", text: project.received ? "Nothing here is shared with this Mac." : "Add one, pick from your logins, or import a file.", icon: "key") } else {
                 List(all.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { secret in
                     HStack {
                         VStack(alignment: .leading) {
@@ -329,10 +338,12 @@ struct ProjectView: View {
                             Button("Copy…") { model.copy(title(secret)) { try open(secret, $0) } }
                             Button("Show…") { model.show(title(secret)) { try open(secret, $0) } }
                             Button("Send Once…") { model.sendOnce(.value(title: title(secret)) { try open(secret, $0) }) }
-                            if secret.twoVersions { Button("Keep This One…") { model.approve("keep \(title(secret)) and drop the other one") { try model.vault.keepSecret(id: secret.id, context: $0) } } }
+                            if secret.twoVersions && !secret.received { Button("Keep This One…") { model.approve("keep \(title(secret)) and drop the other one") { try model.vault.keepSecret(id: secret.id, context: $0) } } }
                         }
-                        Button("Replace…") { model.addSecret(project.id, current, secret.name) }
-                        Button("Delete…") { doomed = secret }
+                        if !secret.received {
+                            Button("Replace…") { model.addSecret(project.id, current, secret.name) }
+                            Button("Delete…") { doomed = secret }
+                        }
                     }.padding(.vertical, 2)
                 }
             }
@@ -374,7 +385,7 @@ struct SecretView: View {
             if let agent { words("\(agent) asked for this secret. It will be able to use it, but not see it.").font(.callout) }
             Form {
                 if agent == nil {
-                    Picker("Project", selection: $project) { ForEach(vault.projects) { Text($0.name).tag($0.id) } }
+                    Picker("Project", selection: $project) { ForEach(vault.projects.filter { !$0.received }) { Text($0.name).tag($0.id) } }
                     Picker("Environment", selection: $environment) { ForEach(current?.environments ?? [], id: \.self) { Text($0) } }
                 } else {
                     LabeledContent("Project", value: current?.name ?? "")

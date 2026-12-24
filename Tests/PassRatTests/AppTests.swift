@@ -99,6 +99,7 @@ final class AppTests: XCTestCase {
     func testPagesDraw() throws {
         _ = NSApplication.shared
         let model = AppModel(service), share = ShareModel(Sharing(vault: service.vault, directory: dir, syncKey: P256.KeyAgreement.PrivateKey()))
+        let join = JoinModel(Member(directory: dir, vault: service.vault, syncKey: P256.KeyAgreement.PrivateKey(), tokens: MemberKeychain(), files: true) { _ in fatalError("not joined") })
         let setup = SetupModel(Installer(app: dir.appendingPathComponent("PassRat.app"), home: dir))
         try service.book.setGrant(agent: Agent.claude, project: project.id, environments: ["dev"])
         _ = try service.book.add(name: "Deploy helper")
@@ -109,7 +110,7 @@ final class AppTests: XCTestCase {
             if section == .agents { model.access = AccessAsk(agentID: Agent.claude, agent: "Claude", project: "Backend", environment: "prod", reason: "Check the live API") }
             if section == .agents { try service.book.link(ClaudeLink(id: "chan_other", name: "Shop", project: project.id), agent: Agent.claude, environments: ["dev"]); model.link = LinkAsk(agentID: Agent.claude, agent: "Claude", id: "chan_test", name: "My site", project: "backend"); model.reload() }
             model.section = section
-            try draw(section.rawValue, MainView(model: model, share: share, setup: setup, allowFilling: {}), NSSize(width: 900, height: 600))
+            try draw(section.rawValue, MainView(model: model, share: share, join: join, setup: setup, allowFilling: {}), NSSize(width: 900, height: 600))
         }
         let command = try Command(["sh", "-c", "curl -H \"Authorization: Bearer $API_KEY\" https://api.example/v1/users"], folder: dir.path, path: "/bin")
         try draw("Run", RunView(ask: RunAsk(agent: "Claude", project: "Backend", environment: "dev", names: ["API_KEY"], command: command, seconds: 120)) { _ in })
@@ -146,9 +147,12 @@ final class AppTests: XCTestCase {
         _ = try sharing.makeLink(.text("x"), label: "API_KEY from Backend, dev", lasts: 3600)
         let ready = ShareModel(sharing)
         ready.loadLinks(); model.reload()
+        try draw("DevicesPage", PeopleView(model: ready, join: join, app: model), NSSize(width: 720, height: 400))
+        try draw("JoinBox", JoinBox(join: join), NSSize(width: 720, height: 120))
+        try draw("StoragePage", StorageView(model: ready, app: model), NSSize(width: 720, height: 600))
         for section in [Section.links, .people] {
             model.section = section
-            try draw("\(section.rawValue) ready", MainView(model: model, share: ready, setup: setup, allowFilling: {}), NSSize(width: 900, height: 600))
+            try draw("\(section.rawValue) ready", MainView(model: model, share: ready, join: join, setup: setup, allowFilling: {}), NSSize(width: 900, height: 600))
         }
     }
 

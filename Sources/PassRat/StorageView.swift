@@ -8,12 +8,16 @@ struct StorageView: View {
     private enum Sheet: String, Identifiable { case toCloud, fromCloud, key, choose, save, restore; var id: String { rawValue } }
     @State private var sheet: Sheet?
     @State private var stopping = false
+    @State private var doomed: Mac?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 part("Where your vault is") { place }
-                part("Your Macs") { macs }
+                part("Macs with the whole vault") {
+                    macs
+                    words("To share only some items with a Mac, iPhone or PC, make a serial key under Devices.").foregroundStyle(.secondary)
+                }
                 part("Backup") {
                     words("One file with everything in it, locked with a passphrase. Keep one somewhere safe: if you lose all your Macs, nothing else can open the vault, also not the copy in R2.")
                     HStack { Button("Save Backup…") { sheet = .save }; Button("Restore Backup…") { sheet = .restore } }
@@ -35,6 +39,10 @@ struct StorageView: View {
             case .restore: BackupView(vault: app.vault, restoring: true, close: close)
             }
         }
+        .alert("Remove \(name(doomed))?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } }), presenting: doomed) { mac in
+            Button("Remove", role: .destructive) { model.remove(mac) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("It gets nothing new from now on, and your other Macs drop it too. It keeps the passwords it already has, behind its own Touch ID or password. PassRat marks the secrets and files it could open, so you know what to replace.\(model.state.home == .cloud ? " Also delete its token in Cloudflare, under R2, API Tokens." : "")") }
         .alert("Stop sharing on this Mac?", isPresented: $stopping) {
             Button("Stop Sharing", role: .destructive) { model.stop() }
             Button("Cancel", role: .cancel) {}
@@ -79,7 +87,12 @@ struct StorageView: View {
                 Button("Choose Folder…", action: choose)
             }
         } else {
-            ForEach(model.state.sharedWith) { mac in Label("Shared with \(mac.name)", systemImage: "checkmark.circle.fill") }
+            ForEach(model.state.sharedWith) { mac in
+                HStack { Label("Shared with \(name(mac))", systemImage: "checkmark.circle.fill"); Spacer(); Button("Remove…") { doomed = mac } }
+            }
+            ForEach(model.state.waitingFor) { mac in
+                HStack { Label("Waiting for \(name(mac))", systemImage: "hourglass"); Spacer(); Button("Remove…") { doomed = mac } }
+            }
             ForEach(model.state.found) { found in
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
@@ -93,7 +106,7 @@ struct StorageView: View {
             }
             if model.state.found.isEmpty {
                 if !model.state.waitingFor.isEmpty {
-                    words("Waiting for \(model.state.waitingFor.map { $0.name == "Mac" ? "your other Mac" : $0.name }.joined(separator: " and ")). Approve this Mac there, or look again on both.")
+                    words("Approve this Mac there too, or look again on both.")
                 } else if model.state.looking {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
@@ -107,6 +120,8 @@ struct StorageView: View {
             }
         }
     }
+
+    private func name(_ mac: Mac?) -> String { mac.map { $0.name == "Mac" ? "your other Mac" : $0.name } ?? "" }
 
     private func choose() {
         let panel = NSOpenPanel()
@@ -123,8 +138,8 @@ private struct Choice: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Toggle("Logins (\(app.logins.count))", isOn: on(Sharing.logins))
-            ForEach(app.projects) { project in Toggle("\(project.name) (\(app.vault.secrets(project: project.id).count) secrets, \(app.vault.files(project: project.id).count) files)", isOn: on(project.id)) }
+            Toggle("Logins (\(app.logins.filter { !$0.received }.count))", isOn: on(Sharing.logins))
+            ForEach(app.projects.filter { !$0.received }) { project in Toggle("\(project.name) (\(app.vault.secrets(project: project.id).count) secrets, \(app.vault.files(project: project.id).count) files)", isOn: on(project.id)) }
         }
     }
     private func on(_ id: String) -> Binding<Bool> { Binding(get: { !leaveOut.contains(id) }, set: { if $0 { leaveOut.remove(id) } else { leaveOut.insert(id) } }) }
@@ -211,7 +226,7 @@ struct MoveFromCloudView: View {
                 Text("This Mac only").tag(false)
             }.pickerStyle(.radioGroup)
             if !toCloudDrive && !model.state.sharedWith.isEmpty { words("Your other Mac keeps its copy, but the two no longer share changes.").foregroundStyle(.orange) }
-            if people { words("Other people's PCs get no more changes, and one-time links stop working here.").foregroundStyle(.orange) }
+            if people { words("Devices with a serial key get no more changes, and one-time links stop working here.").foregroundStyle(.orange) }
             Toggle("Delete this Mac's files from the bucket\(toCloudDrive ? " once all your Macs have moved" : "")", isOn: $tidy)
             words("PassRat takes in the newest changes and saves a copy of the vault on this Mac first.").foregroundStyle(.secondary)
             if !model.note.isEmpty { words(model.note).foregroundStyle(.red) }

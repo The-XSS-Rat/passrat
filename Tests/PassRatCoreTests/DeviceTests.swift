@@ -106,4 +106,36 @@ final class DeviceTests: XCTestCase {
         XCTAssertFalse(macs[0].vault.list().contains { $0.title.contains("evil") }); XCTAssertFalse(macs[2].vault.list().contains { $0.title.contains("new") })
         XCTAssertEqual(macs[0].sharing.state.found, [])
     }
+
+    /// Both sides with the real Worker on this Mac: PASSRAT_WORKER="$(line that Tests/phone/worker.mjs prints)" swift test --filter DeviceTests
+    func testJoinThroughTheRealWorker() throws {
+        final class Tokens: TokenPlace { var token: String?; func load() -> String? { token }; func save(_ token: String) { self.token = token }; func delete() { token = nil } }
+        guard let parts = ProcessInfo.processInfo.environment["PASSRAT_WORKER"]?.split(separator: " "), parts.count == 2 else { throw XCTSkip("only by hand") }
+        let pro = try open("Pro", SoftKey()), air = try open("Air", SoftKey()), place = R2Place(endpoint: URL(string: "http://127.0.0.1:\(parts[1])")!, bucket: "passrat")
+        let sharing = Sharing(vault: pro, directory: root.appendingPathComponent("Pro"), syncKey: P256.KeyAgreement.PrivateKey())
+        _ = try sharing.moveToCloud(place, store: R2Store(place: place, key: R2Key(id: "test-id", secret: "test-secret")), leaveOut: [], tidy: false)
+        try sharing.setWorker("worker.example")
+        try pro.save(site: "one.example", username: "rat", password: "1")
+        let work = try pro.addProject(name: "work"), content = Data((0..<2_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        let file = try pro.addFile(content, name: "a.bin", project: work.id)
+        let member = Member(directory: root.appendingPathComponent("Air"), vault: air, syncKey: P256.KeyAgreement.PrivateKey(), tokens: Tokens(), files: true) { _ in WorkerLine(base: URL(string: String(parts[0]))!, agent: "PassRat-Mac/test") }
+        // Twice, because a removed device has to be able to come back.
+        for _ in 0..<2 {
+            let serial = try sharing.makeSerial(name: "Air", shared: [Sharing.logins, work.id])
+            try member.join(serial)
+            for _ in 0..<6 { sharing.sync(); try member.sync() }
+            let waiting = try XCTUnwrap(sharing.state.serials.first), number = try XCTUnwrap(waiting.number)
+            XCTAssertEqual(member.state, .joining(number: number)); XCTAssertEqual(air.list(), [])
+            try sharing.approve(serial: waiting.id, number: number, context: ok)
+            try member.sync()
+            XCTAssertEqual(member.state, .joined)
+            XCTAssertEqual(try air.openPassword(id: XCTUnwrap(air.list().first { $0.title.contains("one") }).id, context: ok).password, "1")
+            XCTAssertEqual(try air.openFile(id: file, context: ok).data, content)
+            try pro.save(site: "later.example", username: "rat", password: "2"); sharing.sync(); try member.sync()
+            XCTAssertEqual(air.list().count, 2)
+            try sharing.remove(person: XCTUnwrap(pro.people.first).id)
+            XCTAssertThrowsError(try member.sync()) { XCTAssertEqual($0 as? MemberProblem, .cutOff) }
+            XCTAssertEqual(member.state, .cutOff); XCTAssertEqual(air.list(), []); XCTAssertEqual(air.projects, [])
+        }
+    }
 }
