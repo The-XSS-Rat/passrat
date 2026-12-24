@@ -151,10 +151,10 @@ final class MemberTests: XCTestCase {
     }
 
     func testApprovedBeforeThisDeviceShowsTheNumber() throws {
-        let (_, sharing) = try mac()
-        // Which side has the number first depends on the ids.
-        for _ in 0..<40 {
-            let phone = try phone()
+        // Which side has the number first depends on the ids, so both are new each time.
+        for i in 0..<40 {
+            bucket.files.removeAll()
+            let (_, sharing) = try mac("Pro \(i)"), phone = try phone()
             try phone.join(try sharing.makeSerial(name: "My iPhone", shared: ["login/https://one.example/rat"]))
             while phone.state == .joining(number: nil) {
                 sharing.sync()
