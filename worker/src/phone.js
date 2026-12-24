@@ -45,7 +45,7 @@ $("turnon").onclick = async () => {
     if (old && !same) await old.unsubscribe();
     const push = same ? old : await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: sender });
     const key = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
-    const answer = { endpoint: push.endpoint, publicKey: base(new Uint8Array(push.getKey("p256dh"))), auth: base(new Uint8Array(push.getKey("auth"))), key: base(key) };
+    const answer = { endpoint: push.endpoint, publicKey: base(new Uint8Array(push.getKey("p256dh"))), auth: base(new Uint8Array(push.getKey("auth"))), key: base(key), ...(made && { passkey: { credential: made.credential, publicKey: made.publicKey } }) };
     const aes = await crypto.subtle.importKey("raw", await derive("passrat-phone-pair-v1"), "AES-GCM", false, ["encrypt"]);
     const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: bytes("passrat-phone-v1 " + id) }, aes, bytes(JSON.stringify(answer))));
     const box = new Uint8Array(12 + sealed.length); box.set(iv); box.set(sealed, 12);
@@ -57,8 +57,8 @@ $("turnon").onclick = async () => {
     // For what the Mac and this page may tell each other later. It can be used here, but not read out.
     await keep(await crypto.subtle.importKey("raw", key, "HKDF", false, ["deriveKey", "deriveBits"]));
     localStorage.setItem("phone", JSON.stringify({ id, number }));
-    // A new pairing needs a new key, because the Mac keeps the first one it sees.
-    localStorage.removeItem("passkey");
+    if (made) localStorage.setItem("passkey", JSON.stringify({ credential: made.credential })); else localStorage.removeItem("passkey");
+    localStorage.removeItem("allowed");
     $("number").textContent = number; show("done"); start();
   } catch { say("Alerts could not be turned on. Try again."); } finally { $("turnon").disabled = false; }
 };
@@ -71,7 +71,7 @@ function keys(mode, use) { return new Promise((done, fail) => {
 const keep = (key) => keys("readwrite", (store) => store.put(key, "mac"));
 
 // Questions. The Mac leaves them encrypted in its bucket, and the page looks while it is on the screen.
-let mail = null, shown = "", timer = null, looking = false;
+let made = null, mail = null, shown = "", timer = null, looking = false;
 const sent = new Set(), sha = async (data) => new Uint8Array(await crypto.subtle.digest("SHA-256", data));
 const passkey = () => JSON.parse(localStorage.getItem("passkey") ?? "null");
 async function start() {
@@ -92,12 +92,13 @@ async function look() {
   looking = true;
   try {
     const got = await fetch("/v1/ask/" + mail.box, { cache: "no-store" });
-    // Not allowed on the Mac yet, or removed there.
-    if (got.status === 404) return show("done");
+    // Nothing is open, or this phone isn't allowed yet. The Mac leaves an empty list once when it allows a phone.
+    if (got.status === 404) { if (!localStorage.getItem("allowed")) return show("done"); if (shown !== "none") { await draw([]); shown = "none"; } return show("ask"); }
     if (!got.ok) return;
     const box = new Uint8Array(await got.arrayBuffer());
     const { questions } = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: box.slice(0, 12), additionalData: bytes("passrat-phone-ask-v1 " + mail.id) }, mail.ask, box.slice(12))));
-    const state = JSON.stringify([questions, [...sent], !!passkey()]);
+    localStorage.setItem("allowed", "yes");
+    const state = JSON.stringify([questions, [...sent]]);
     if (state !== shown) { await draw(questions); shown = state; }
     show("ask");
   } catch {} finally { looking = false; }
@@ -112,22 +113,22 @@ async function draw(questions) {
     if (sent.has(question.id)) card.append(element("p", "Sent. Your Mac picks it up when PassRat runs there.", "small"));
     else for (const option of question.options) {
       // Made now, because Safari wants the passkey right after the tap.
-      const parts = await Promise.all([mail.id, question.id, question.agent, question.topic, question.text, option].map((part) => sha(bytes(part))));
+      const parts = await Promise.all([mail.id, question.id, question.agent, question.topic, question.text, option, ...question.options].map((part) => sha(bytes(part))));
       const challenge = await sha(new Uint8Array([...bytes("passrat-phone-answer-v1"), ...parts.flatMap((part) => [...part])]));
       const button = element("button", option); button.disabled = !ready; button.onclick = () => answer(question, option, challenge); card.append(button);
     }
     cards.push(card);
   }
-  $("questions").replaceChildren(...cards); $("empty").hidden = questions.length > 0; $("setup").hidden = ready;
+  $("questions").replaceChildren(...cards); $("empty").hidden = questions.length > 0; $("nokey").hidden = ready;
 }
 
 $("face").onclick = async () => {
   say("");
   try {
-    const made = await navigator.credentials.create({ publicKey: { rp: { name: "PassRat" }, user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "PassRat answers", displayName: "PassRat answers" }, challenge: crypto.getRandomValues(new Uint8Array(32)),
+    const key = await navigator.credentials.create({ publicKey: { rp: { name: "PassRat" }, user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "PassRat answers", displayName: "PassRat answers" }, challenge: crypto.getRandomValues(new Uint8Array(32)),
       pubKeyCredParams: [{ type: "public-key", alg: -7 }], authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "required", userVerification: "required" } } });
-    localStorage.setItem("passkey", JSON.stringify({ credential: base(new Uint8Array(made.rawId)), publicKey: base(new Uint8Array(made.response.getPublicKey()).slice(-65)) }));
-    look();
+    made = { credential: base(new Uint8Array(key.rawId)), publicKey: base(new Uint8Array(key.response.getPublicKey()).slice(-65)) };
+    $("face").textContent = "Answering Is Set Up"; $("face").disabled = true;
   } catch { say("That didn't work. Try again."); }
 };
 
@@ -141,7 +142,7 @@ async function answer(question, option, challenge) {
     try { signed = (await navigator.credentials.get({ publicKey: { challenge, allowCredentials: [{ type: "public-key", id }], userVerification: "required" } })).response; }
     catch { return say("Not sent. Tap the answer again and confirm it."); }
     const part = (data) => base(new Uint8Array(data)), iv = crypto.getRandomValues(new Uint8Array(12));
-    const reply = { option, ...key, client: part(signed.clientDataJSON), data: part(signed.authenticatorData), signature: part(signed.signature) };
+    const reply = { option, client: part(signed.clientDataJSON), data: part(signed.authenticatorData), signature: part(signed.signature) };
     const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: bytes("passrat-phone-answer-v1 " + mail.id + " " + question.id) }, mail.answer, bytes(JSON.stringify(reply))));
     const box = new Uint8Array(12 + sealed.length); box.set(iv); box.set(sealed, 12);
     const got = await fetch("/v1/ask/" + mail.box + "/" + question.id, { method: "PUT", body: box });
@@ -177,9 +178,10 @@ function page(headers) {
 <link rel="manifest" href="/phone/manifest.json"><link rel="apple-touch-icon" href="/phone/icon.png"><style nonce="${nonce}">${style}</style><h1>PassRat Alerts</h1>
 <section id="add" hidden><p>1. Tap <b>Copy Code</b>.</p><button id="copy">Copy Code</button><p>2. Tap <b>Share</b>, then <b>Add to Home Screen</b>.</p><p>3. Open <b>PassRat Alerts</b> from your Home Screen and tap <b>Paste Code</b>.</p></section>
 <section id="paste" hidden><p>On your Mac, open PassRat and make a QR code for phone alerts. Scan it with this phone's camera and copy the code.</p><button id="read">Paste Code</button><input id="typed" aria-label="Code" placeholder="Or paste it here" autocomplete="off" autocapitalize="off" spellcheck="false"></section>
-<section id="allow" hidden><p>Your phone gets an alert when PassRat needs you on your Mac. Alerts never show names or passwords.</p><button id="turnon">Turn On Alerts</button></section>
+<section id="allow" hidden><p>1. To answer Claude's questions on this phone, set up Face ID, your fingerprint or your passcode for it. This makes a passkey called "PassRat answers". Without it you only get alerts.</p><button id="face">Set Up Answering</button>
+<p>2. Your phone gets an alert when something waits for you. The alert never shows the question, a name or a password. You read the questions on this page.</p><button id="turnon">Turn On Alerts</button></section>
 <section id="done" hidden><p>Choose <b>Allow</b> on your Mac only if it shows this number:</p><p id="number"></p><p>You then get a first alert here. If you did that already, there is nothing to do.</p><button id="again">Use a New Code</button></section>
-<section id="ask" hidden><p id="empty">No questions now.</p><div id="setup"><p>To answer questions here, set up Face ID or your fingerprint once. It makes a passkey called "PassRat answers".</p><button id="face">Set Up Answering</button></div>
+<section id="ask" hidden><p id="empty">No questions now.</p><p id="nokey" class="small">This phone was added without answering, so you can only read here. To answer, remove it on your Mac, add it again and tap Set Up Answering first.</p>
 <div id="questions"></div><p class="small">Your answer goes to the agent as text and approves nothing in PassRat.</p></section>
 <section id="none" hidden><p>This browser can't show alerts. Use Safari on an iPhone, or Chrome on Android.</p></section>
 <p id="problem" role="alert"></p><script nonce="${nonce}">${script}</script></html>`;

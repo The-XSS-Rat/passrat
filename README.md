@@ -173,14 +173,14 @@ PassRat can send your phone an alert when it needs you on the Mac: Claude has a 
 
 1. On the Mac, open PassRat, choose **Devices**, then **Add Phone…**. Scan the QR code with the phone's camera.
 2. On an iPhone, tap **Copy Code**, then **Share** and **Add to Home Screen**. Open **PassRat Alerts** from there and tap **Paste Code**. In Chrome on Android you can skip this.
-3. Tap **Turn On Alerts** and allow notifications.
+3. Tap **Set Up Answering** if you want to answer Claude's questions on the phone. That makes a passkey. Then tap **Turn On Alerts** and allow notifications.
 4. Choose **Allow** on the Mac only when both show the same number. The first alert arrives right away.
 
 - PassRat only alerts the phone when something still waits after 30 seconds and nobody used the Mac's keyboard, mouse or trackpad in that time. It sends at most one alert a minute of each kind.
 - **Send Test Alert** checks it at any time. **Remove** ends it for that phone.
 - An alert says what kind of thing waits, never a name, question or password.
-- Open **PassRat Alerts** to read Claude's questions and tap an answer. Do **Set Up Answering** once: it makes a passkey, and each answer needs Face ID, your fingerprint or the phone's passcode. Your own words you can only type on the Mac.
-- The Mac and the phone encrypt questions and answers for each other, with a key made when you add the phone. The Mac only takes an answer signed for exactly that question and option, from the first passkey the phone used. For a new passkey, remove the phone and add it again.
+- Open **PassRat Alerts** to read Claude's questions and tap an answer. Each answer needs Face ID, your fingerprint or the phone's passcode. Your own words you can only type on the Mac. A phone added without **Set Up Answering** can read the questions but not answer.
+- The Mac and the phone encrypt questions and answers for each other, with a key made when you add the phone. The Mac only takes an answer signed for exactly that question and option, with the passkey the phone was added with.
 - An answer from the phone is text for Claude, like one from the Mac. Access, secrets and devices can't be approved on the phone.
 - The Mac has to be awake with PassRat open. It encrypts the alert for your phone and sends it straight to Apple, Google or Mozilla. They see that an alert was sent and when, not what it says. The Worker serves the page and passes on encrypted files: one while you add the phone, and the questions and answers. It can read none of them.
 

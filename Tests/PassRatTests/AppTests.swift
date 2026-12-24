@@ -273,7 +273,7 @@ final class AppTests: XCTestCase {
         bucket.files[reply] = Data(count: 300); XCTAssertTrue(shown.look()); XCTAssertNil(bucket.files[reply]); XCTAssertTrue(service.questions.isOpen(id))
         // Closed on the Mac while there was no connection: it keeps trying.
         service.questions.answer(id, "a"); bucket.online = false; XCTAssertTrue(shown.look())
-        bucket.online = true; XCTAssertFalse(shown.look()); XCTAssertEqual(bucket.writes, 2)
+        bucket.online = true; XCTAssertFalse(shown.look()); XCTAssertNil(bucket.files[name]); XCTAssertEqual(bucket.writes, 1)
     }
 
     func testTellsThePersonAndSaysIfThePhoneWasReached() throws {

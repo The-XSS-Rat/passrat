@@ -154,7 +154,7 @@ struct PhoneBox: View {
                 HStack {
                     Image(systemName: "iphone.radiowaves.left.and.right").foregroundStyle(.secondary)
                     Text(phone.name)
-                    Text("since \(phone.added.formatted(date: .abbreviated, time: .omitted))").foregroundStyle(.secondary)
+                    Text("since \(phone.added.formatted(date: .abbreviated, time: .omitted))\(phone.canAnswer ? ", can answer questions" : "")").foregroundStyle(.secondary)
                     Spacer()
                     Button("Remove") { model.remove(phone) }
                 }

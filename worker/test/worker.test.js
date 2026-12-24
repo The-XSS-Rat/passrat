@@ -92,12 +92,21 @@ test("a phone turns on alerts and the Mac can read its answer", { skip: !process
 test("a phone answers a question with its passkey", { skip: !process.env.BROWSER }, async () => {
   const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT), browser = await chromium.launch({ executablePath: process.env.BROWSER });
   try {
-    const host = "passrat.example.workers.dev", id = randomBytes(16).toString("hex"), key = randomBytes(32), errors = [];
+    const host = "passrat.example.workers.dev", secret = randomBytes(32), errors = [];
+    let key = secret;
     const derive = async (info) => Buffer.from(await webcrypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: Buffer.from(info) }, await webcrypto.subtle.importKey("raw", key, "HKDF", false, ["deriveBits"]), 256));
-    const aes = async (info, use) => webcrypto.subtle.importKey("raw", await derive(info), "AES-GCM", false, [use]), mail = (await derive("passrat-phone-mail-v1")).subarray(0, 16).toString("hex");
+    const aes = async (info, use) => webcrypto.subtle.importKey("raw", await derive(info), "AES-GCM", false, [use]), point = async () => Buffer.from(await webcrypto.subtle.exportKey("raw", (await webcrypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])).publicKey));
+    const open = async (box, info, about) => JSON.parse(Buffer.from(await webcrypto.subtle.decrypt({ name: "AES-GCM", iv: box.subarray(0, 12), additionalData: Buffer.from(about) }, await aes(info, "decrypt"), box.subarray(12))));
+    const sender = await point(), theirs = await point(), id = (await derive("passrat-phone-id-v1")).subarray(0, 16).toString("hex"), saved = async (name) => Buffer.from(await (await vault.get("passrat/" + name)).arrayBuffer());
     const question = { id: randomUUID(), agent: "Claude", topic: "Made-up thread", text: "Is <b>this</b> a \"test\"? 🐀", options: ["Yes, it is", "No"] };
-    const publish = async (questions) => { const iv = randomBytes(12); await put(`ask-${mail}.bin`, Buffer.concat([iv, Buffer.from(await webcrypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: Buffer.from("passrat-phone-ask-v1 " + id) }, await aes("passrat-phone-ask-v1", "encrypt"), Buffer.from(JSON.stringify({ questions }))))])); };
+    const publish = async (questions) => { const iv = randomBytes(12); await put(`ask-${(await derive("passrat-phone-mail-v1")).subarray(0, 16).toString("hex")}.bin`, Buffer.concat([iv, Buffer.from(await webcrypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: Buffer.from("passrat-phone-ask-v1 " + id) }, await aes("passrat-phone-ask-v1", "encrypt"), Buffer.from(JSON.stringify({ questions }))))])); };
     const context = await browser.newContext({ viewport: { width: 390, height: 780 }, serviceWorkers: "block" }), tab = await context.newPage();
+    // No push service here, so subscribing is made up.
+    await context.addInitScript((theirs) => {
+      const push = { endpoint: "https://web.push.apple.com/made-up", getKey: (name) => new Uint8Array(name === "auth" ? 16 : theirs).buffer };
+      Notification.requestPermission = async () => "granted";
+      Object.defineProperty(navigator.serviceWorker, "ready", { value: Promise.resolve({ pushManager: { getSubscription: async () => null, subscribe: async () => push } }) });
+    }, [...theirs]);
     tab.setDefaultTimeout(8000); tab.on("pageerror", (error) => errors.push(error.message));
     // The page at its real kind of address, because the passkey signs that too.
     await context.route(`https://${host}/**`, async (route) => {
@@ -106,14 +115,17 @@ test("a phone answers a question with its passkey", { skip: !process.env.BROWSER
     });
     const tools = await context.newCDPSession(tab); await tools.send("WebAuthn.enable");
     const { authenticatorId } = await tools.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
-    await tab.goto(`https://${host}/phone`); await tab.waitForSelector("#paste:not([hidden])");
-    await tab.evaluate(async ([id, key]) => { await keep(await crypto.subtle.importKey("raw", new Uint8Array(key), "HKDF", false, ["deriveKey", "deriveBits"])); localStorage.setItem("phone", JSON.stringify({ id, number: "123 456" })); }, [id, [...key]]);
-    await tab.reload(); await tab.waitForSelector("#done:not([hidden])"); assert.equal(await tab.textContent("#number"), "123 456", "not allowed on the Mac yet");
+    await put(`phone-${id}.json`, { expires: soon() });
+    await tab.goto(`https://${host}/phone#${Buffer.concat([secret, sender]).toString("base64url")}`); await tab.waitForSelector("#allow:not([hidden])");
+    await tab.click("#face"); await tab.waitForSelector("#face[disabled]"); await tab.click("#turnon"); await tab.waitForSelector("#done:not([hidden])");
+    const number = await tab.textContent("#number"), pair = await saved(`phone-${id}.bin`), added = await open(pair, "passrat-phone-pair-v1", "passrat-phone-v1 " + id);
+    assert.equal(Buffer.from(added.passkey.publicKey, "base64").length, 65); assert.ok(!(await tab.evaluate(() => localStorage.getItem("passkey"))).includes("publicKey"));
+    key = Buffer.from(added.key, "base64"); const mail = (await derive("passrat-phone-mail-v1")).subarray(0, 16).toString("hex");
+    await tab.reload(); await tab.waitForSelector("#done:not([hidden])"); assert.equal(await tab.textContent("#number"), number, "not allowed on the Mac yet");
 
     await publish([]); await tab.waitForSelector("#ask:not([hidden])"); assert.ok(await tab.isVisible("#empty"));
-    await publish([question]); await tab.waitForSelector("article button");
-    assert.ok((await tab.textContent("article")).includes(question.text)); assert.ok(await tab.isDisabled("article button"), "no answer without a passkey");
-    await tab.click("#face"); await tab.waitForSelector("article button:not([disabled])");
+    await publish([question]); await tab.waitForSelector("article button:not([disabled])");
+    assert.ok((await tab.textContent("article")).includes(question.text)); assert.ok(!(await tab.isVisible("#nokey")));
     if (process.env.PHONE_SHOT) await tab.screenshot({ path: process.env.PHONE_SHOT });
 
     await tools.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: false });
@@ -121,11 +133,13 @@ test("a phone answers a question with its passkey", { skip: !process.env.BROWSER
     assert.ok(!(await has(`reply-${mail}-${question.id}.bin`)), "nothing is sent when Face ID fails");
     await tools.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: true });
     await tab.click("article button"); await tab.waitForFunction(() => document.querySelector("article")?.textContent.includes("Sent."));
-    const box = Buffer.from(await (await vault.get(`passrat/reply-${mail}-${question.id}.bin`)).arrayBuffer());
-    const reply = JSON.parse(Buffer.from(await webcrypto.subtle.decrypt({ name: "AES-GCM", iv: box.subarray(0, 12), additionalData: Buffer.from(`passrat-phone-answer-v1 ${id} ${question.id}`) }, await aes("passrat-phone-answer-v1", "decrypt"), box.subarray(12))));
+    const box = await saved(`reply-${mail}-${question.id}.bin`), reply = await open(box, "passrat-phone-answer-v1", `passrat-phone-answer-v1 ${id} ${question.id}`);
     assert.equal(reply.option, "Yes, it is"); assert.equal(JSON.parse(Buffer.from(reply.client, "base64")).origin, "https://" + host);
-    await publish([]); await tab.waitForSelector("#empty:not([hidden])"); assert.deepEqual(errors, []);
-    if (process.env.ANSWER_EXAMPLE) await writeFile(process.env.ANSWER_EXAMPLE, JSON.stringify({ id, host, key: key.toString("base64"), mailbox: mail, question, box: box.toString("base64") }, null, 2) + "\n");
+    await vault.delete(`passrat/ask-${mail}.bin`); await tab.waitForSelector("#empty:not([hidden])"); assert.ok(await tab.isVisible("#ask"), "still allowed when nothing is open");
+    // Added without a passkey: it can read, not answer.
+    await tab.evaluate(() => localStorage.removeItem("passkey")); await tab.reload(); await publish([question]); await tab.waitForSelector("article button"); assert.ok(await tab.isDisabled("article button")); assert.ok(await tab.isVisible("#nokey"));
+    assert.deepEqual(errors, []);
+    if (process.env.ANSWER_EXAMPLE) await writeFile(process.env.ANSWER_EXAMPLE, JSON.stringify({ secret: secret.toString("base64"), sender: sender.toString("base64"), host, number, pair: pair.toString("base64"), mailbox: mail, question, box: box.toString("base64") }, null, 2) + "\n");
   } finally { await browser.close(); }
 });
 
@@ -137,6 +151,7 @@ test("questions and answers only pass for a phone the Mac left questions for", a
   assert.equal((await send(randomBytes(9000))).status, 413); assert.equal((await send(randomBytes(10))).status, 413);
   for (const bad of [`${id}/../x`, `${id}/${"a".repeat(36)}`, `${id}/${question}/x`, `${id.slice(1)}/${question}`]) assert.equal((await send(randomBytes(300), bad)).status, 404, bad);
   assert.ok(!(await has(`reply-${id}-${question}.bin`))); assert.equal((await send(randomBytes(300))).status, 200); assert.ok(await has(`reply-${id}-${question}.bin`));
+  for (let i = 0; i < 19; i++) await put(`reply-${id}-${randomUUID()}.bin`, "x"); assert.equal((await send(randomBytes(300), `${id}/${randomUUID()}`)).status, 429);
 });
 
 test("a phone's answer is taken once, and only for a fresh code", async () => {
@@ -233,10 +248,10 @@ test("the nightly cleanup removes only what is over", async () => {
   const old = await link("text", "", Buffer.from("x"), { expires: 1 }), fresh = await link("text", "", Buffer.from("x")), late = await serial({ expires: 1 }), good = await serial(), used = await serial();
   await redeem(used.access, randomUUID()); await put(`serial-${used.id}.json`, { expires: 1, owner: used.owner });
   await put("phone-1.json", { expires: 1 }); await put("phone-1.bin", "x"); await put("phone-2.json", { expires: soon() });
-  await put("opened-1.json", { at: 1 }); await put("a_b.passrat-sync", "x");
+  await put("ask-1.bin", "x"); await put("reply-1-2.bin", "x"); await put("opened-1.json", { at: 1 }); await put("a_b.passrat-sync", "x");
   await server.getWorker().scheduled({ cron: "17 3 * * *" });
   await new Promise((done) => setTimeout(done, 300));
-  for (const [name, stays] of [[`link-${old.id}.json`, false], [`link-${old.id}.bin`, false], [`link-${fresh.id}.bin`, true], [`serial-${late.id}.json`, false], [`serial-${good.id}.json`, true], [`serial-${used.id}.json`, true], ["opened-1.json", false], ["phone-1.json", false], ["phone-1.bin", false], ["phone-2.json", true], ["a_b.passrat-sync", true]])
+  for (const [name, stays] of [[`link-${old.id}.json`, false], [`link-${old.id}.bin`, false], [`link-${fresh.id}.bin`, true], [`serial-${late.id}.json`, false], [`serial-${good.id}.json`, true], [`serial-${used.id}.json`, true], ["opened-1.json", false], ["phone-1.json", false], ["phone-1.bin", false], ["phone-2.json", true], ["ask-1.bin", true], ["reply-1-2.bin", true], ["a_b.passrat-sync", true]])
     assert.equal(await has(name), stays, name);
 });
 

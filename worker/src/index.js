@@ -9,7 +9,7 @@ import { DurableObject } from "cloudflare:workers";
 import { page } from "./page.js";
 import { phonePage } from "./phone.js";
 
-const FOLDER = "passrat/", CARD_LIMIT = 64 * 1024, PHONE_LIMIT = 8192, DAY = 86400;
+const FOLDER = "passrat/", REPLIES = 20, CARD_LIMIT = 64 * 1024, PHONE_LIMIT = 8192, DAY = 86400;
 const HEX = /^[0-9a-f]{64}$/, UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SAFE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" };
 
@@ -154,6 +154,8 @@ async function questions(env, id) {
 /** Takes an answer for the Mac to pick up. The Mac checks who signed it. */
 async function reply(request, env, id, question) {
   if (!(await env.VAULT.head(`${FOLDER}ask-${id}.bin`))) return fail("not_found", 404);
+  // The Mac takes answers away within seconds, so this many only pile up when something is wrong.
+  if ((await env.VAULT.list({ prefix: `${FOLDER}reply-${id}-`, limit: REPLIES })).objects.length >= REPLIES) return fail("too_many", 429);
   if (Number(request.headers.get("Content-Length") ?? 0) > PHONE_LIMIT) return fail("too_large", 413);
   const data = await request.arrayBuffer();
   if (data.byteLength > PHONE_LIMIT || data.byteLength < 28) return fail("too_large", 413);
@@ -161,7 +163,7 @@ async function reply(request, env, id, question) {
   return json({});
 }
 
-/** Every night: links past their date, opened ones that were left, old QR codes for phones, answers nobody picked up, and unused serials past their date. */
+/** Every night: links past their date, opened ones that were left, old QR codes for phones, old questions and answers, and unused serials past their date. */
 async function clean(env) {
   const gone = [];
   for await (const { name } of list(env, "link-")) {
@@ -170,7 +172,8 @@ async function clean(env) {
     if (!link || !(link.expires > now()) || (await env.VAULT.head(`${FOLDER}opened-${id}.json`))) gone.push(name, `link-${id}.bin`);
   }
   for await (const { name } of list(env, "phone-")) if (name.endsWith(".json") && !((await readJSON(env, name))?.expires > now() - DAY)) gone.push(name, name.replace(/json$/, "bin"));
-  for await (const { name, at } of list(env, "reply-")) if (at < now() - 2 * DAY) gone.push(name);
+  // A question is open for a day at most.
+  for (const kind of ["ask-", "reply-"]) for await (const { name, at } of list(env, kind)) if (at < now() - 2 * DAY) gone.push(name);
   for await (const { name } of list(env, "opened-")) if ((await readJSON(env, name))?.at < now() - 30 * DAY) gone.push(name);
   for await (const { name } of list(env, "serial-")) {
     if (!((await readJSON(env, name))?.expires > now()) && !(await env.VAULT.head(`${FOLDER}used-${name.slice(7)}`))) gone.push(name);

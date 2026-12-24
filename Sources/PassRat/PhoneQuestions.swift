@@ -24,7 +24,7 @@ final class PhoneQuestions {
         guard look() else { return }
         let item = DispatchWorkItem { [weak self] in self?.step() }
         next = item
-        queue.asyncAfter(deadline: .now() + (Date().timeIntervalSince(since) < 600 ? 3 : 15), execute: item)
+        queue.asyncAfter(deadline: .now() + (Date().timeIntervalSince(since) < 600 ? 5 : 30), execute: item)
     }
 
     /// Whether to look again.

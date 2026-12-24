@@ -20,7 +20,7 @@ public struct Phone: Codable, Equatable, Identifiable {
     let publicKey, auth: Data
     /// Only this Mac and the page on the phone have it. For anything else the two tell each other.
     public let key: Data
-    /// Nil until the phone answers a question for the first time.
+    /// Signs its answers to questions, see PhoneAnswers.swift. Nil when the phone was added without.
     var passkey: PhonePasskey?
 }
 
@@ -65,7 +65,7 @@ public protocol PushLine {
 /// The phones of this Mac. The bucket is only used while one is added.
 public final class Phones {
     private struct File: Codable { var sender: Data; var phones: [Phone] = []; var invite: PhoneInvite? }
-    private struct Answer: Codable { let endpoint: URL; let publicKey, auth, key: Data }
+    private struct Answer: Codable { let endpoint: URL; let publicKey, auth, key: Data; let passkey: PhonePasskey? }
     private struct Expiry: Codable { let expires: Int }
 
     private let url: URL
@@ -105,9 +105,9 @@ public final class Phones {
         guard let invite = lock.withLock({ file.invite }), let box = try store.read("phone-\(invite.id).bin") else { return nil }
         guard box.count <= 8192, let sealed = try? AES.GCM.SealedBox(combined: box),
               let plain = try? AES.GCM.open(sealed, using: invite.derive("passrat-phone-pair-v1"), authenticating: Data("passrat-phone-v1 \(invite.id)".utf8)),
-              let answer = try? JSONDecoder().decode(Answer.self, from: plain), PushService.isKnown(answer.endpoint), answer.auth.count == 16, answer.key.count == 32,
+              let answer = try? JSONDecoder().decode(Answer.self, from: plain), PushService.isKnown(answer.endpoint), answer.auth.count == 16, answer.key.count == 32, answer.passkey?.isSound != false,
               (try? P256.KeyAgreement.PublicKey(x963Representation: answer.publicKey)) != nil else { throw PhoneProblem.badAnswer }
-        let phone = Phone(id: invite.id, name: invite.name, added: Date(), endpoint: answer.endpoint, host: invite.host, publicKey: answer.publicKey, auth: answer.auth, key: answer.key)
+        let phone = Phone(id: invite.id, name: invite.name, added: Date(), endpoint: answer.endpoint, host: invite.host, publicKey: answer.publicKey, auth: answer.auth, key: answer.key, passkey: answer.passkey)
         return PhoneMatch(phone: phone, number: Self.number(box))
     }
 
@@ -125,23 +125,16 @@ public final class Phones {
         // The same phone, added again.
         try change { $0.phones.removeAll { $0.endpoint == match.phone.endpoint }; $0.phones.append(match.phone); $0.invite = nil }
         try? store.delete("phone-\(invite.id).json"); try? store.delete("phone-\(invite.id).bin")
-        // Tells the page that it was allowed.
-        try publish([], to: match.phone, store: store)
+        // An empty list tells the page that it was allowed. The Worker's nightly cleanup takes it away.
+        try leave([], for: match.phone, store: store)
         try send(.hello, to: match.phone)
     }
 
-    /// With the bucket, the questions for this phone go as well.
-    public func remove(id: String, store: SyncStore? = nil) throws {
+    /// It counts at once, also without a connection. With the bucket, the questions for this phone go as well.
+    public func remove(id: String, store: @autoclosure () -> SyncStore? = nil) throws {
         let gone = all.filter { $0.id == id }
         try change { $0.phones.removeAll { $0.id == id } }
-        for phone in gone { try? store?.delete(phone.questionsFile) }
-    }
-
-    /// The first key a phone signs with stays its key. False when it already has another one, or the phone is gone.
-    func keep(_ passkey: PhonePasskey, for id: String) throws -> Bool {
-        guard let phone = all.first(where: { $0.id == id }), phone.passkey == nil || phone.passkey == passkey else { return false }
-        if phone.passkey == nil { try change { file in for i in file.phones.indices where file.phones[i].id == id { file.phones[i].passkey = passkey } } }
-        return true
+        for phone in gone { try? store()?.delete(phone.questionsFile) }
     }
 
     /// Sends to every phone, and gives the problem for each one it didn't reach. It waits for the network, so don't call it on the main thread.
