@@ -61,6 +61,19 @@ The first sync joins both vaults and keeps every login. If the two Macs hold dif
 - If you lose a Mac, choose **Stop Sharing…** or move the other to **This Mac only**, and change your passwords and keys. With R2, also delete that Mac's token in Cloudflare. The lost Mac keeps the passwords it had, behind its own Touch ID or password.
 - Sync is not a backup: a deleted login is deleted on both. Use **Save Backup…** too.
 
+## iPhone
+
+`ios/` has PassRat for iPhone, version 0.1.0. The phone joins the vault in R2 as one more approved device, with its own keys in its own security chip. It lists logins and project secrets, copies or shows them after Face ID, and can add and delete logins.
+
+1. Open `ios/PassRat.xcodeproj` in Xcode, choose your iPhone at the top and click Run. The iPhone needs Developer Mode, in Settings > Privacy & Security.
+2. In Cloudflare, make a token for the iPhone only, for the bucket of the vault. Type it in PassRat on the iPhone and tap **Connect**.
+3. On each Mac, open **Storage** and click **Add Another Mac**. Allow it on both when they show the same number.
+
+- With a free Apple developer account the app stops opening after 7 days, until you run it from Xcode again. AutoFill in Safari and other apps isn't allowed with a free account.
+- It syncs while the app is open.
+- If you lose the iPhone, delete its token in Cloudflare and change your passwords. The Mac app can't remove a single device yet.
+- The simulator can't make a key that asks for Face ID, so there the app asks for it, but the chip doesn't enforce it. On a real iPhone the chip does.
+
 ## Projects and secrets
 
 Open PassRat from its menu and choose **Projects**. Each project has environments, such as dev, staging and prod, and each environment has its own secrets. **Copy…** and **Show…** need Touch ID. A copied value is cleared after 45 seconds, but until then every program on the Mac can read it, including commands Claude runs.
@@ -171,6 +184,8 @@ cd worker && npm test
 ```
 
 The R2 test uses a stand-in on this Mac that checks signatures. It needs `python3` with `botocore`, and is skipped without it. `PASSRAT_PICTURES=folder swift test --filter testPagesDraw` saves a picture of each page.
+
+To test the iPhone app, start `Tests/r2/stand-in.py`, play the Mac with `PhoneTests` (see the file), and start a debug build in the simulator with `SIMCTL_CHILD_PASSRAT_TEST_PORT=<port> xcrun simctl launch booted com.thexssrat.passrat.phone`. The key is `test-id` / `test-secret`.
 
 The extension test uses made-up logins and a stand-in for the app. It needs Playwright and Chrome for Testing:
 

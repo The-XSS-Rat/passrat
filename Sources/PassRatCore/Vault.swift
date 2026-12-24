@@ -101,8 +101,13 @@ public struct EnclaveKey: VaultKey {
 
     static func create() throws -> Data {
         var error: Unmanaged<CFError>?
-        guard let access = SecAccessControlCreateWithFlags(
-            nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .userPresence], &error)
+        #if targetEnvironment(simulator)
+        // The iPhone simulator, for tests with made-up logins, can't make a key that asks for approval.
+        let flags: SecAccessControlCreateFlags = .privateKeyUsage
+        #else
+        let flags: SecAccessControlCreateFlags = [.privateKeyUsage, .userPresence]
+        #endif
+        guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, flags, &error)
         else { throw error!.takeRetainedValue() }
         return try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access).dataRepresentation
     }
@@ -153,6 +158,15 @@ public final class Vault {
     }
     private struct SecondFile: Codable { let mac: String; let macs: [Mac]; let logins: [SealedLogin]; let retired: Set<String> }
 
+    /// An iPhone doesn't tell apps the name its owner gave it.
+    public static var deviceName: String? {
+        #if os(macOS)
+        Host.current().localizedName
+        #else
+        "iPhone"
+        #endif
+    }
+
     private let fileURL: URL
     /// The encrypted content of saved files, one for each.
     let filesFolder: URL
@@ -163,7 +177,7 @@ public final class Vault {
     /// Called after every change to the file.
     public var changed: (() -> Void)?
 
-    public init(directory: URL, key: VaultKey, name: String = Host.current().localizedName ?? "This Mac") throws {
+    public init(directory: URL, key: VaultKey, name: String = Vault.deviceName ?? "This Mac") throws {
         fileURL = directory.appendingPathComponent("vault.json")
         filesFolder = directory.appendingPathComponent("files")
         self.key = key
@@ -458,7 +472,7 @@ public final class Vault {
             case 1:
                 var file = File(mac: UUID().uuidString.lowercased())
                 file.logins = try JSONDecoder().decode(FirstFile.self, from: data).logins.map {
-                    SealedLogin(id: $0.id, site: $0.site, username: $0.username, savedOn: Host.current().localizedName ?? "Mac", savedAt: Date(),
+                    SealedLogin(id: $0.id, site: $0.site, username: $0.username, savedOn: deviceName ?? "Mac", savedAt: Date(),
                                 seals: [file.mac: Seal(encapsulatedKey: $0.encapsulatedKey, ciphertext: $0.ciphertext)])
                 }
                 return (file, 1)
