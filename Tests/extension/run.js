@@ -6,10 +6,11 @@ const PAGES = {
   '/login': '<form><input name=email type=email id=u><input type=password id=p></form>',
   '/step': '<input id=u name=username autocomplete=username><div id=next></div>',
   '/signup': '<form><input name=email type=email><input type=password autocomplete=new-password id=p></form>',
+  '/webauthn': '<input id=u name=username autocomplete="username webauthn">',
   '/none': '<p>nothing</p><input name=q>',
   '/framed': '<iframe src="http://localhost:PORT/login" width=500 height=300></iframe>',
 };
-setTimeout(() => { console.log('TIMEOUT'); process.exit(2); }, 90000).unref();
+setTimeout(() => { console.log('TIMEOUT'); process.exit(2); }, 120000).unref();
 (async () => {
   const srv = http.createServer((q, r) => {
     r.setHeader('content-type', 'text/html');
@@ -20,6 +21,7 @@ setTimeout(() => { console.log('TIMEOUT'); process.exit(2); }, 90000).unref();
   await new Promise((r) => srv.listen(0, r));
   const port = srv.address().port, site = `http://localhost:${port}`, other = `http://127.0.0.1:${port}`;
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-ext-')), log = path.join(work, 'log');
+  const step = path.join(work, 'step'); fs.writeFileSync(step, '');
   fs.writeFileSync(log, '');
   fs.mkdirSync(path.join(work, 'profile/NativeMessagingHosts'), { recursive: true });
   fs.writeFileSync(path.join(work, 'profile/NativeMessagingHosts/com.thexssrat.passrat.json'), JSON.stringify({
@@ -28,7 +30,7 @@ setTimeout(() => { console.log('TIMEOUT'); process.exit(2); }, 90000).unref();
   const ctx = await chromium.launchPersistentContext(path.join(work, 'profile'), {
     executablePath: process.env.BROWSER, headless: false, viewport: { width: 900, height: 600 },
     args: ['--headless=new', `--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
-    env: { ...process.env, HOST_LOG: log, HOST_SITE: site }, ignoreDefaultArgs: ['--disable-extensions'] });
+    env: { ...process.env, HOST_LOG: log, HOST_SITE: site, HOST_STEP: step }, ignoreDefaultArgs: ['--disable-extensions'] });
   let bad = 0;
   const ok = (name, pass, extra = '') => { if (!pass) bad++; console.log(pass ? 'PASS' : 'FAIL', name, extra); };
   const page = await ctx.newPage(), rest = (ms) => page.waitForTimeout(ms);
@@ -65,6 +67,51 @@ setTimeout(() => { console.log('TIMEOUT'); process.exit(2); }, 90000).unref();
   await page.evaluate(() => { document.getElementById('u').remove(); document.getElementById('next').innerHTML = '<input type=password id=p>'; }); await rest(900);
   [x, y] = await button(); await page.mouse.click(x, y); await rest(200); await page.mouse.click(x - 20, y + 36); await rest(900);
   ok('follows to the password step', asked().some((a) => a.action === 'fill' && a.id === '1'));
+
+  // Passkeys. Chrome's own answer is a virtual authenticator, so it is clear who answered.
+  const cdp = await ctx.newCDPSession(page); await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  const make = (more = {}) => page.evaluate(async (more) => {
+    const options = { challenge: new Uint8Array([1, 2, 250]), rp: { name: 'x' }, user: { id: new Uint8Array([9]), name: 'keyed', displayName: 'K' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], extensions: { credProps: true }, ...more };
+    try {
+      const c = await navigator.credentials.create({ publicKey: options });
+      return { id: c.id, real: c instanceof PublicKeyCredential && c.response instanceof AuthenticatorAttestationResponse, client: JSON.parse(new TextDecoder().decode(c.response.clientDataJSON)), alg: c.response.getPublicKeyAlgorithm(), props: c.getClientExtensionResults().credProps?.rk, json: JSON.parse(JSON.stringify(c)) };
+    } catch (e) { return { error: e.name }; }
+  }, more);
+  const sign = (ids = []) => page.evaluate(async (ids) => {
+    try {
+      const c = await navigator.credentials.get({ publicKey: { challenge: new Uint8Array([7]), allowCredentials: ids.map((id) => ({ type: 'public-key', id: new Uint8Array(id) })) } });
+      return { id: c.id, real: c instanceof PublicKeyCredential && c.response instanceof AuthenticatorAssertionResponse, user: new TextDecoder().decode(c.response.userHandle), json: JSON.parse(JSON.stringify(c)) };
+    } catch (e) { return { error: e.name }; }
+  }, ids);
+  const say = (what) => fs.writeFileSync(step, what), OURS = Buffer.from('credential-1').toString('base64url');
+  await open(site + '/none');
+  let made = await make(); const told = asked().find((a) => a.action === 'passkeyCreate');
+  ok('saves a new passkey in PassRat', made.id === OURS && made.real && made.alg === -7 && made.props === true && made.client.challenge === 'AQL6' && made.json.response.attestationObject, JSON.stringify(made).slice(0, 200));
+  ok('Chrome says which site asks', told?.site === site && told.passkey.site === 'localhost' && told.passkey.username === 'keyed' && told.passkey.account === 'CQ', JSON.stringify(told));
+  let got = await sign([[1, 2]]);
+  ok('signs in with a passkey', got.id === OURS && got.real && got.user === 'account' && got.json.response.userHandle && asked().pop().passkey.credentials[0] === 'AQI', JSON.stringify(got).slice(0, 160));
+  for (const [what, error] of [['cancel', 'NotAllowedError'], ['exists', 'InvalidStateError']]) { say(what); const out = await make(); ok(`tells the page: ${what}`, out.error === error, JSON.stringify(out)); }
+  for (const what of ['none', 'another']) { say(what); const out = await make({ authenticatorSelection: { residentKey: 'required' } }); ok(`Chrome goes on by itself: ${what}`, out.id && out.id !== OURS, JSON.stringify(out).slice(0, 120)); }
+  say('none'); got = await sign(); ok('Chrome signs in with its own passkey', got.id && got.id !== OURS, JSON.stringify(got).slice(0, 120)); say('');
+  fs.writeFileSync(log, ''); made = await make({ authenticatorSelection: { authenticatorAttachment: 'cross-platform' }, timeout: 500 });
+  ok('leaves security keys to Chrome', !asked().length && made.id !== OURS, JSON.stringify(made).slice(0, 80));
+  made = await make({ pubKeyCredParams: [{ type: 'public-key', alg: -257 }], timeout: 500 }); ok('leaves other kinds of keys to Chrome', !asked().length && made.id !== OURS);
+  ok('stops when the page stops', await page.evaluate(async () => { const c = new AbortController(); c.abort(); try { await navigator.credentials.get({ publicKey: { challenge: new Uint8Array([7]) }, signal: c.signal }); } catch (e) { return e.name; } }) === 'AbortError');
+  await open(site + '/strict'); made = await make(); ok('passkeys work with a strict security policy', made.id === OURS, JSON.stringify(made).slice(0, 80));
+  // In the login box, as sites do it when a page opens. Without an own passkey of Chrome's, which would answer by itself here.
+  await cdp.send('WebAuthn.disable');
+  await open(site + '/webauthn');
+  await page.evaluate(() => { window.done = null; window.stop = new AbortController(); navigator.credentials.get({ mediation: 'conditional', signal: window.stop.signal, publicKey: { challenge: new Uint8Array([7]) } }).then((c) => { window.done = c.id; }, (e) => { window.done = e.name; }); });
+  await rest(900);
+  ok('offers passkeys in the login box, without asking anything yet', (await holder())?.shown && !asked().some((a) => a.action === 'passkeyGet') && await page.evaluate(() => window.done) === null);
+  [x, y] = await button('u'); await page.mouse.click(x, y); await rest(200); await shot('passkey');
+  await page.mouse.click(x - 20, y + 36); await rest(900);
+  ok('signs in from the login box', await page.evaluate(() => window.done) === OURS && asked().find((a) => a.action === 'passkeyGet')?.id === 'k1', String(await page.evaluate(() => window.done)));
+  await open(site + '/webauthn');
+  await page.evaluate(() => { window.done = null; window.stop = new AbortController(); navigator.credentials.get({ mediation: 'conditional', signal: window.stop.signal, publicKey: { challenge: new Uint8Array([7]) } }).catch((e) => { window.done = e.name; }); });
+  await rest(600); await page.evaluate(() => window.stop.abort()); await rest(300);
+  ok('a page can take the offer back', await page.evaluate(() => window.done) === 'AbortError');
 
   await page.goto(`chrome-extension://${ID}/popup.html`); await rest(500);
   ok('popup asks for a login page first', /Open a login page/.test(await page.textContent('#note')));

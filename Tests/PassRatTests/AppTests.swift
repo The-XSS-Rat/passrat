@@ -128,6 +128,13 @@ final class AppTests: XCTestCase {
         try draw("ImportAsk", ImportAskView(ask: ImportAsk(agent: "Claude", project: project, environment: "dev", items: found), vault: service.vault, log: service.log, close: {}))
         try draw("SendOnce", SendOnceView(model: share, vault: service.vault, source: .typed, close: {}))
         try draw("NewSerial", NewSerialView(model: share, app: model, close: {}))
+        let asks = PasskeyAsk(site: "github.example", challenge: "AAAA", account: "cmF0", username: "rat")
+        _ = try service.vault.makePasskey(asks, page: "https://github.example"); _ = try service.vault.makePasskey(asks, page: "https://github.example")
+        for (name, kind) in [("Passkey save", PasskeyQuestion.Kind.save), ("Passkey use", .use), ("Passkey already", .already)] {
+            try draw(name, PasskeyView(question: PasskeyQuestion(kind: kind, page: "https://github.example", site: "github.example", username: "rat", choices: service.vault.passkeys)) { _ in })
+        }
+        model.reload(); model.section = .logins
+        try draw("Logins with passkeys", MainView(model: model, share: share, join: join, setup: setup, allowFilling: {}), NSSize(width: 900, height: 600))
         let serial = "PR1-ABCDE-FGHJK-MNPQR-STVWX-YZ234-56789@passrat.example.workers.dev"
         try draw("NewSerial made", NewSerialView(model: share, app: model, close: {}, name: "my iPhone", made: serial))
         // What a camera reads is the key and nothing else.
@@ -190,6 +197,50 @@ final class AppTests: XCTestCase {
             try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
         }
         window.close()
+    }
+
+    func testOneTouchLastsADay() throws {
+        let unlock = Unlock()
+        var asked = 0, yes = true, time: UInt64 = 1
+        unlock.now = { time }; unlock.ask = { _, _ in asked += 1; return yes }
+        for _ in 0..<3 { _ = try unlock.with("a") { _ in 1 } }
+        XCTAssertEqual(asked, 1); XCTAssertTrue(unlock.isOpen)
+        // Something that needs the person right now always asks.
+        _ = try unlock.with("a", fresh: true) { _ in 1 }; XCTAssertEqual(asked, 2)
+        time += 24 * 3_600_000_000_000 - 1; _ = try unlock.with("a") { _ in 1 }; XCTAssertEqual(asked, 2)
+        time += 1; XCTAssertFalse(unlock.isOpen); _ = try unlock.with("a") { _ in 1 }; XCTAssertEqual(asked, 3)
+        unlock.close(); yes = false
+        XCTAssertThrowsError(try unlock.with("a") { _ in XCTFail("not approved") }); XCTAssertFalse(unlock.isOpen); XCTAssertEqual(asked, 4)
+        // When macOS ends the approval earlier, it asks again once.
+        yes = true; _ = try unlock.with("a") { _ in 1 }
+        var first = true
+        XCTAssertEqual(try unlock.with("a") { _ -> Int in if first { first = false; throw CocoaError(.featureUnsupported) }; return 7 }, 7); XCTAssertEqual(asked, 6)
+        // A login that is gone is no reason to ask again.
+        XCTAssertThrowsError(try unlock.with("a") { _ in throw PassRatError.notFound }); XCTAssertEqual(asked, 6)
+    }
+
+    func testPasskeysOnlyForChrome() throws {
+        var asked = 0, touched = 0, seen: [PasskeyQuestion] = [], answer = PasskeyChoice.yes(nil)
+        service.unlock.ask = { _, _ in touched += 1; return true }
+        service.askPasskey = { asked += 1; seen.append($0); return answer }
+        let make = Request(action: "passkeyCreate", site: "https://login.example.com", from: "Chrome", passkey: PasskeyAsk(site: "example.com", challenge: "AAAA", account: "cmF0", username: "rat"))
+        // Anything can say it is Chrome.
+        XCTAssertEqual(service.handle(make).code, "none"); XCTAssertEqual(asked, 0); XCTAssertEqual(service.vault.passkeys, [])
+        let made = try XCTUnwrap(service.handle(make, fromChrome: true).passkey); XCTAssertEqual(touched, 1); XCTAssertEqual(service.vault.passkeys.map(\.username), ["rat"])
+        var sign = Request(action: "passkeyGet", site: "https://login.example.com", from: "Chrome", passkey: PasskeyAsk(site: "example.com", challenge: "AAAA"))
+        answer = .yes(service.vault.passkeys[0].id)
+        XCTAssertEqual(service.handle(sign, fromChrome: true).passkey?.credential, made.credential)
+        // Also when everything else is open for the day.
+        XCTAssertEqual(touched, 2); XCTAssertTrue(service.unlock.isOpen)
+        answer = .another; XCTAssertEqual(service.handle(sign, fromChrome: true).code, "another"); answer = .cancel; XCTAssertEqual(service.handle(sign, fromChrome: true).code, "cancelled"); XCTAssertEqual(touched, 2)
+        // Picked in the page's login box already.
+        asked = 0; sign.id = service.vault.passkeys[0].id; XCTAssertTrue(service.handle(sign, fromChrome: true).ok); XCTAssertEqual(asked, 0); XCTAssertEqual(touched, 3)
+        // Another site, or another account's key: Chrome goes on by itself.
+        sign.site = "https://example.com.evil.test"; XCTAssertEqual(service.handle(sign, fromChrome: true).code, "none")
+        // The site says the account has this one.
+        var again = make; again.passkey?.credentials = [made.credential]; answer = .yes(nil)
+        XCTAssertEqual(service.handle(again, fromChrome: true).code, "exists"); XCTAssertEqual(seen.last?.kind, .already); XCTAssertEqual(service.vault.passkeys.count, 1)
+        let log = String(decoding: try Data(contentsOf: dir.appendingPathComponent("activity.json")), as: UTF8.self); XCTAssertTrue(log.contains("Signed in with a passkey"))
     }
 
     func testLoginsWithoutAWebsiteAreNeverFilled() throws {

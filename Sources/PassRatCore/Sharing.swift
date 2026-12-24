@@ -471,7 +471,8 @@ public final class Sharing {
         let all = vault.shared, out = Set(settings.leaveOut ?? [])
         return Vault.Shared(logins: out.contains(Self.logins) ? [] : all.logins, retired: all.retired,
                             projects: all.projects?.filter { !out.contains($0.id) }, secrets: all.secrets?.filter { !out.contains($0.project) },
-                            name: me.name, people: all.people, exposed: all.exposed, files: all.files?.filter { !out.contains($0.project) }, home: settings.now)
+                            name: me.name, people: all.people, exposed: all.exposed, files: all.files?.filter { !out.contains($0.project) }, home: settings.now,
+                            passkeys: out.contains(Self.logins) ? nil : all.passkeys)
     }
 
     private func same(_ a: Vault.Shared?, _ b: Vault.Shared) -> Bool { var a = a; a?.at = nil; return a == b }

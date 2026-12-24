@@ -28,6 +28,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var projects: [Project] = []
     @Published private(set) var agents: [Agent] = []
     @Published private(set) var people: [Person] = []
+    @Published private(set) var passkeys: [Passkey] = []
     @Published private(set) var activity: [Activity] = []
     @Published private(set) var allowed: [Allowances.Item] = []
     @Published var access: AccessAsk?
@@ -59,7 +60,7 @@ final class AppModel: ObservableObject {
     }
 
     func reload() {
-        logins = vault.list(); projects = vault.projects; people = vault.people; agents = service.book.agents; links = service.book.links; activity = service.log.all.reversed(); allowed = service.allowances.all
+        logins = vault.list(); passkeys = vault.passkeys; projects = vault.projects; people = vault.people; agents = service.book.agents; links = service.book.links; activity = service.log.all.reversed(); allowed = service.allowances.all
         if project == nil || !projects.contains(where: { $0.id == project }) { project = projects.first?.id }
     }
 
@@ -78,8 +79,11 @@ final class AppModel: ObservableObject {
     private func open(_ reason: String, _ read: @escaping (LAContext) throws -> String, _ use: @escaping (String) -> Void) {
         var value = ""
         note = ""
-        withApproval(reason, { value = try read($0) }) { [weak self] problem in
-            if let problem { self?.note = problem } else { use(value) }
+        // What the person looks at themselves asks once in 24 hours.
+        DispatchQueue.global().async { [weak self, unlock = service.unlock] in
+            var problem: String?
+            do { value = try unlock.with(reason) { try read($0) } } catch PassRatError.notApproved { problem = "Not approved." } catch { problem = (error as? PassRatError)?.localizedDescription ?? "That did not work." }
+            DispatchQueue.main.async { if let problem { self?.note = problem } else { use(value) } }
         }
     }
 
@@ -179,7 +183,9 @@ struct LoginsView: View {
     @ObservedObject var model: AppModel
     @State private var search = ""
     @State private var doomed: Login?
+    @State private var doomedKey: Passkey?
 
+    private var keys: [Passkey] { search.isEmpty ? model.passkeys : model.passkeys.filter { "\($0.site) \($0.username)".localizedCaseInsensitiveContains(search) } }
     private var shown: [Login] { search.isEmpty ? model.logins : model.logins.filter { "\($0.title) \($0.username)".localizedCaseInsensitiveContains(search) } }
 
     var body: some View {
@@ -189,8 +195,20 @@ struct LoginsView: View {
                 Spacer()
                 Button("Add Login…", action: model.addLogin)
             }.padding(12)
-            if model.logins.isEmpty { Empty(title: "No logins yet", text: "Add one, or import a CSV file.", icon: "person.badge.key") } else {
-                List(shown) { login in
+            if model.logins.isEmpty && model.passkeys.isEmpty { Empty(title: "No logins yet", text: "Add one, or import a CSV file.", icon: "person.badge.key") } else {
+                List {
+                    ForEach(keys) { key in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Label(key.site, systemImage: "person.badge.key.fill")
+                                Text("\(key.username.isEmpty ? "No username" : key.username), passkey").foregroundStyle(.secondary)
+                                if !key.ready { Text("Waiting for approval on your other Mac.").font(.caption).foregroundStyle(.orange) }
+                            }
+                            Spacer()
+                            Button("Delete…") { doomedKey = key }
+                        }.padding(.vertical, 2)
+                    }
+                    ForEach(shown) { login in
                     HStack {
                         VStack(alignment: .leading) {
                             Text(login.title)
@@ -207,9 +225,14 @@ struct LoginsView: View {
                         }
                         if !login.received { Button("Delete…") { doomed = login } }
                     }.padding(.vertical, 2)
+                    }
                 }
             }
         }
+        .alert("Delete this passkey?", isPresented: Binding(get: { doomedKey != nil }, set: { if !$0 { doomedKey = nil } }), presenting: doomedKey) { key in
+            Button("Delete", role: .destructive) { model.attempt { try model.vault.deletePasskey(id: key.id) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("\($0.username.isEmpty ? "" : "\($0.username), ")\($0.site), on all your Macs. First make sure you can sign in there another way. This can't be undone.") }
         .alert("Delete this login?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } }), presenting: doomed) { login in
             Button("Delete", role: .destructive) { model.attempt { try model.vault.delete(id: login.id) } }
             Button("Cancel", role: .cancel) {}

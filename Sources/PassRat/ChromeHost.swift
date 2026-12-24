@@ -1,11 +1,12 @@
 import Foundation
+import PassRatCore
 
 /// The connection the Chrome extension talks to. It can ask which logins fit a page, open the entry
 /// box and ask for a fill. The app fills the page itself, so no password ever passes through here.
 enum ChromeHost {
     static let extensionOrigin = "chrome-extension://ohfjiaiiepdidgibfijgkmmdipomolhb/"
 
-    private struct Ask: Decodable { var action: String; var site: String; var id: String?; var username: String? }
+    private struct Ask: Decodable { var action: String; var site: String; var id: String?; var username: String?; var passkey: PasskeyAsk? }
 
     static func run(caller: String) {
         guard caller == extensionOrigin else { return }
@@ -13,9 +14,10 @@ enum ChromeHost {
             guard let ask = try? JSONDecoder().decode(Ask.self, from: data) else { return }
             let reply: Reply
             switch ask.action {
-            case "match": reply = MCP.send(Request(action: "match", site: ask.site, from: "Chrome"))
+            case "match": reply = MCP.send(Request(action: "match", site: ask.site, from: "Chrome", passkey: ask.passkey))
             case "add": reply = MCP.send(Request(action: "add", site: ask.site, username: ask.username, from: "Chrome"))
             case "fill": reply = MCP.send(Request(action: "fill", site: ask.site, id: ask.id, browser: "chrome", from: "Chrome"))
+            case "passkeyCreate", "passkeyGet": reply = MCP.send(Request(action: ask.action, site: ask.site, id: ask.id, from: "Chrome", passkey: ask.passkey))
             default: reply = Reply(ok: false, message: "Unknown request.")
             }
             write(reply)

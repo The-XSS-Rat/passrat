@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Stands in for the PassRat app: made-up logins, and an answer per username instead of Touch ID.
-const fs = require('fs');
+const fs = require('fs'), crypto = require('crypto');
 const logins = [{ id: '1', username: 'approve' }, { id: '2', username: 'refuse' }];
 let data = Buffer.alloc(0);
 process.stdin.on('data', (chunk) => {
@@ -12,6 +12,15 @@ process.stdin.on('data', (chunk) => {
   let reply = { ok: true, message: '' };
   if (ask.action === 'match') reply.logins = ask.site === only ? logins.map((l) => ({ ...l, site: only })) : [];
   if (ask.action === 'fill' && ask.id !== '1') reply = { ok: false, message: '', code: 'notApproved' };
+  if (ask.action === 'match' && ask.passkey) reply.passkeys = ask.passkey.site === 'localhost' ? [{ id: 'k1', site: 'localhost', username: 'keyed' }] : [];
+  if (ask.action.startsWith('passkey')) {
+    const url = (data) => Buffer.from(data).toString('base64url'), name = ask.passkey.username || ask.id || '';
+    const creating = ask.action === 'passkeyCreate', code = { none: 'none', another: 'another', cancel: 'cancelled', exists: 'exists' }[process.env.HOST_STEP && fs.readFileSync(process.env.HOST_STEP, 'utf8')];
+    if (code) reply = { ok: false, message: '', code };
+    else reply.passkey = { credential: url('credential-1'), authenticatorData: url(crypto.createHash('sha256').update(ask.passkey.site).digest()),
+      clientData: url(JSON.stringify({ type: creating ? 'webauthn.create' : 'webauthn.get', challenge: ask.passkey.challenge, origin: ask.site })),
+      ...(creating ? { attestation: url('attestation'), publicKey: url('public') } : { signature: url('signature'), account: url('account') }) };
+  }
   const body = Buffer.from(JSON.stringify(reply)), head = Buffer.alloc(4); head.writeUInt32LE(body.length);
   setTimeout(() => process.stdout.write(Buffer.concat([head, body])), ask.action === 'fill' ? 500 : 0);
 });

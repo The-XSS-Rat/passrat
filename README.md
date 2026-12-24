@@ -41,9 +41,21 @@ It uses the same vault as the app and Claude, on the Mac it runs on.
 2. In Chrome, open `chrome://extensions`, turn on **Developer mode** and drag the folder onto that page.
 3. Open a login page you saved a login for. Click the key in the login box, then approve with Touch ID.
 
+One approval lasts 24 hours for what you do yourself: filling with the key in Chrome, **Copy…** and **Show…**. Choose **Lock Now** from the PassRat menu to end it sooner. It also ends when PassRat restarts, such as for an update. Until then, anyone or anything that can use this Mac as you can fill and copy your passwords, and so can Claude if you let it control Chrome or PassRat. PassRat still asks each time for a fill that Claude asks for itself, commands of agents, passkeys, access, devices, one-time links, files and backups.
+
 To add a login, click the PassRat icon in Chrome's toolbar and choose **Add a login for this site…**. Do these steps on each Mac and in each Chrome profile. After an update, restart Chrome.
 
 The extension only learns which sites and usernames you saved for the page you're on. The app puts the password in the page itself, so the extension never has it. It doesn't fill sign-up forms, change-password forms or logins framed inside another site. It doesn't submit the form.
+
+### Passkeys
+
+When a site in Chrome offers to make a passkey, PassRat asks if you want to save it there. At sign-in it shows the passkeys that fit, in a window or behind the key in the login box. Each use needs Touch ID, because the site is told that you were there. **Another Way** leaves it to Chrome, with iCloud Keychain, your phone or a security key.
+
+- Your passkeys are listed under **Logins**. They sync to your Macs that have the whole vault and are part of a backup. A device with a serial key doesn't get them.
+- The private key never leaves PassRat. Chrome only gets a signature for one sign-in.
+- This works in Google Chrome. Safari, Claude's built-in browser and other apps need macOS itself to offer PassRat, and Apple only allows that with a paid developer account.
+- Passkeys you already have in iCloud Keychain or Chrome can't be moved. Make a new one on the site.
+- Keep another way to sign in, at least until you have used the passkey once.
 
 ## Two Macs
 

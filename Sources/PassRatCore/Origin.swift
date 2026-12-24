@@ -4,7 +4,7 @@ public enum PassRatError: Error, LocalizedError, Equatable {
     case badSite, badLoginName, badUsername, emptyPassword, vaultDamaged(String), keyMissing, notFound
     case notReady, twoVersions, notPaired, notApproved, fromElsewhere, wasRemoved
     case shortPassphrase, wrongPassphrase, badBackup
-    case badProjectName, projectExists, badEnvironment, badSecretName, emptySecret, secretExists, secretNotFound, badPersonName, badFileName, fileTooLarge, fileNotHere
+    case badProjectName, projectExists, badEnvironment, badSecretName, emptySecret, secretExists, secretNotFound, badPersonName, badFileName, fileTooLarge, fileNotHere, badPasskey
 
     public var errorDescription: String? {
         switch self {
@@ -34,6 +34,7 @@ public enum PassRatError: Error, LocalizedError, Equatable {
         case .emptySecret: return "Type or paste a value first."
         case .secretExists: return "That name is already used here. Choose another name."
         case .secretNotFound: return "That secret is not in the vault."
+        case .badPasskey: return "PassRat can't use this passkey here."
         case .badBackup: return "That is not a PassRat backup."
         }
     }

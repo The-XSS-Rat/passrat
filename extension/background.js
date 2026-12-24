@@ -12,11 +12,12 @@ function ask(request) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (sender.id !== chrome.runtime.id || !['match', 'fill', 'add'].includes(message.action)) return;
+  if (sender.id !== chrome.runtime.id || !['match', 'fill', 'add', 'passkeyCreate', 'passkeyGet'].includes(message.action)) return;
   const popup = sender.url === chrome.runtime.getURL('popup.html');
   // For a page, Chrome says which site it is. The page can't choose that itself.
   if (!popup && (sender.frameId !== 0 || message.action === 'add')) return;
+  if (popup && message.passkey) return;
   const site = popup ? message.site : sender.origin;
-  ask({ action: message.action, site, id: message.id }).then(respond);
+  ask({ action: message.action, site, id: message.id, passkey: message.passkey }).then(respond);
   return true;
 });

@@ -23,7 +23,7 @@ enum Socket {
         return fd
     }
 
-    static func serve(_ handle: @escaping (Request) -> Reply) -> Bool {
+    static func serve(_ handle: @escaping (Request, pid_t) -> Reply) -> Bool {
         if let other = open(connect) { close(other); return false } // already running
         unlink(path)
         let old = umask(0o177)
@@ -38,7 +38,9 @@ enum Socket {
                     var user = uid_t(), group = gid_t(), on: Int32 = 1
                     setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, 4)
                     guard getpeereid(client, &user, &group) == 0, user == getuid(), let line = readLine(client) else { return }
-                    let reply = (try? JSONDecoder().decode(Request.self, from: line)).map(handle) ?? Reply(ok: false, message: "Bad request.")
+                    var pid = pid_t(), size = socklen_t(MemoryLayout<pid_t>.size)
+                    if getsockopt(client, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) != 0 { pid = 0 }
+                    let reply = (try? JSONDecoder().decode(Request.self, from: line)).map { handle($0, pid) } ?? Reply(ok: false, message: "Bad request.")
                     send(client, reply)
                 }
             }

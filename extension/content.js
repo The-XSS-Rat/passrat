@@ -55,7 +55,7 @@
   </style><button id="key" title="Fill with PassRat" aria-label="Fill with PassRat">🔑</button><div id="list" hidden></div><div id="note" role="status" hidden></div>`;
   const key = root.getElementById('key'), list = root.getElementById('list'), note = root.getElementById('note');
 
-  let logins = null, target = null, timer = 0;
+  let logins = null, passkeys = [], target = null, timer = 0, slow = 0;
 
   function say(text) {
     note.textContent = text; note.hidden = !text; list.hidden = true;
@@ -68,15 +68,30 @@
     const { username, password } = fields();
     if (username && login.username) type(username, login.username);
     if (!password) { if (!username) say('There is no login box on this page.'); return; }
-    say('Approve with Touch ID.');
+    // Often it was approved earlier today, and nothing asks.
+    slow = setTimeout(() => say('Approve with Touch ID.'), 700);
     const reply = await send({ action: 'fill', id: login.id });
+    clearTimeout(slow);
     say(reply.ok ? '' : TEXT[reply.code] || 'Nothing was filled. Reload the page and try again.');
+  }
+
+  async function signIn(passkey) {
+    list.hidden = true;
+    say('Approve with Touch ID.');
+    const reply = await globalThis.passrat.offer?.pick(passkey.id).catch(() => null);
+    say(reply?.ok ? '' : 'Not signed in. Reload the page and try again.');
   }
 
   key.addEventListener('click', (event) => {
     if (!event.isTrusted) return; // only a real click, never one made by the page
-    if (logins.length === 1) { fill(logins[0]); return; }
-    list.replaceChildren(...logins.map((login) => {
+    if (logins.length === 1 && !passkeys.length) { fill(logins[0]); return; }
+    const keys = passkeys.map((passkey) => {
+      const row = document.createElement('button');
+      row.textContent = `${passkey.username || 'No username'} (passkey)`;
+      row.addEventListener('click', (e) => { if (e.isTrusted) signIn(passkey); });
+      return row;
+    });
+    list.replaceChildren(...keys, ...logins.map((login) => {
       const row = document.createElement('button');
       row.textContent = (login.username || 'No username') + (login.version ? ` (${login.version})` : '');
       row.addEventListener('click', (e) => { if (e.isTrusted) fill(login); });
@@ -94,15 +109,18 @@
     holder.style.top = `${box.top + (box.height - 24) / 2}px`;
   }
 
+  let offered = null;
   async function look(refresh) {
     const found = fields();
     target = found.password || found.username || null;
-    if (target && (refresh || !logins)) {
-      logins = logins || [];
-      const reply = await send({ action: 'match' });
-      if (reply?.ok) logins = reply.logins || [];
+    const offer = globalThis.passrat?.offer ?? null;
+    if (!offer) passkeys = [];
+    if (target && (refresh || !logins || offer !== offered)) {
+      logins = logins || []; offered = offer;
+      const reply = await send({ action: 'match', passkey: offer?.passkey });
+      if (reply?.ok) { logins = reply.logins || []; passkeys = globalThis.passrat?.offer === offer && reply.passkeys || []; }
     }
-    if (!logins?.length) target = null;
+    if (!logins?.length && !passkeys.length) target = null;
     if (target && !holder.isConnected) document.documentElement.append(holder);
     place();
   }
@@ -115,5 +133,6 @@
   addEventListener('resize', place, { passive: true });
   addEventListener('focus', () => look(true)); // picks up a login you just saved
   chrome.runtime.onMessage.addListener((message, sender) => { if (sender.id === chrome.runtime.id && message.login) fill(message.login); });
+  if (globalThis.passrat) globalThis.passrat.look = () => look();
   look();
 })();

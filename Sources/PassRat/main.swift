@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private lazy var setup = SetupModel(installer)
     private var windows: [String: NSWindow] = [:]
     private lazy var updater = Updater(app: Bundle.main.bundleURL)
+    private let lockItem = NSMenuItem(title: "Lock Now", action: nil, keyEquivalent: "")
     private let versionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     /// Requests from Claude or Chrome that are being handled, such as a fill that waits for Touch ID.
     private let requests = Counter()
@@ -63,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard let self else { return false }
             return self.show("import", "PassRat", secret: true, ImportAskView(ask: ask, vault: self.service.vault, log: self.service.log, close: self.closer("import")))
         }
+        service.askPasskey = { [weak self] in self?.askPasskey($0) ?? .cancel }
         service.askToRun = { [weak self] ask in self?.askToRun(ask) ?? .deny }
         model = AppModel(service)
         model.addLogin = { [weak self] in self?.addLogin() }
@@ -83,7 +85,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         dropAllowancesWhenAway()
         let service = self.service!
-        guard Socket.serve({ [requests] request in requests.during { service.handle(request) } }) else { fail("PassRat is already running, or its folder can't be used.") }
+        guard Socket.serve({ [requests] request, pid in
+            requests.during { service.handle(request, fromChrome: request.from == "Chrome" && Browser.chrome.started(pid)) }
+        }) else { fail("PassRat is already running, or its folder can't be used.") }
 
         // Without an Edit menu, paste does not work in the entry box.
         let main = NSMenu()
@@ -109,6 +113,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         add(menu, "Setup…", #selector(showSetup))
         add(menu, "Share With My Macs", #selector(shareNow))
         menu.addItem(.separator())
+        lockItem.target = self; lockItem.action = #selector(lockNow)
+        menu.addItem(lockItem)
         menu.addItem(versionItem)
         menu.delegate = self
         menu.addItem(withTitle: "Quit PassRat", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -151,7 +157,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         updater?.start()
     }
 
+    @objc private func lockNow() { service.unlock.close() }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
+        let ends = service.unlock.isOpen ? service.unlock.ends : nil
+        lockItem.isHidden = ends == nil
+        if let ends { lockItem.title = "Lock Now (open until \(ends.formatted(.dateTime.weekday(.wide).hour().minute())))" }
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         versionItem.title = updater?.waiting == true ? "Update ready. Installs when PassRat isn't in use." : "Version \(version)"
     }
@@ -223,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.contentViewController = nil
         if name == "main" { NSApp.setActivationPolicy(.accessory) }
         if name == "run" { answerRun?(.deny) }
+        if name == "passkey" { answerPasskey?(.cancel) }
     }
 
     private func closer(_ name: String) -> () -> Void { { [weak self] in self?.windows[name]?.close() } }
@@ -282,6 +294,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return DispatchQueue.main.sync { given ?? .deny }
     }
 
+    private var answerPasskey: ((PasskeyChoice) -> Void)?
+
+    /// Called on the request's own thread. A new question closes the one before it, because a page can ask again.
+    private func askPasskey(_ question: PasskeyQuestion) -> PasskeyChoice {
+        let done = DispatchSemaphore(value: 0)
+        var given: PasskeyChoice?, mine: ((PasskeyChoice) -> Void)?
+        DispatchQueue.main.async { [self] in
+            answerPasskey?(.cancel)
+            mine = { [self] answer in
+                guard given == nil else { return }
+                given = answer
+                answerPasskey = nil
+                windows["passkey"]?.close()
+                // Back to the page, unless PassRat's own window is open.
+                if windows.isEmpty { NSApp.hide(nil) }
+                done.signal()
+            }
+            answerPasskey = mine
+            show("passkey", "PassRat", secret: false, PasskeyView(question: question) { mine?($0) })
+        }
+        if done.wait(timeout: .now() + 120) == .timedOut { DispatchQueue.main.async { mine?(.cancel) }; done.wait() }
+        return DispatchQueue.main.sync { given ?? .cancel }
+    }
+
     private func dropAllowancesWhenAway() {
         let drop: (Notification) -> Void = { [weak self] _ in self?.service.allowances.drop() }
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main, using: drop)
@@ -296,7 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // A window, not an alert: an alert greys out the whole PassRat menu until someone closes it.
         show("filling", "PassRat", secret: false, NoticeView(
             title: "Page filling is on",
-            text: "PassRat can fill Claude's built-in browser and Google Chrome, after you approve each fill.",
+            text: "PassRat can fill Claude's built-in browser and Google Chrome, after you approve with Touch ID.",
             close: closer("filling")))
     }
 }

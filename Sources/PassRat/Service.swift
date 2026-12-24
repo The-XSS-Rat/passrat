@@ -13,9 +13,10 @@ struct Request: Codable {
     /// The id of the project in the Claude app that the agent says it works in.
     var claude: String?
     var pointers: [Pointer]?
+    var passkey: PasskeyAsk?
 }
 /// `message` is written for Claude. `code` is for the Chrome extension, which has its own wording for the person.
-struct Reply: Codable { var ok: Bool; var message: String; var logins: [Login]?; var code: String? }
+struct Reply: Codable { var ok: Bool; var message: String; var logins: [Login]?; var code: String?; var passkeys: [Passkey]?; var passkey: PasskeyAnswer? }
 
 final class Service {
     let vault: Vault
@@ -29,39 +30,45 @@ final class Service {
     let book: AgentBook
     let log: ActivityLog
     let allowances = Allowances()
+    let unlock = Unlock()
+    /// Shows a site's question about a passkey and waits for the answer.
+    var askPasskey: ((PasskeyQuestion) -> PasskeyChoice)?
     private let filling = NSLock()
     let asking = NSLock()
 
     init(vault: Vault, book: AgentBook, log: ActivityLog) { self.vault = vault; self.book = book; self.log = log }
 
-    func handle(_ request: Request) -> Reply {
+    /// `fromChrome` is only true when Chrome itself started the helper that asks, not when something says it is Chrome.
+    func handle(_ request: Request, fromChrome: Bool = false) -> Reply {
         guard let agent = book.agent(token: request.token) else {
             return Reply(ok: false, message: "PassRat doesn't know this agent. It may have been removed. The person can add it again in PassRat, under Agents.")
         }
-        let isLogin = ["match", "list", "add", "fill"].contains(request.action)
+        let isLogin = ["match", "list", "add", "fill", "passkeyCreate", "passkeyGet"].contains(request.action)
         guard agent.logins || !isLogin else { return Reply(ok: false, message: "This agent may not use logins. The person can allow it in PassRat, under Agents.") }
         if !isLogin { return handleProjects(request, agent) }
-        let reply = handleLogins(request)
+        let reply = handleLogins(request, fromChrome: fromChrome)
         if request.action == "fill" {
             log.add(Activity(agent: request.from ?? agent.name, what: "Fill \(vault.login(id: request.id ?? "").map { "\($0.username) on \($0.title)" } ?? "a login")\(reply.ok ? "" : " (not filled)")", ok: reply.ok))
         }
         return reply
     }
 
-    private func handleLogins(_ request: Request) -> Reply {
+    private func handleLogins(_ request: Request, fromChrome: Bool) -> Reply {
         switch request.action {
         case "match": // the Chrome extension, for the page the person is on
             guard let site = Origin.normalize(request.site ?? "") else { return Reply(ok: false, message: PassRatError.badSite.localizedDescription, code: "badSite") }
             let logins = vault.list().filter { $0.site == site }
             if !logins.isEmpty, AXIsProcessTrusted(), let pid = Browser.chrome.pid { Filler.wake(pid: pid) }
-            return Reply(ok: true, message: "", logins: logins)
+            let passkeys = request.passkey.map { vault.passkeys(for: $0, page: site) }
+            return Reply(ok: true, message: "", logins: logins, passkeys: passkeys)
+        case "passkeyCreate", "passkeyGet": return passkey(request, fromChrome: fromChrome)
         case "list":
             // Only once allowed: asking earlier would pop up a system question out of nowhere.
             if AXIsProcessTrusted() { for browser in Browser.allCases { if let pid = browser.pid { Filler.wake(pid: pid) } } }
             let logins = vault.list()
             return Reply(ok: true, message: logins.isEmpty ? "The vault is empty." : "\(logins.count) saved.", logins: logins)
         case "add": return add(request)
-        case "fill": return fill(request)
+        case "fill": return fill(request, byPerson: fromChrome && request.from == "Chrome" && request.browser == Browser.chrome.rawValue)
         default: return Reply(ok: false, message: "Unknown request.")
         }
     }
@@ -82,7 +89,7 @@ final class Service {
             : Reply(ok: false, message: "An entry box is already open. The person needs to finish or close it first.")
     }
 
-    private func fill(_ request: Request) -> Reply {
+    private func fill(_ request: Request, byPerson: Bool) -> Reply {
         guard filling.try() else { return Reply(ok: false, message: "Another fill is waiting for approval.", code: "busy") }
         defer { filling.unlock() }
         guard let login = vault.login(id: request.id ?? "") else { return Reply(ok: false, message: PassRatError.notFound.localizedDescription, code: "notFound") }
@@ -98,13 +105,18 @@ final class Service {
         let before = browser.filler.check(pid: pid, site: login.site)
         guard before == .ready else { return explain(before, login, browser) }
 
-        let context = LAContext()
-        let who = login.username.isEmpty ? "" : " for \(login.username)"
-        context.localizedReason = "fill the password\(who) on \(login.site) in \(browser.title)"
-        let timeout = DispatchWorkItem { context.invalidate() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 120, execute: timeout)
-        defer { timeout.cancel(); context.invalidate() }
-        guard let opened = try? vault.openPassword(id: login.id, context: context) else {
+        let who = login.username.isEmpty ? "" : " for \(login.username)", reason = "fill the password\(who) on \(login.site) in \(browser.title)"
+        func open() throws -> (login: Login, password: String) {
+            // A click on the key in Chrome is the person. Whatever Claude asks for still needs its own approval.
+            if byPerson { return try unlock.with(reason) { try vault.openPassword(id: login.id, context: $0) } }
+            let context = LAContext()
+            context.localizedReason = reason
+            let timeout = DispatchWorkItem { context.invalidate() }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 120, execute: timeout)
+            defer { timeout.cancel(); context.invalidate() }
+            return try vault.openPassword(id: login.id, context: context)
+        }
+        guard let opened = try? open() else {
             return Reply(ok: false, message: "Not filled: the person did not approve it within two minutes, or this login could not be opened. Ask them before trying again.", code: "notApproved")
         }
         guard opened.login == login else { return Reply(ok: false, message: "The login changed while waiting. Nothing was filled.", code: "notFound") }

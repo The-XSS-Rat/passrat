@@ -1,0 +1,54 @@
+import LocalAuthentication
+import PassRatCore
+
+/// After one Touch ID, what the person does themselves doesn't ask again for 24 hours: filling from Chrome, showing and copying.
+/// It keeps the approval, not the passwords. Nothing an agent asks for goes through here.
+final class Unlock {
+    static let hours = 24
+    private let lock = NSLock()
+    private var held: LAContext?
+    private var until: UInt64 = 0
+    private(set) var ends: Date?
+    /// Called on any thread when it opens or closes.
+    var changed: (() -> Void)?
+
+    // For tests, which can't touch a sensor or wait a day.
+    var now: () -> UInt64 = { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) } // keeps counting during sleep, and nobody can set it back
+    var ask: (LAContext, String) -> Bool = { context, reason in
+        let done = DispatchSemaphore(value: 0)
+        var approved = false
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in approved = ok; done.signal() }
+        if done.wait(timeout: .now() + 120) == .timedOut { context.invalidate(); done.wait() }
+        return approved
+    }
+
+    private var current: LAContext? { lock.withLock { now() < until ? held : nil } }
+    var isOpen: Bool { current != nil }
+
+    /// Runs `work` with an approval. Asks only when there is none, or when `fresh` says the person has to be there right now.
+    /// Not for the main thread, because it waits.
+    func with<T>(_ reason: String, fresh: Bool = false, _ work: (LAContext) throws -> T) throws -> T {
+        if !fresh, let current {
+            do { return try work(current) } catch let error as PassRatError { throw error } catch { close() } // macOS ended it earlier: ask again
+        }
+        let context = LAContext()
+        context.localizedReason = reason
+        guard ask(context, reason) else { throw PassRatError.notApproved }
+        let result = try work(context)
+        // From here on it may never put up a question by itself, which would show an old reason. Then it fails, and this asks again.
+        context.interactionNotAllowed = true
+        lock.withLock {
+            held = context
+            until = now() + UInt64(Self.hours) * 3_600_000_000_000
+            ends = Date().addingTimeInterval(TimeInterval(Self.hours) * 3600)
+        }
+        changed?()
+        return result
+    }
+
+    func close() {
+        let old = lock.withLock { let old = held; held = nil; until = 0; ends = nil; return old }
+        old?.invalidate()
+        if old != nil { changed?() }
+    }
+}

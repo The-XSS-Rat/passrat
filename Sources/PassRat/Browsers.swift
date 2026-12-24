@@ -15,6 +15,15 @@ enum Browser: String, CaseIterable {
         NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(\.processIdentifier).first(where: isGenuine)
     }
 
+    /// Whether this browser started that process, and the process is PassRat itself. Any program can say it is Chrome's
+    /// helper, and helpers of other extensions run under Chrome too.
+    func started(_ pid: pid_t) -> Bool {
+        var info = proc_bsdinfo(), code: SecCode?
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, isGenuine(pid_t(info.pbi_ppid)), let own = Update.ownRequirement() else { return false }
+        return SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) == errSecSuccess && SecCodeCheckValidity(code!, [], own) == errSecSuccess
+    }
+
     private func isGenuine(_ pid: pid_t) -> Bool {
         var code: SecCode?, requirement: SecRequirement?
         let rule = "anchor apple generic and identifier \"\(bundleID)\" and certificate leaf[subject.OU] = \"\(team)\""

@@ -10,7 +10,7 @@ public enum Backup {
     private struct Folder: Codable { let name: String; let environments: [String]; let secrets: [Value]; var files: [Content]? }
     private struct Content: Codable { let name: String; let data: Data }
     private struct Value: Codable { let environment, name, value: String }
-    private struct Everything: Codable { let logins: [Item]; let projects: [Folder] }
+    private struct Everything: Codable { let logins: [Item]; let projects: [Folder]; var passkeys: [Vault.PlainPasskey]? }
     /// Version 1 has only logins.
     private struct Envelope: Codable { let passrat: Int; let rounds: Int; let salt: Data; let box: Data }
     static let rounds = 1_000_000
@@ -39,7 +39,7 @@ public enum Backup {
         var salt = Data(count: 16)
         guard salt.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }) == errSecSuccess
         else { throw CocoaError(.featureUnsupported) }
-        let box = try AES.GCM.seal(try JSONEncoder().encode(Everything(logins: items, projects: projects)), using: derive(passphrase, salt, rounds)).combined!
+        let box = try AES.GCM.seal(try JSONEncoder().encode(Everything(logins: items, projects: projects, passkeys: vault.openPasskeys(context: context))), using: derive(passphrase, salt, rounds)).combined!
         return try JSONEncoder().encode(Envelope(passrat: projects.contains { $0.files?.isEmpty == false } ? 3 : 2, rounds: rounds, salt: salt, box: box))
     }
 
@@ -68,7 +68,8 @@ public enum Backup {
                 if names.contains(file.name) { skipped += 1 } else { try vault.addFile(file.data, name: file.name, project: project.id); added += 1 }
             }
         }
-        return (added, skipped)
+        let passkeys = all.passkeys ?? [], fresh = try vault.addPasskeys(passkeys)
+        return (added + fresh, skipped + passkeys.count - fresh)
     }
 
     private static func derive(_ passphrase: String, _ salt: Data, _ rounds: Int) throws -> SymmetricKey {
