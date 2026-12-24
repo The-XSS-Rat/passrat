@@ -31,13 +31,13 @@ final class Service {
     let log: ActivityLog
     let allowances = Allowances()
     let unlock = Unlock()
-    let questions = QuestionBook()
+    let questions: QuestionBook
     /// Shows a site's question about a passkey and waits for the answer.
     var askPasskey: ((PasskeyQuestion) -> PasskeyChoice)?
     private let filling = NSLock()
     let asking = NSLock()
 
-    init(vault: Vault, book: AgentBook, log: ActivityLog) { self.vault = vault; self.book = book; self.log = log }
+    init(vault: Vault, book: AgentBook, log: ActivityLog, questions: QuestionBook = QuestionBook()) { self.questions = questions; self.vault = vault; self.book = book; self.log = log }
 
     /// `fromChrome` is only true when Chrome itself started the helper that asks, not when something says it is Chrome.
     func handle(_ request: Request, fromChrome: Bool = false) -> Reply {

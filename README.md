@@ -120,7 +120,7 @@ An agent can ask you something with `ask_person`. The question comes up in the t
 - A question opens nothing in the vault and never asks for Touch ID. The answer goes to the agent as plain text, so never type a password there.
 - Only a click or key press made on this Mac counts. macOS marks events that a program makes, and PassRat refuses those, as well as presses through Accessibility. So you can't answer through screen sharing or VoiceOver: answer in Claude then.
 - It works for agents on this Mac, not for Claude in the cloud. Claude's own permission prompts stay in Claude, and Claude may not count an answer from here as approval for a step it has blocked.
-- Questions are kept in memory for a day, at most ten at a time. When PassRat restarts they are gone and the waiting agent hears that. The panel is left out of screenshots and recordings.
+- Questions stay open for a day, at most ten at a time, also when PassRat restarts for an update. Answers are never written to disk or the activity log, and go an hour after the agent read them. The panel is left out of screenshots and recordings.
 
 An agent can also bring in secrets that are already in files on this Mac. It tells PassRat the file and the name in it, not the value. PassRat reads the file, shows you the list, and saves after Touch ID. It never replaces a secret. The files stay as they are, so delete the values there yourself if nothing uses them. An agent that can read your files could still open them itself.
 

@@ -523,7 +523,7 @@ public final class Vault {
     }
 
     /// Writes with owner-only permissions from the start, then swaps the file in whole.
-    static func writePrivate(_ data: Data, to url: URL) throws {
+    public static func writePrivate(_ data: Data, to url: URL) throws {
         let temp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp")
         guard FileManager.default.createFile(atPath: temp.path, contents: data, attributes: [.posixPermissions: 0o600]),
               rename(temp.path, url.path) == 0 else {

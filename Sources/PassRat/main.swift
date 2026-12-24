@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationDidFinishLaunching(_ note: Notification) {
         prepare()
         do {
-            service = Service(vault: try Vault.openOnThisMac(directory: Socket.folder), book: AgentBook(directory: Socket.folder), log: ActivityLog(directory: Socket.folder))
+            service = Service(vault: try Vault.openOnThisMac(directory: Socket.folder), book: AgentBook(directory: Socket.folder), log: ActivityLog(directory: Socket.folder), questions: QuestionBook(directory: Socket.folder))
             sharing = ShareModel(try Sharing.openOnThisMac(vault: service.vault, directory: Socket.folder, openCloud: R2Keychain.open))
             join = JoinModel(try JoinModel.member(service.vault, Socket.folder))
         } catch { fail(error.localizedDescription) }
@@ -139,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.questionItem.title = count == 1 ? "Show Question" : "Show \(count) Questions"
             self.questionItem.isHidden = count == 0
         }
+        desk.reload() // still open from before an update
 
         service.vault.changed = { [weak self] in
             DispatchQueue.main.async { NotificationCenter.default.post(name: .vaultChanged, object: nil) }

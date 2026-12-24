@@ -3,22 +3,29 @@ import PassRatCore
 import SwiftUI
 
 /// A question from an agent. It has nothing to do with the vault: an answer is plain text and opens nothing.
-struct Question: Equatable, Identifiable {
+struct Question: Codable, Equatable, Identifiable {
     let id, agent, topic, text: String
     let options: [String]
     let at: Date
 }
 
-/// Open questions and their answers, only in memory. A restart forgets them, and `PassRat wait` tells the agent so.
+/// Open questions are kept on disk, so that they survive an update. Answers are only in memory: a file could be changed by
+/// another program. An answer goes an hour after it was first read.
 /// Whoever has a question's random id can read its answer. Only `answer` sets one, and no request leads there.
 final class QuestionBook {
     enum State: Equatable { case open, answered(String), dismissed, gone }
     static let most = 10, lasts: TimeInterval = 24 * 3600
     private var open: [Question] = []
-    private var done: [String: (state: State, at: Date)] = [:]
+    private var done: [String: (state: State, until: Date)] = [:]
+    private let url: URL?
     private let lock = NSLock()
     var now: () -> Date = { Date() }
     var changed: (() -> Void)?
+
+    init(directory: URL? = nil) {
+        url = directory?.appendingPathComponent("questions.json")
+        open = url.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([Question].self, from: $0) }.map { Array($0.prefix(Self.most)) } ?? []
+    }
 
     var all: [Question] { lock.withLock { tidy(); return open } }
 
@@ -30,13 +37,19 @@ final class QuestionBook {
             guard open.count < Self.most else { return (nil, false) }
             let question = Question(id: UUID().uuidString.lowercased(), agent: agent, topic: topic, text: text, options: options, at: now())
             open.append(question)
+            save()
             return (question, true)
         }
         if result.new { changed?() }
         return result.question
     }
 
-    func state(_ id: String) -> State { lock.withLock { tidy(); return open.contains { $0.id == id } ? .open : done[id]?.state ?? .gone } }
+    func state(_ id: String) -> State { lock.withLock { tidy(); 
+        if open.contains(where: { $0.id == id }) { return .open }
+        guard let found = done[id] else { return .gone }
+        done[id]?.until = min(found.until, now().addingTimeInterval(3600))
+        return found.state
+    } }
 
     /// Only for the panel. Nothing means the person closed the question without an answer.
     @discardableResult
@@ -50,7 +63,8 @@ final class QuestionBook {
             tidy()
             guard open.contains(where: { $0.id == id }) else { return false }
             open.removeAll { $0.id == id }
-            done[id] = (state, now())
+            done[id] = (state, now().addingTimeInterval(Self.lasts))
+            save()
             return true
         }
         if found { changed?() }
@@ -58,9 +72,15 @@ final class QuestionBook {
     }
 
     private func tidy() {
-        let from = now().addingTimeInterval(-Self.lasts)
+        let from = now().addingTimeInterval(-Self.lasts), before = open.count
         open.removeAll { $0.at < from }
-        done = done.filter { $0.value.at >= from }
+        if open.count != before { save() }
+        done = done.filter { $0.value.until >= now() }
+    }
+
+    private func save() {
+        guard let url, let data = try? JSONEncoder().encode(open) else { return }
+        try? Vault.writePrivate(data, to: url)
     }
 }
 
@@ -92,7 +112,7 @@ extension Service {
             case .open: return Reply(ok: true, message: "No answer yet.", code: "waiting")
             case .answered(let text): return Reply(ok: true, message: "The person answered in PassRat: \(text)", code: "answered")
             case .dismissed: return Reply(ok: true, message: "The person closed the question without an answer. Don't ask it again in PassRat and don't take it as a yes. Ask in the chat if you still need it.", code: "dismissed")
-            case .gone: return Reply(ok: false, message: "PassRat no longer has this question. It was withdrawn, is older than a day, or PassRat restarted. There is no answer. Ask again if you still need one.", code: "gone")
+            case .gone: return Reply(ok: false, message: "PassRat no longer has this question. It was withdrawn, is too old, or PassRat restarted after the answer. Don't guess an answer. Ask again if you still need one.", code: "gone")
             }
         default:
             return questions.withdraw(id) ? Reply(ok: true, message: "The question is gone from the person's screen.") : Reply(ok: false, message: "That question isn't open. Call check_answer to see whether it was answered.")
@@ -239,7 +259,7 @@ private struct QuestionBox: View {
                 Spacer()
                 if desk.questions.count > 1 { Text("1 of \(desk.questions.count)").font(.caption).foregroundStyle(.secondary) }
             }
-            words("Thread: \(question.topic)").font(.caption).foregroundStyle(.secondary)
+            words("Thread, as \(question.agent) calls it: \(question.topic)").font(.caption).foregroundStyle(.secondary)
             words(question.text)
             ForEach(question.options, id: \.self) { option in
                 Button { desk.answer(question, option) } label: { words(option).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3) }
@@ -248,7 +268,7 @@ private struct QuestionBox: View {
                 TextField("Another answer", text: $typed, prompt: Text("Or type another answer")).labelsHidden().onSubmit(send)
                 Button("Send", action: send).disabled(answer.isEmpty)
             }
-            words("Your answer goes to Claude as text. Never type a password here.").font(.caption).foregroundStyle(.secondary)
+            words("Your answer goes to \(question.agent) as text and approves nothing in PassRat. Never type a password or key here.").font(.caption).foregroundStyle(.secondary)
             if !desk.problem.isEmpty { words(desk.problem).font(.caption).foregroundStyle(.red) }
             HStack {
                 Button("Don't Answer") { desk.answer(question, nil) }
@@ -259,6 +279,5 @@ private struct QuestionBox: View {
         .padding(16).frame(width: 380)
     }
 
-    private func words(_ text: String) -> some View { Text(verbatim: text).fixedSize(horizontal: false, vertical: true) }
     private func send() { if !answer.isEmpty { desk.answer(question, String(answer.prefix(1000))) } }
 }

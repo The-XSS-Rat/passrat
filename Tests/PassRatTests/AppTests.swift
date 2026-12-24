@@ -303,6 +303,22 @@ final class AppTests: XCTestCase {
         time += QuestionBook.lasts + 1; XCTAssertEqual(book.all, []); XCTAssertEqual(state(first.id), "gone")
     }
 
+    func testOpenQuestionsSurviveAnUpdateButAnswersAreNotSaved() throws {
+        var time = Date()
+        let book = QuestionBook(directory: dir)
+        book.now = { time }
+        let ids = try ["One?", "Two?"].map { try XCTUnwrap(book.add(agent: "Claude", topic: "t", text: $0, options: ["a", "b"])).id }
+        book.answer(ids[0], "made-up-answer")
+        let file = try Data(contentsOf: dir.appendingPathComponent("questions.json"))
+        XCTAssertFalse(String(decoding: file, as: UTF8.self).contains("made-up-answer"))
+        let after = QuestionBook(directory: dir)
+        XCTAssertEqual(after.all.map(\.id), [ids[1]]); XCTAssertEqual(after.state(ids[1]), .open); XCTAssertEqual(after.state(ids[0]), .gone)
+        // Gone an hour after it was first read.
+        time += 7200; XCTAssertEqual(book.state(ids[0]), .answered("made-up-answer"))
+        time += 3599; XCTAssertEqual(book.state(ids[0]), .answered("made-up-answer"))
+        time += 2; XCTAssertEqual(book.state(ids[0]), .gone)
+    }
+
     func testWaiterEndsWithTheAnswer() {
         var replies: [Reply?] = [nil, Reply(ok: true, message: "", code: "waiting"), nil, Reply(ok: false, message: "PassRat closed before answering."), Reply(ok: true, message: "yes", code: "answered")]
         let done = Waiter.run(id: "x", every: 1, patience: 3) { _ in replies.removeFirst() }
