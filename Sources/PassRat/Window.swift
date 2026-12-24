@@ -128,7 +128,7 @@ struct MainView: View {
                     case .setup: ScrollView { SetupView(model: share, setup: setup, allowFilling: allowFilling, share: { model.section = .storage }).frame(maxWidth: .infinity, alignment: .leading) }
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                 if !model.note.isEmpty {
                     Divider()
                     HStack { Text(model.note).lineLimit(3); Spacer(); Button("OK") { model.note = "" } }.padding(12)
@@ -142,7 +142,8 @@ struct MainView: View {
     }
 }
 
-func words(_ text: String) -> some View { Text(text).fixedSize(horizontal: false, vertical: true) }
+/// Text that wraps. Without a smallest width, a window asks how high it is at almost no width, and a page with it gets far too high.
+func words(_ text: String) -> some View { Text(text).fixedSize(horizontal: false, vertical: true).frame(minWidth: 240, alignment: .leading) }
 
 /// For what this Mac got through a serial key.
 var fromElsewhere: some View { Text("Shared by another device. Change it there.").font(.caption).foregroundStyle(.secondary) }

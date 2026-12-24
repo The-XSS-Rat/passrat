@@ -141,6 +141,11 @@ final class AppTests: XCTestCase {
         let bucket = Bucket(), sharing = Sharing(vault: service.vault, directory: dir, syncKey: P256.KeyAgreement.PrivateKey()) { _ in bucket }
         _ = try sharing.moveToCloud(R2Place(endpoint: URL(string: "https://test.invalid")!, bucket: "made-up"), store: bucket, leaveOut: [], tidy: false)
         try sharing.setWorker("passrat.example.workers.dev")
+        // The Worker is there, but no device yet.
+        for (name, size) in [("Devices empty", NSSize(width: 900, height: 600)), ("Devices empty small", NSSize(width: 780, height: 480))] {
+            model.section = .people
+            try draw(name, MainView(model: model, share: ShareModel(sharing), join: join, setup: setup, allowFilling: {}), size)
+        }
         _ = try sharing.makeSerial(name: "Sam", shared: [project.id])
         try service.vault.setPerson(id: UUID().uuidString.lowercased(), name: "Alex", publicKey: P256.KeyAgreement.PrivateKey().publicKey.x963Representation,
                                     syncKey: P256.KeyAgreement.PrivateKey().publicKey.x963Representation, shared: [project.id, "login/https://bank.example/rat"], context: LAContext())
@@ -166,6 +171,14 @@ final class AppTests: XCTestCase {
         let picture = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
         content.cacheDisplay(in: content.bounds, to: picture)
         XCTAssertGreaterThan(content.bounds.height, 80, name)
+        // A page that is taller than its window moves out of view and looks empty.
+        if let size { XCTAssertEqual(content.bounds.height, size.height, accuracy: 60, name) }
+        func check(_ view: NSView) {
+            guard !(view is NSScrollView) else { return }
+            XCTAssertLessThanOrEqual(view.frame.height, content.bounds.height + 60, "\(name): \(type(of: view)) doesn't fit")
+            view.subviews.forEach(check)
+        }
+        check(content)
         if let folder = ProcessInfo.processInfo.environment["PASSRAT_PICTURES"] {
             try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
         }
