@@ -1,7 +1,7 @@
 // Runs the Worker on this Mac with made-up data. Set BROWSER and PLAYWRIGHT to also open a link in a real browser.
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID, webcrypto } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
 import { createTestHarness } from "wrangler";
@@ -51,6 +51,58 @@ test("a browser opens text and a file", { skip: !process.env.BROWSER }, async ()
     assert.equal(await tab.textContent("#value"), made.value);
     const key = text.address.split("#")[1]; assert.ok(!sent.some((address) => address.includes(key) && !address.includes("#")), "the key is never sent");
   } finally { await browser.close(); }
+});
+
+test("a phone turns on alerts and the Mac can read its answer", { skip: !process.env.BROWSER }, async () => {
+  const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT), browser = await chromium.launch({ executablePath: process.env.BROWSER });
+  try {
+    const b64 = (data) => Buffer.from(data).toString("base64url"), derive = async (secret, info) => Buffer.from(await webcrypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: Buffer.from(info) }, await webcrypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveBits"]), 256));
+    const pair = async () => b64(await webcrypto.subtle.exportKey("raw", (await webcrypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])).publicKey));
+    const secret = randomBytes(32), sender = await pair(), theirs = await pair(), id = (await derive(secret, "passrat-phone-id-v1")).subarray(0, 16).toString("hex");
+    const code = b64(Buffer.concat([secret, Buffer.from(sender, "base64url")])), context = await browser.newContext({ permissions: ["notifications", "clipboard-read", "clipboard-write"] }), sent = [];
+    // A browser without a push service can't really subscribe.
+    await context.addInitScript(({ theirs }) => {
+      const raw = (t) => Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+      Notification.requestPermission = async () => "granted";
+      PushManager.prototype.getSubscription = async () => null;
+      PushManager.prototype.subscribe = async (options) => { window.asked = [...new Uint8Array(options.applicationServerKey)]; return { endpoint: "https://web.push.apple.com/made-up", getKey: (name) => (name === "auth" ? new Uint8Array(16).fill(5) : raw(theirs)).buffer }; };
+    }, { theirs });
+    const tab = await context.newPage(), errors = []; tab.setDefaultTimeout(5000);
+    tab.on("request", (r) => sent.push(r.url())); tab.on("pageerror", (e) => errors.push(e.message)); tab.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+    await tab.goto(new URL("/phone", url).href); await tab.waitForSelector("#paste:not([hidden])");
+    await tab.fill("#typed", "wrong"); await tab.fill("#typed", " " + code); await tab.waitForSelector("#allow:not([hidden])");
+    await tab.click("#turnon"); await tab.waitForFunction(() => document.getElementById("problem").textContent.includes("used already"));
+    await put(`phone-${id}.json`, { expires: soon() });
+    await tab.goto("about:blank"); await tab.goto(new URL("/phone#" + code, url).href); await tab.waitForSelector("#allow:not([hidden])");
+    assert.ok(!tab.url().includes("#"));
+    await tab.click("#turnon"); await tab.waitForSelector("#done:not([hidden])");
+    const box = Buffer.from(await (await vault.get(`passrat/phone-${id}.bin`)).arrayBuffer()), number = await tab.textContent("#number");
+    assert.match(number, /^\d{3} \d{3}$/); assert.deepEqual(await tab.evaluate(() => window.asked), [...Buffer.from(sender, "base64url")]);
+    const aes = await webcrypto.subtle.importKey("raw", await derive(secret, "passrat-phone-pair-v1"), "AES-GCM", false, ["decrypt"]);
+    const answer = JSON.parse(Buffer.from(await webcrypto.subtle.decrypt({ name: "AES-GCM", iv: box.subarray(0, 12), additionalData: Buffer.from("passrat-phone-v1 " + id) }, aes, box.subarray(12))));
+    assert.equal(answer.endpoint, "https://web.push.apple.com/made-up"); assert.equal(Buffer.from(answer.publicKey, "base64").toString("base64url"), theirs);
+    assert.ok(!sent.some((address) => address.includes(code) && !address.includes("#")), "the code is never sent"); assert.deepEqual(errors.filter((e) => !e.includes("404")), []);
+    // On an iPhone, Safari only passes the code on to the page on the Home Screen.
+    const iphone = await browser.newContext({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 like Mac OS X)", permissions: ["clipboard-read", "clipboard-write"] }), safari = await iphone.newPage();
+    await safari.goto(new URL("/phone#" + code, url).href); await safari.click("#copy"); assert.equal(await safari.evaluate(() => navigator.clipboard.readText()), code);
+    if (process.env.PHONE_EXAMPLE) await writeFile(process.env.PHONE_EXAMPLE, JSON.stringify({ secret: secret.toString("base64"), sender: Buffer.from(sender, "base64url").toString("base64"), id, box: box.toString("base64"), number, code }, null, 1) + "\n");
+  } finally { await browser.close(); }
+});
+
+test("a phone's answer is taken once, and only for a fresh code", async () => {
+  const id = randomBytes(16).toString("hex"), send = (body, to = id) => ask("PUT", "/v1/phone/" + to, { body });
+  assert.equal((await send(randomBytes(300))).status, 404);
+  await put(`phone-${id}.json`, { expires: 1 }); assert.equal((await send(randomBytes(300))).status, 404);
+  await put(`phone-${id}.json`, { expires: soon() });
+  assert.equal((await send(randomBytes(9000))).status, 413); assert.equal((await send(randomBytes(5))).status, 413);
+  const all = Array.from({ length: 6 }, () => randomBytes(300)), answers = await Promise.all(all.map((box) => send(box)));
+  assert.equal(answers.filter((a) => a.status === 200).length, 1);
+  const won = all[answers.findIndex((a) => a.status === 200)];
+  assert.equal((await send(won)).status, 200, "the same phone may send it again"); assert.equal((await send(randomBytes(300))).status, 404);
+  assert.deepEqual(Buffer.from(await (await vault.get(`passrat/phone-${id}.bin`)).arrayBuffer()), won);
+  for (const [path, type] of [["/phone", "text/html"], ["/phone/worker.js", "text/javascript"], ["/phone/manifest.json", "application/manifest+json"], ["/phone/icon.png", "image/png"]]) {
+    const seen = await ask("GET", path); assert.equal(seen.status, 200); assert.ok(seen.headers.get("content-type").startsWith(type)); await seen.arrayBuffer();
+  }
 });
 
 test("a serial works once, for one PC", async () => {
@@ -130,10 +182,11 @@ test("a link opens once, and looking at it doesn't count", async () => {
 test("the nightly cleanup removes only what is over", async () => {
   const old = await link("text", "", Buffer.from("x"), { expires: 1 }), fresh = await link("text", "", Buffer.from("x")), late = await serial({ expires: 1 }), good = await serial(), used = await serial();
   await redeem(used.access, randomUUID()); await put(`serial-${used.id}.json`, { expires: 1, owner: used.owner });
+  await put("phone-1.json", { expires: 1 }); await put("phone-1.bin", "x"); await put("phone-2.json", { expires: soon() });
   await put("opened-1.json", { at: 1 }); await put("a_b.passrat-sync", "x");
   await server.getWorker().scheduled({ cron: "17 3 * * *" });
   await new Promise((done) => setTimeout(done, 300));
-  for (const [name, stays] of [[`link-${old.id}.json`, false], [`link-${old.id}.bin`, false], [`link-${fresh.id}.bin`, true], [`serial-${late.id}.json`, false], [`serial-${good.id}.json`, true], [`serial-${used.id}.json`, true], ["opened-1.json", false], ["a_b.passrat-sync", true]])
+  for (const [name, stays] of [[`link-${old.id}.json`, false], [`link-${old.id}.bin`, false], [`link-${fresh.id}.bin`, true], [`serial-${late.id}.json`, false], [`serial-${good.id}.json`, true], [`serial-${used.id}.json`, true], ["opened-1.json", false], ["phone-1.json", false], ["phone-1.bin", false], ["phone-2.json", true], ["a_b.passrat-sync", true]])
     assert.equal(await has(name), stays, name);
 });
 

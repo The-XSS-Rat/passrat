@@ -2,11 +2,13 @@
 // The owner's Mac controls it by writing and deleting files in that bucket, so it needs no owner password:
 //   serial-<id>.json  {expires, owner, macs, proof}   a serial key. Deleting it cancels the serial or cuts off its PC.
 //   link-<id>.json    {expires}  and  link-<id>.bin   a one-time link. Deleting them cancels the link.
+//   phone-<id>.json   {expires}  a QR code for phone alerts, see phone.js. The phone's encrypted answer becomes phone-<id>.bin.
 // The Worker writes what happened, for the owner to see: used-<id>.json and opened-<id>.json.
 import { DurableObject } from "cloudflare:workers";
 import { page } from "./page.js";
+import { phonePage } from "./phone.js";
 
-const FOLDER = "passrat/", CARD_LIMIT = 64 * 1024, DAY = 86400;
+const FOLDER = "passrat/", CARD_LIMIT = 64 * 1024, PHONE_LIMIT = 8192, DAY = 86400;
 const HEX = /^[0-9a-f]{64}$/, UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SAFE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" };
 
@@ -129,7 +131,20 @@ async function open(env, ctx, id) {
   return new Response(readable, { headers: { ...SAFE, "Content-Type": "application/octet-stream" } });
 }
 
-/** Every night: links past their date, opened ones that were left, and unused serials past their date. */
+/** Takes one phone's encrypted answer to a QR code, for the Mac to pick up. */
+async function phone(request, env, id) {
+  const invite = await readJSON(env, `phone-${id}.json`);
+  if (!invite || !(invite.expires > now())) return fail("gone", 404);
+  if (Number(request.headers.get("Content-Length") ?? 0) > PHONE_LIMIT) return fail("too_large", 413);
+  const data = await request.arrayBuffer();
+  if (data.byteLength > PHONE_LIMIT || data.byteLength < 28) return fail("too_large", 413);
+  // The same answer may come again, in case ours got lost.
+  if (!(await once(env, `phone ${id}`).claim(await sha(data)))) return fail("gone", 404);
+  await env.VAULT.put(`${FOLDER}phone-${id}.bin`, data);
+  return json({});
+}
+
+/** Every night: links past their date, opened ones that were left, old QR codes for phones, and unused serials past their date. */
 async function clean(env) {
   const gone = [];
   for await (const { name } of list(env, "link-")) {
@@ -137,6 +152,7 @@ async function clean(env) {
     const id = name.slice(5, -5), link = await readJSON(env, name);
     if (!link || !(link.expires > now()) || (await env.VAULT.head(`${FOLDER}opened-${id}.json`))) gone.push(name, `link-${id}.bin`);
   }
+  for await (const { name } of list(env, "phone-")) if (name.endsWith(".json") && !((await readJSON(env, name))?.expires > now() - DAY)) gone.push(name, name.replace(/json$/, "bin"));
   for await (const { name } of list(env, "opened-")) if ((await readJSON(env, name))?.at < now() - 30 * DAY) gone.push(name);
   for await (const { name } of list(env, "serial-")) {
     if (!((await readJSON(env, name))?.expires > now()) && !(await env.VAULT.head(`${FOLDER}used-${name.slice(7)}`))) gone.push(name);
@@ -156,6 +172,9 @@ export default {
       if (route === "PUT /v1/card") return await card(request, env);
       if ((match = route.match(/^POST \/v1\/links\/([0-9a-f]{32})$/))) return await open(env, ctx, match[1]);
       if ((match = route.match(/^GET \/l\/([0-9a-f]{32})$/))) return page(SAFE);
+      if ((match = route.match(/^PUT \/v1\/phone\/([0-9a-f]{32})$/))) return await phone(request, env, match[1]);
+      const alerts = phonePage(route, SAFE);
+      if (alerts) return alerts;
       return fail("not_found", 404);
     } catch { return fail("failed", 500); } // no details, and nothing in a log
   },

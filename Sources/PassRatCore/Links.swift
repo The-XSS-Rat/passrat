@@ -129,7 +129,7 @@ extension Sharing {
         }
     }
 
-    private func online() throws -> (store: SyncStore, host: String) {
+    func online() throws -> (store: SyncStore, host: String) {
         guard let settings, settings.now == .cloud else { throw StoreProblem.needsCloud }
         guard let host = settings.worker else { throw StoreProblem.noWorker }
         return (try store(.cloud), host)

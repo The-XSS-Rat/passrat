@@ -166,6 +166,18 @@ The device never gets the R2 key, can't change what you share, and doesn't learn
 
 On a Mac, shared items work like its own: filling, Chrome and agents. That Mac's own items stay there and aren't sent back.
 
+## Alerts on your phone
+
+PassRat can send your phone an alert when it needs you on the Mac: Claude has a question, an agent wants access, or a device waits to join. Alerts come through a page on your Worker, at `/phone`, not through the PassRat app, because Apple only allows push in apps of paid developer accounts.
+
+1. On the Mac, make a QR code for phone alerts and scan it with the phone's camera.
+2. On an iPhone, tap **Copy Code**, then **Share** and **Add to Home Screen**. Open **PassRat Alerts** from there and tap **Paste Code**. In Chrome on Android you can skip this.
+3. Tap **Turn On Alerts** and allow notifications.
+4. Choose **Allow** on the Mac only when both show the same number. The first alert arrives right away.
+
+- An alert says what kind of thing waits, never a name, question or password. You answer on the Mac.
+- The Mac has to be awake with PassRat open. It encrypts the alert for your phone and sends it straight to Apple, Google or Mozilla. They see that an alert was sent and when, not what it says. The Worker only serves the page and passes on one encrypted file while you add the phone.
+
 ## The Cloudflare Workers
 
 `worker/` holds two small Workers for your own Cloudflare account. Neither has a key that opens anything.
@@ -213,6 +225,8 @@ cd worker && npm test
 ```
 
 The R2 test uses a stand-in on this Mac that checks signatures. It needs `python3` with `botocore`, and is skipped without it. `PASSRAT_PICTURES=folder swift test --filter testPagesDraw` saves a picture of each page.
+
+`Tests/phone/alerts.mjs` turns on phone alerts in a real Chrome and sends two through Google's push service, with made-up data.
 
 To test the iPhone app, start `node Tests/phone/worker.mjs`, which runs the real Worker on this Mac with an empty bucket. Play the Mac with `PhoneTests` (see the file), and start a debug build in the simulator with `SIMCTL_CHILD_PASSRAT_TEST_WORKER=<address> xcrun simctl launch booted com.thexssrat.passrat.phone`.
 
