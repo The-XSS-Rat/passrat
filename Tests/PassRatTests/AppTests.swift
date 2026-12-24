@@ -114,6 +114,11 @@ final class AppTests: XCTestCase {
         }
         let command = try Command(["sh", "-c", "curl -H \"Authorization: Bearer $API_KEY\" https://api.example/v1/users"], folder: dir.path, path: "/bin")
         try draw("Run", RunView(ask: RunAsk(agent: "Claude", project: "Backend", environment: "dev", names: ["API_KEY"], command: command, seconds: 120)) { _ in })
+        let questions = QuestionDesk(service.questions)
+        _ = service.handle(Request(action: "ask", name: "The old course links are ready to go live. When should I switch them on?", names: ["After the 17:30 posts (recommended)", "Now", "Not today"], reason: "Send old course links to the new pages"))
+        _ = service.handle(Request(action: "ask", name: "Second?", names: ["Yes", "No"], reason: "Another thread"))
+        questions.load()
+        try draw("Question", QuestionView(desk: questions))
         try draw("Secret", SecretView(vault: service.vault, agent: "Claude", close: {}, project: project.id, environment: "dev", name: "NEW_KEY"))
         try draw("Entry", EntryView(vault: service.vault, fromClaude: true, close: {}, site: "https://mail.example", username: "rat"))
         try draw("EntryName", EntryView(vault: service.vault, fromClaude: false, close: {}, site: "", username: "", name: "Home Wi-Fi", noSite: true))
@@ -259,6 +264,51 @@ final class AppTests: XCTestCase {
         let reply = service.handle(Request(action: "fill", id: wifi.id))
         XCTAssertFalse(reply.ok); XCTAssertTrue(reply.message.contains("no website")); XCTAssertFalse(reply.message.contains("made-up"))
         XCTAssertFalse(service.handle(Request(action: "match", site: "name:Home Wi-Fi")).ok)
+    }
+
+    func testOnlyThePersonAnswersAQuestion() throws {
+        let book = service.questions
+        var time = Date()
+        book.now = { time }
+        func ask(_ text: String = "Which colour?", _ options: [String] = ["Red", "Blue"], topic: String = "Paint the shed", token: String? = nil) -> Reply {
+            service.handle(Request(action: "ask", token: token, name: text, names: options, reason: topic))
+        }
+        func state(_ id: String) -> String? { service.handle(Request(action: "answer", id: id)).code }
+        for bad in [ask(""), ask(String(repeating: "x", count: 501)), ask("a", ["One"]), ask("a", ["Same", "Same"]), ask("a", ["", "b"]), ask("a", (1...6).map(String.init)), ask(topic: " "), ask(token: "wrong")] { XCTAssertFalse(bad.ok) }
+        XCTAssertEqual(book.all, [])
+
+        XCTAssertTrue(ask("Which\ncolour?\u{202E}").ok)
+        let first = try XCTUnwrap(book.all.first)
+        XCTAssertEqual(first.text, "Which colour?"); XCTAssertEqual(first.agent, "Claude"); XCTAssertEqual(state(first.id), "waiting")
+        // Asking again doesn't make a second one, and no request can answer.
+        XCTAssertTrue(ask().message.contains(first.id)); XCTAssertEqual(book.all.count, 1)
+        for action in ["answered", "dismiss", "reply"] { XCTAssertFalse(service.handle(Request(action: action, id: first.id, name: "Red")).ok) }
+        _ = service.handle(Request(action: "answer", id: first.id, name: "Red", names: ["Red"])); XCTAssertEqual(state(first.id), "waiting")
+
+        let desk = QuestionDesk(book)
+        desk.input.now = { time }
+        // A program's click, a click through Accessibility, and one that came too soon.
+        desk.input.shown(); time += 1
+        desk.input.pressed(byProcess: 123); desk.answer(first, "Red"); XCTAssertEqual(state(first.id), "waiting"); XCTAssertFalse(desk.problem.isEmpty)
+        desk.input.pressed(byProcess: nil); desk.answer(first, "Red"); XCTAssertEqual(state(first.id), "waiting")
+        desk.input.shown(); desk.input.pressed(byProcess: 0); desk.answer(first, "Red"); XCTAssertEqual(state(first.id), "waiting")
+        time += 1; desk.input.pressed(byProcess: 0); desk.answer(first, "Blue")
+        XCTAssertEqual(service.handle(Request(action: "answer", id: first.id)).message, "The person answered in PassRat: Blue")
+        XCTAssertFalse(desk.input.use()); XCTAssertFalse(book.answer(first.id, "Red"))
+
+        _ = ask("Second?"); let second = book.all[0].id; book.answer(second, nil); XCTAssertEqual(state(second), "dismissed")
+        _ = ask("Third?"); let third = book.all[0].id; XCTAssertTrue(service.handle(Request(action: "withdraw", id: third)).ok); XCTAssertEqual(state(third), "gone")
+        for number in 1...10 { XCTAssertTrue(ask("Number \(number)?").ok) }
+        XCTAssertFalse(ask("One more?").ok)
+        time += QuestionBook.lasts + 1; XCTAssertEqual(book.all, []); XCTAssertEqual(state(first.id), "gone")
+    }
+
+    func testWaiterEndsWithTheAnswer() {
+        var replies: [Reply?] = [nil, Reply(ok: true, message: "", code: "waiting"), nil, Reply(ok: false, message: "PassRat closed before answering."), Reply(ok: true, message: "yes", code: "answered")]
+        let done = Waiter.run(id: "x", every: 1, patience: 3) { _ in replies.removeFirst() }
+        XCTAssertEqual(done.text, "yes"); XCTAssertTrue(done.ok); XCTAssertTrue(replies.isEmpty)
+        XCTAssertFalse(Waiter.run(id: "x", every: 1, patience: 3) { _ in nil }.ok)
+        XCTAssertFalse(Waiter.run(id: "x", every: 1) { _ in Reply(ok: false, message: "", code: "gone") }.ok)
     }
 
     func testLinkedClaudeProject() throws {

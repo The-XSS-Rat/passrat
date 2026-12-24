@@ -6,6 +6,12 @@ if CommandLine.arguments.dropFirst().first == "mcp" {
     MCP.run()
     exit(0)
 }
+// An agent runs this in the background to hear when its question has an answer.
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "wait" {
+    let result = Waiter.run(id: CommandLine.arguments[2])
+    print(result.text)
+    exit(result.ok ? 0 : 1)
+}
 // Chrome starts a native messaging host with the address of the extension that asked.
 if let caller = CommandLine.arguments.dropFirst().first, caller.hasPrefix("chrome-extension://") {
     ChromeHost.run(caller: caller)
@@ -33,6 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let installer = Installer(app: Bundle.main.bundleURL)
     private lazy var setup = SetupModel(installer)
     private var windows: [String: NSWindow] = [:]
+    private var desk: QuestionDesk!
+    private let questionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private lazy var updater = Updater(app: Bundle.main.bundleURL)
     private let lockItem = NSMenuItem(title: "Lock Now", action: nil, keyEquivalent: "")
     private let versionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -66,6 +74,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         service.askPasskey = { [weak self] in self?.askPasskey($0) ?? .cancel }
         service.askToRun = { [weak self] ask in self?.askToRun(ask) ?? .deny }
+        desk = QuestionDesk(service.questions)
+        service.questions.changed = { [weak self] in DispatchQueue.main.async { self?.desk.reload() } }
         model = AppModel(service)
         model.addLogin = { [weak self] in self?.addLogin() }
         model.addSecret = { [weak self] in self?.secretEntry($0, $1, $2, nil) }
@@ -105,6 +115,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "key.fill", accessibilityDescription: "PassRat")
         let menu = NSMenu()
+        questionItem.target = self; questionItem.action = #selector(showQuestions); questionItem.isHidden = true
+        menu.addItem(questionItem)
         add(menu, "Open PassRat…", #selector(showMain))
         add(menu, "Add Login…", #selector(addLogin))
         add(menu, "Import…", #selector(showImport))
@@ -119,6 +131,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.delegate = self
         menu.addItem(withTitle: "Quit PassRat", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
+        desk.changed = { [weak self] count in
+            guard let self else { return }
+            self.item.length = count > 0 ? NSStatusItem.variableLength : NSStatusItem.squareLength
+            self.item.button?.imagePosition = count > 0 ? .imageLeading : .imageOnly
+            self.item.button?.title = count > 0 ? "\(count)" : ""
+            self.questionItem.title = count == 1 ? "Show Question" : "Show \(count) Questions"
+            self.questionItem.isHidden = count == 0
+        }
 
         service.vault.changed = { [weak self] in
             DispatchQueue.main.async { NotificationCenter.default.post(name: .vaultChanged, object: nil) }
@@ -144,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard let self else { return true }
             // The main window can stay open all day. It only counts while someone is using it.
             let main = self.windows["main"], inUse = main != nil && (NSApp.isActive || main?.attachedSheet != nil)
-            return inUse || self.windows.contains { $0.key != "main" } || self.requests.value > 0 || self.sharing.busy || self.sharing.state.looking || self.join.busy
+            return inUse || self.desk.inUse || self.windows.contains { $0.key != "main" } || self.requests.value > 0 || self.sharing.busy || self.sharing.state.looking || self.join.busy
         }
         updater?.folders = { [weak self] in
             Array(Set([ShareModel.usual?.path, self?.sharing.state.folder].compactMap { $0 })).map { URL(fileURLWithPath: $0) }
@@ -157,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         updater?.start()
     }
 
+    @objc private func showQuestions() { desk.reload(); desk.show() }
     @objc private func lockNow() { service.unlock.close() }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

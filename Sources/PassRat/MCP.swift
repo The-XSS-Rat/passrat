@@ -19,6 +19,10 @@ enum MCP {
     printing the value, for example by listing only the names in the file. If you may not use a \
     project, call request_access. Never ask for a secret in chat.
 
+    When you need the person to choose something and they may not be looking at the chat, call ask_person: PassRat shows the \
+    question on top of their other windows. Ask it in the chat as well, so they can answer in either place. Use it for choices, \
+    never for a password or secret, and never to get around a permission prompt or a blocked action.
+
     If you work in a project of the Claude app, your instructions give its id, such as chan_... Pass it to list_projects as \
     claude_project_id: the person may have linked it to one of these projects. To link it when they ask, call link_project.
     """
@@ -59,6 +63,11 @@ enum MCP {
             ] as [String: Any]] as [String: Any]] as [String: Any],
          ] as [String: Any]] as [String: Any]],
         tool("request_access", "Ask the person for access to a project. They decide in PassRat.", place.merging(["reason": "What you need it for, in one sentence"]) { $1 }, ["project", "environment"], readOnly: false),
+        tool("ask_person", "Show the person a question on top of their other windows on this Mac. They click an option or type an answer. Returns at once with a question id and a command that waits for the answer.",
+             ["question": "The question, at most 500 characters. It must make sense by itself", "thread": "Title of the thread or task you work in, so they know who asks"],
+             lists: ["options": "2 to 5 short answers to click, the one you recommend first"], ["question", "thread", "options"], readOnly: false),
+        tool("check_answer", "See whether the person answered a question from ask_person.", ["question_id": "id from ask_person"], ["question_id"], readOnly: true),
+        tool("withdraw_question", "Take a question from ask_person off the screen, such as when the person answered in the chat.", ["question_id": "id from ask_person"], ["question_id"], readOnly: false),
     ]
 
     static func run() {
@@ -98,6 +107,9 @@ enum MCP {
             }
             return send(Request(action: "import", project: text("project"), environment: text("environment"), folder: FileManager.default.currentDirectoryPath, pointers: pointers))
         case "request_access": return send(Request(action: "access", project: text("project"), environment: text("environment"), reason: text("reason")))
+        case "ask_person": return send(Request(action: "ask", name: text("question"), names: args["options"] as? [String], reason: text("thread")))
+        case "check_answer": return send(Request(action: "answer", id: text("question_id")))
+        case "withdraw_question": return send(Request(action: "withdraw", id: text("question_id")))
         case "list_logins": return send(Request(action: "list"))
         case "add_login": return send(Request(action: "add", site: text("site"), username: text("username"), name: text("name")))
         case "fill_password": return send(Request(action: "fill", id: text("login_id"), browser: text("browser")))

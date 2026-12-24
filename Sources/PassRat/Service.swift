@@ -31,6 +31,7 @@ final class Service {
     let log: ActivityLog
     let allowances = Allowances()
     let unlock = Unlock()
+    let questions = QuestionBook()
     /// Shows a site's question about a passkey and waits for the answer.
     var askPasskey: ((PasskeyQuestion) -> PasskeyChoice)?
     private let filling = NSLock()
@@ -43,6 +44,7 @@ final class Service {
         guard let agent = book.agent(token: request.token) else {
             return Reply(ok: false, message: "PassRat doesn't know this agent. It may have been removed. The person can add it again in PassRat, under Agents.")
         }
+        if ["ask", "answer", "withdraw"].contains(request.action) { return handleQuestion(request, agent) }
         let isLogin = ["match", "list", "add", "fill", "passkeyCreate", "passkeyGet"].contains(request.action)
         guard agent.logins || !isLogin else { return Reply(ok: false, message: "This agent may not use logins. The person can allow it in PassRat, under Agents.") }
         if !isLogin { return handleProjects(request, agent) }

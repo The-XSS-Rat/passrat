@@ -112,6 +112,16 @@ An agent sees the names of secrets, never values. To use them it asks PassRat to
 
 PassRat runs the command itself, with the secrets as environment variables, and takes the values out of the output, also in base64, hex, JSON and web address form. **This stops accidents, not a harmful command.** A command you allow can save a value, change its shape or send it somewhere, and a script file can change after you allowed it. Other programs you run can read the environment of a running command. So read the command, and give agents keys with few rights.
 
+### Questions
+
+An agent can ask you something with `ask_person`. The question comes up in the top right corner, above other windows, with a sound. Click an option or type an answer. **Later** puts it away, and **Show Question** in the PassRat menu brings it back. **Don't Answer** closes it, and the agent is told not to take that as a yes.
+
+- The agent runs `PassRat wait <id>` in the background. That ends when you answer, so the thread carries on by itself. `check_answer` and `withdraw_question` are there as well.
+- A question opens nothing in the vault and never asks for Touch ID. The answer goes to the agent as plain text, so never type a password there.
+- Only a click or key press made on this Mac counts. macOS marks events that a program makes, and PassRat refuses those, as well as presses through Accessibility. So you can't answer through screen sharing or VoiceOver: answer in Claude then.
+- It works for agents on this Mac, not for Claude in the cloud. Claude's own permission prompts stay in Claude, and Claude may not count an answer from here as approval for a step it has blocked.
+- Questions are kept in memory for a day, at most ten at a time. When PassRat restarts they are gone and the waiting agent hears that. The panel is left out of screenshots and recordings.
+
 An agent can also bring in secrets that are already in files on this Mac. It tells PassRat the file and the name in it, not the value. PassRat reads the file, shows you the list, and saves after Touch ID. It never replaces a secret. The files stay as they are, so delete the values there yourself if nothing uses them. An agent that can read your files could still open them itself.
 
 ## Import from Keysquid

@@ -1,0 +1,264 @@
+import AppKit
+import PassRatCore
+import SwiftUI
+
+/// A question from an agent. It has nothing to do with the vault: an answer is plain text and opens nothing.
+struct Question: Equatable, Identifiable {
+    let id, agent, topic, text: String
+    let options: [String]
+    let at: Date
+}
+
+/// Open questions and their answers, only in memory. A restart forgets them, and `PassRat wait` tells the agent so.
+/// Whoever has a question's random id can read its answer. Only `answer` sets one, and no request leads there.
+final class QuestionBook {
+    enum State: Equatable { case open, answered(String), dismissed, gone }
+    static let most = 10, lasts: TimeInterval = 24 * 3600
+    private var open: [Question] = []
+    private var done: [String: (state: State, at: Date)] = [:]
+    private let lock = NSLock()
+    var now: () -> Date = { Date() }
+    var changed: (() -> Void)?
+
+    var all: [Question] { lock.withLock { tidy(); return open } }
+
+    /// The same question again gives the one that is already open. Nothing when there are too many.
+    func add(agent: String, topic: String, text: String, options: [String]) -> Question? {
+        let result: (question: Question?, new: Bool) = lock.withLock {
+            tidy()
+            if let same = open.first(where: { $0.agent == agent && $0.topic == topic && $0.text == text && $0.options == options }) { return (same, false) }
+            guard open.count < Self.most else { return (nil, false) }
+            let question = Question(id: UUID().uuidString.lowercased(), agent: agent, topic: topic, text: text, options: options, at: now())
+            open.append(question)
+            return (question, true)
+        }
+        if result.new { changed?() }
+        return result.question
+    }
+
+    func state(_ id: String) -> State { lock.withLock { tidy(); return open.contains { $0.id == id } ? .open : done[id]?.state ?? .gone } }
+
+    /// Only for the panel. Nothing means the person closed the question without an answer.
+    @discardableResult
+    func answer(_ id: String, _ text: String?) -> Bool { close(id, text.map { .answered($0) } ?? .dismissed) }
+
+    /// The agent no longer needs an answer.
+    func withdraw(_ id: String) -> Bool { close(id, .gone) }
+
+    private func close(_ id: String, _ state: State) -> Bool {
+        let found = lock.withLock { () -> Bool in
+            tidy()
+            guard open.contains(where: { $0.id == id }) else { return false }
+            open.removeAll { $0.id == id }
+            done[id] = (state, now())
+            return true
+        }
+        if found { changed?() }
+        return found
+    }
+
+    private func tidy() {
+        let from = now().addingTimeInterval(-Self.lasts)
+        open.removeAll { $0.at < from }
+        done = done.filter { $0.value.at >= from }
+    }
+}
+
+extension Service {
+    func handleQuestion(_ request: Request, _ agent: Agent) -> Reply {
+        let id = request.id ?? ""
+        switch request.action {
+        case "ask":
+            func plain(_ text: String?) -> String { clean((text ?? "").replacingOccurrences(of: "\n", with: " "), 2000).trimmingCharacters(in: .whitespaces) }
+            let text = plain(request.name), topic = plain(request.reason), options = (request.names ?? []).map { plain($0) }
+            // Refused, not shortened: the person must see all of what they answer.
+            guard (1...500).contains(text.count), (1...80).contains(topic.count) else { return Reply(ok: false, message: "Give a question of at most 500 characters, and a thread of at most 80.") }
+            guard (2...5).contains(options.count), Set(options).count == options.count, options.allSatisfy({ (1...120).contains($0.count) }) else {
+                return Reply(ok: false, message: "Give 2 to 5 different options of at most 120 characters each. The person can always type another answer.")
+            }
+            guard let question = questions.add(agent: agent.name, topic: topic, text: text, options: options) else {
+                return Reply(ok: false, message: "\(QuestionBook.most) questions are already open. Ask in the chat instead.")
+            }
+            log.add(Activity(agent: agent.name, what: "Asked: \(text)", ok: true))
+            let program = (Bundle.main.executablePath ?? "PassRat").replacingOccurrences(of: "'", with: "'\\''")
+            return Reply(ok: true, message: """
+            PassRat shows the question on the person's Mac. Question id: \(question.id)
+            To carry on as soon as they answer, run this with your shell tool in the background, then go on with other work or end your turn:
+            '\(program)' wait \(question.id)
+            It ends when there is an answer and prints it. Without a shell, call check_answer later. If they answer somewhere else first, call withdraw_question.
+            """)
+        case "answer":
+            switch questions.state(id) {
+            case .open: return Reply(ok: true, message: "No answer yet.", code: "waiting")
+            case .answered(let text): return Reply(ok: true, message: "The person answered in PassRat: \(text)", code: "answered")
+            case .dismissed: return Reply(ok: true, message: "The person closed the question without an answer. Don't ask it again in PassRat and don't take it as a yes. Ask in the chat if you still need it.", code: "dismissed")
+            case .gone: return Reply(ok: false, message: "PassRat no longer has this question. It was withdrawn, is older than a day, or PassRat restarted. There is no answer. Ask again if you still need one.", code: "gone")
+            }
+        default:
+            return questions.withdraw(id) ? Reply(ok: true, message: "The question is gone from the person's screen.") : Reply(ok: false, message: "That question isn't open. Call check_answer to see whether it was answered.")
+        }
+    }
+}
+
+/// `PassRat wait <id>`: ends when a question has an answer, so that a thread that runs it in the background wakes up.
+enum Waiter {
+    static func run(id: String, every pause: useconds_t = 2_000_000, patience: Int = 60, ask: (Request) -> Reply? = Socket.ask) -> (text: String, ok: Bool) {
+        var missed = 0
+        while true {
+            if let reply = ask(Request(action: "answer", id: id)), reply.code != nil {
+                missed = 0
+                if reply.code != "waiting" { return (reply.message, reply.ok) }
+            } else {
+                // Closed for a moment, such as for an update.
+                missed += 1
+                if missed >= patience { return ("PassRat is not running, so there is no answer. Ask the person in the chat.", false) }
+            }
+            usleep(pause)
+        }
+    }
+}
+
+/// Lets an answer through only after a real click or key press. macOS marks events that a program made with that
+/// program's process number, and a press through Accessibility brings no event at all.
+final class RealInput {
+    private var at: Date?
+    /// A panel that appears under the pointer must not catch a click that was meant for something else.
+    private var from = Date.distantPast
+    var now: () -> Date = { Date() }
+
+    func shown() { at = nil; from = now().addingTimeInterval(0.8) }
+    func pressed(byProcess pid: Int64?) { at = pid == 0 && now() >= from ? now() : nil }
+    /// One press gives one answer.
+    func use() -> Bool {
+        defer { at = nil }
+        return at.map { now().timeIntervalSince($0) < 10 } ?? false
+    }
+}
+
+/// Floats above other windows on every space, without taking the keyboard away from what the person is doing.
+final class QuestionPanel: NSPanel {
+    let input: RealInput
+
+    init(_ view: some View, input: RealInput) {
+        self.input = input
+        super.init(contentRect: .zero, styleMask: [.titled, .nonactivatingPanel, .fullSizeContentView], backing: .buffered, defer: true)
+        contentViewController = NSHostingController(rootView: view)
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        level = .statusBar
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        hidesOnDeactivate = false
+        becomesKeyOnlyIfNeeded = true
+        isReleasedWhenClosed = false
+        isMovableByWindowBackground = true
+        sharingType = .none // left out of screenshots, recordings and screen sharing
+    }
+    override var canBecomeKey: Bool { true }
+
+    override func sendEvent(_ event: NSEvent) {
+        if [.leftMouseDown, .keyDown].contains(event.type) { input.pressed(byProcess: event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID)) }
+        super.sendEvent(event)
+    }
+}
+
+/// Shows the open questions one by one in the corner of the screen.
+final class QuestionDesk: ObservableObject {
+    @Published private(set) var questions: [Question] = []
+    @Published var problem = ""
+    let input = RealInput()
+    private let book: QuestionBook
+    private var panel: QuestionPanel?
+    private var seen: Set<String> = []
+    var changed: ((Int) -> Void)?
+
+    init(_ book: QuestionBook) { self.book = book }
+
+    /// The person is typing an answer right now.
+    var inUse: Bool { panel?.isKeyWindow == true }
+
+    func load() { questions = book.all }
+
+    /// After any change. Only a new question brings the panel back after Later.
+    func reload() {
+        let before = questions.first?.id
+        load()
+        let new = questions.contains { !seen.contains($0.id) }
+        seen = Set(questions.map(\.id))
+        changed?(questions.count)
+        if questions.isEmpty { hide(); return }
+        if questions.first?.id != before { problem = ""; input.shown() }
+        if new { show(); NSSound(named: "Ping")?.play() } else if panel?.isVisible == true { place() }
+    }
+
+    func show() {
+        guard !questions.isEmpty else { return }
+        if panel == nil { panel = QuestionPanel(QuestionView(desk: self), input: input) }
+        if panel?.isVisible != true { input.shown() }
+        place()
+        panel?.orderFrontRegardless()
+    }
+    func hide() { panel?.orderOut(nil) }
+
+    func answer(_ question: Question, _ text: String?) {
+        guard input.use() else {
+            problem = "PassRat only takes a click or key press made on this Mac itself, so that no program can answer for you. Try again, or answer in Claude."
+            return
+        }
+        book.answer(question.id, text)
+    }
+
+    /// Top right, where notifications come in.
+    private func place() {
+        DispatchQueue.main.async { [self] in
+            guard let panel, let screen = (panel.isVisible ? panel.screen : nil) ?? NSScreen.main else { return }
+            panel.setContentSize(panel.contentViewController?.view.fittingSize ?? panel.frame.size)
+            panel.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.maxX - panel.frame.width - 16, y: screen.visibleFrame.maxY - 16))
+        }
+    }
+}
+
+struct QuestionView: View {
+    @ObservedObject var desk: QuestionDesk
+
+    var body: some View {
+        if let question = desk.questions.first { QuestionBox(desk: desk, question: question).id(question.id) }
+    }
+}
+
+private struct QuestionBox: View {
+    @ObservedObject var desk: QuestionDesk
+    let question: Question
+    @State private var typed = ""
+
+    private var answer: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Question from \(question.agent)", systemImage: "questionmark.bubble.fill").font(.headline)
+                Spacer()
+                if desk.questions.count > 1 { Text("1 of \(desk.questions.count)").font(.caption).foregroundStyle(.secondary) }
+            }
+            words("Thread: \(question.topic)").font(.caption).foregroundStyle(.secondary)
+            words(question.text)
+            ForEach(question.options, id: \.self) { option in
+                Button { desk.answer(question, option) } label: { words(option).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3) }
+            }
+            HStack {
+                TextField("Another answer", text: $typed, prompt: Text("Or type another answer")).labelsHidden().onSubmit(send)
+                Button("Send", action: send).disabled(answer.isEmpty)
+            }
+            words("Your answer goes to Claude as text. Never type a password here.").font(.caption).foregroundStyle(.secondary)
+            if !desk.problem.isEmpty { words(desk.problem).font(.caption).foregroundStyle(.red) }
+            HStack {
+                Button("Don't Answer") { desk.answer(question, nil) }
+                Spacer()
+                Button("Later") { desk.hide() }
+            }
+        }
+        .padding(16).frame(width: 380)
+    }
+
+    private func words(_ text: String) -> some View { Text(verbatim: text).fixedSize(horizontal: false, vertical: true) }
+    private func send() { if !answer.isEmpty { desk.answer(question, String(answer.prefix(1000))) } }
+}
