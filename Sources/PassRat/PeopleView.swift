@@ -1,3 +1,4 @@
+import CoreImage.CIFilterBuiltins
 import PassRatCore
 import SwiftUI
 
@@ -132,14 +133,22 @@ private struct EditPersonView: View {
     }
 }
 
+/// Holds exactly this text, so scanning is the same as pasting.
+func qrCode(_ text: String) -> NSImage? {
+    let filter = CIFilter.qrCodeGenerator()
+    filter.message = Data(text.utf8); filter.correctionLevel = "M"
+    guard let image = filter.outputImage, let picture = CIContext().createCGImage(image, from: image.extent) else { return nil }
+    return NSImage(cgImage: picture, size: image.extent.size)
+}
+
 /// Makes a serial key. In its own window, which stays out of screenshots.
 struct NewSerialView: View {
     @ObservedObject var model: ShareModel
     @ObservedObject var app: AppModel
     let close: () -> Void
-    @State private var name = ""
+    @State var name = ""
     @State private var shared: Set<String> = []
-    @State private var made = ""
+    @State var made = ""
     @State private var copied = false
 
     var body: some View {
@@ -152,8 +161,12 @@ struct NewSerialView: View {
                 words("The key works for one device, once, within 7 days. The device gets nothing until you approve it here.").foregroundStyle(.secondary)
             } else {
                 Text("Serial key for \(name)").font(.headline)
+                if let code = qrCode(made) {
+                    Image(nsImage: code).interpolation(.none).resizable().frame(width: 220, height: 220).padding(12).background(.white, in: RoundedRectangle(cornerRadius: 8))
+                        .frame(maxWidth: .infinity).accessibilityLabel("QR code of the serial key")
+                }
                 Text(made).font(.body.monospaced()).textSelection(.enabled)
-                words("Type or paste it in PassRat there. For someone else, send it in a private way. PassRat can't show it again. When it was used, a number appears here under Devices and on the device.").foregroundStyle(.secondary)
+                words("Scan the code in PassRat on the iPhone, or paste the key in PassRat on the other device. For someone else, send it in a private way: a picture of the code works like the key. PassRat can't show it again. When it was used, a number appears here under Devices and on the device.").foregroundStyle(.secondary)
             }
             if !model.note.isEmpty { words(model.note).foregroundStyle(.red) }
             HStack {

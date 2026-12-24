@@ -128,6 +128,13 @@ final class AppTests: XCTestCase {
         try draw("ImportAsk", ImportAskView(ask: ImportAsk(agent: "Claude", project: project, environment: "dev", items: found), vault: service.vault, log: service.log, close: {}))
         try draw("SendOnce", SendOnceView(model: share, vault: service.vault, source: .typed, close: {}))
         try draw("NewSerial", NewSerialView(model: share, app: model, close: {}))
+        let serial = "PR1-ABCDE-FGHJK-MNPQR-STVWX-YZ234-56789@passrat.example.workers.dev"
+        try draw("NewSerial made", NewSerialView(model: share, app: model, close: {}, name: "my iPhone", made: serial))
+        // What a camera reads is the key and nothing else.
+        let code = try XCTUnwrap(qrCode(serial)?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let large = CIImage(cgImage: code).samplingNearest().transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        let read = CIDetector(ofType: CIDetectorTypeQRCode, context: nil)?.features(in: large.composited(over: CIImage.white.cropped(to: large.extent.insetBy(dx: -40, dy: -40)))) as? [CIQRCodeFeature]
+        XCTAssertEqual(read?.map(\.messageString), [serial])
         try draw("Backup", BackupView(vault: service.vault, restoring: false, close: {}))
         // The same pages with everything set up.
         final class Bucket: SyncStore {

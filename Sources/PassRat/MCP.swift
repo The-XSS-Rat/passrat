@@ -69,7 +69,7 @@ enum MCP {
             switch method {
             case "initialize":
                 answer(id, ["protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18", "capabilities": ["tools": [String: Any]()],
-                            "serverInfo": ["name": "passrat", "version": "0.11.1"], "instructions": instructions])
+                            "serverInfo": ["name": "passrat", "version": "0.11.2"], "instructions": instructions])
             case "ping": answer(id, [:])
             case "tools/list": answer(id, ["tools": tools])
             case "tools/call":

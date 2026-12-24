@@ -136,7 +136,7 @@ This needs the vault in R2 and the Worker below.
 
 For a device that should get only some of your vault: your other Mac, your iPhone, or someone else's PC. Under **Devices**, make a serial key and choose what it may open: whole projects, all logins, or single secrets, files and logins. All logins and whole projects include what you add later.
 
-1. Use the key in PassRat on the other device. On a Mac that is **Devices**, **Use a Serial Key…**. Send someone else their key in a private way.
+1. Use the key in PassRat on the other device, or scan its QR code with PassRat on an iPhone. On a Mac that is **Devices**, **Use a Serial Key…**. Send someone else their key in a private way.
 2. A six-digit number appears on both. Choose **Allow…** only when it's the same. Ask by phone or in person if the device isn't with you.
 3. Change or remove access at any time. A removed device deletes what you shared when it next connects. PassRat marks the secrets and files it could open, because what was opened can't be taken back.
 
