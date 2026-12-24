@@ -7,6 +7,15 @@ struct Question: Codable, Equatable, Identifiable {
     let id, agent, topic, text: String
     let options: [String]
     let at: Date
+
+    /// The person must see all of what they answer, so nothing too long is shown.
+    static func fits(text: String, topic: String) -> Bool { (1...500).contains(text.count) && (1...80).contains(topic.count) }
+    static func fits(options: [String]) -> Bool { (2...5).contains(options.count) && Set(options).count == options.count && options.allSatisfy { (1...120).contains($0.count) } }
+    /// Also checked for what was on disk, which another program could have changed.
+    var isShowable: Bool {
+        Self.fits(text: text, topic: topic) && Self.fits(options: options) && (1...100).contains(agent.count)
+            && ([agent, topic, text] + options).allSatisfy { $0.unicodeScalars.allSatisfy(Vault.isPlain) }
+    }
 }
 
 /// Open questions are kept on disk, so that they survive an update. Answers are only in memory: a file could be changed by
@@ -24,7 +33,7 @@ final class QuestionBook {
 
     init(directory: URL? = nil) {
         url = directory?.appendingPathComponent("questions.json")
-        open = url.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([Question].self, from: $0) }.map { Array($0.prefix(Self.most)) } ?? []
+        open = url.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([Question].self, from: $0) }.map { Array($0.filter { $0.at <= Date() && $0.isShowable }.prefix(Self.most)) } ?? []
     }
 
     var all: [Question] { lock.withLock { tidy(); return open } }
@@ -92,8 +101,8 @@ extension Service {
             func plain(_ text: String?) -> String { clean((text ?? "").replacingOccurrences(of: "\n", with: " "), 2000).trimmingCharacters(in: .whitespaces) }
             let text = plain(request.name), topic = plain(request.reason), options = (request.names ?? []).map { plain($0) }
             // Refused, not shortened: the person must see all of what they answer.
-            guard (1...500).contains(text.count), (1...80).contains(topic.count) else { return Reply(ok: false, message: "Give a question of at most 500 characters, and a thread of at most 80.") }
-            guard (2...5).contains(options.count), Set(options).count == options.count, options.allSatisfy({ (1...120).contains($0.count) }) else {
+            guard Question.fits(text: text, topic: topic) else { return Reply(ok: false, message: "Give a question of at most 500 characters, and a thread of at most 80.") }
+            guard Question.fits(options: options) else {
                 return Reply(ok: false, message: "Give 2 to 5 different options of at most 120 characters each. The person can always type another answer.")
             }
             guard let question = questions.add(agent: agent.name, topic: topic, text: text, options: options) else {
@@ -138,21 +147,30 @@ enum Waiter {
     }
 }
 
-/// Lets an answer through only after a real click or key press. macOS marks events that a program made with that
+/// Lets an answer through only during a real click or key press. macOS marks events that a program made with that
 /// program's process number, and a press through Accessibility brings no event at all.
 final class RealInput {
-    private var at: Date?
+    private var until: Date?
     /// A panel that appears under the pointer must not catch a click that was meant for something else.
     private var from = Date.distantPast
     var now: () -> Date = { Date() }
 
-    func shown() { at = nil; from = now().addingTimeInterval(0.8) }
-    func pressed(byProcess pid: Int64?) { at = pid == 0 && now() >= from ? now() : nil }
+    func shown() { until = nil; from = now().addingTimeInterval(0.8) }
+    /// The mouse button or a key goes down.
+    func pressed(byProcess pid: Int64?) { until = pid == 0 && now() >= from ? now().addingTimeInterval(10) : nil }
+    /// It is over. SwiftUI may run a button's action a moment later.
+    func released() { until = until.map { min($0, now().addingTimeInterval(0.3)) } }
+    func cancel() { until = nil }
     /// One press gives one answer.
     func use() -> Bool {
-        defer { at = nil }
-        return at.map { now().timeIntervalSince($0) < 10 } ?? false
+        defer { until = nil }
+        return until.map { now() <= $0 } ?? false
     }
+}
+
+/// The panel rarely has the keyboard when it appears. Without this the first click would only select it.
+private final class FirstClickView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// Floats above other windows on every space, without taking the keyboard away from what the person is doing.
@@ -162,7 +180,7 @@ final class QuestionPanel: NSPanel {
     init(_ view: some View, input: RealInput) {
         self.input = input
         super.init(contentRect: .zero, styleMask: [.titled, .nonactivatingPanel, .fullSizeContentView], backing: .buffered, defer: true)
-        contentViewController = NSHostingController(rootView: view)
+        contentView = FirstClickView(rootView: view)
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         level = .statusBar
@@ -176,8 +194,15 @@ final class QuestionPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     override func sendEvent(_ event: NSEvent) {
-        if [.leftMouseDown, .keyDown].contains(event.type) { input.pressed(byProcess: event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID)) }
+        let pid = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID)
+        switch event.type {
+        case .leftMouseDown, .keyDown: input.pressed(byProcess: pid)
+        case .leftMouseUp where pid != 0: input.cancel()
+        default: break
+        }
         super.sendEvent(event)
+        // A button can handle the whole click, also the release, inside the call above.
+        if event.type == .keyDown || event.type == .leftMouseUp || (event.type == .leftMouseDown && NSEvent.pressedMouseButtons & 1 == 0) { input.released() }
     }
 }
 
@@ -189,6 +214,7 @@ final class QuestionDesk: ObservableObject {
     private let book: QuestionBook
     private var panel: QuestionPanel?
     private var seen: Set<String> = []
+    private var rang = Date.distantPast
     var changed: ((Int) -> Void)?
 
     init(_ book: QuestionBook) { self.book = book }
@@ -207,7 +233,11 @@ final class QuestionDesk: ObservableObject {
         changed?(questions.count)
         if questions.isEmpty { hide(); return }
         if questions.first?.id != before { problem = ""; input.shown() }
-        if new { show(); NSSound(named: "Ping")?.play() } else if panel?.isVisible == true { place() }
+        if new {
+            show()
+            // An agent that keeps asking can't keep ringing.
+            if Date().timeIntervalSince(rang) > 10 { rang = Date(); NSSound(named: "Ping")?.play() }
+        } else if panel?.isVisible == true { place() }
     }
 
     func show() {
@@ -231,7 +261,7 @@ final class QuestionDesk: ObservableObject {
     private func place() {
         DispatchQueue.main.async { [self] in
             guard let panel, let screen = (panel.isVisible ? panel.screen : nil) ?? NSScreen.main else { return }
-            panel.setContentSize(panel.contentViewController?.view.fittingSize ?? panel.frame.size)
+            panel.setContentSize(panel.contentView?.fittingSize ?? panel.frame.size)
             panel.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.maxX - panel.frame.width - 16, y: screen.visibleFrame.maxY - 16))
         }
     }

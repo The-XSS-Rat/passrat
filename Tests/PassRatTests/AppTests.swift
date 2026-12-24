@@ -292,7 +292,11 @@ final class AppTests: XCTestCase {
         desk.input.pressed(byProcess: 123); desk.answer(first, "Red"); XCTAssertEqual(state(first.id), "waiting"); XCTAssertFalse(desk.problem.isEmpty)
         desk.input.pressed(byProcess: nil); desk.answer(first, "Red"); XCTAssertEqual(state(first.id), "waiting")
         desk.input.shown(); desk.input.pressed(byProcess: 0); desk.answer(first, "Red"); XCTAssertEqual(state(first.id), "waiting")
-        time += 1; desk.input.pressed(byProcess: 0); desk.answer(first, "Blue")
+        time += 1
+        // A real click somewhere else in the panel doesn't open the door for a program.
+        desk.input.pressed(byProcess: 0); desk.input.released(); time += 0.4; desk.answer(first, "Red"); XCTAssertEqual(state(first.id), "waiting")
+        desk.input.pressed(byProcess: 0); desk.input.cancel(); desk.answer(first, "Red"); XCTAssertEqual(state(first.id), "waiting")
+        desk.input.pressed(byProcess: 0); desk.input.released(); time += 0.1; desk.answer(first, "Blue")
         XCTAssertEqual(service.handle(Request(action: "answer", id: first.id)).message, "The person answered in PassRat: Blue")
         XCTAssertFalse(desk.input.use()); XCTAssertFalse(book.answer(first.id, "Red"))
 
@@ -313,6 +317,13 @@ final class AppTests: XCTestCase {
         XCTAssertFalse(String(decoding: file, as: UTF8.self).contains("made-up-answer"))
         let after = QuestionBook(directory: dir)
         XCTAssertEqual(after.all.map(\.id), [ids[1]]); XCTAssertEqual(after.state(ids[1]), .open); XCTAssertEqual(after.state(ids[0]), .gone)
+        // What another program put in the file: too long, or from the future so that it never ends.
+        func put(_ text: String, _ at: Date) throws {
+            try JSONEncoder().encode([Question(id: "x", agent: "Claude", topic: "t", text: text, options: ["a", "b"], at: at)]).write(to: dir.appendingPathComponent("questions.json"))
+        }
+        try put("Fine?", Date()); XCTAssertEqual(QuestionBook(directory: dir).all.count, 1)
+        try put(String(repeating: "x", count: 501), Date()); XCTAssertEqual(QuestionBook(directory: dir).all, [])
+        try put("Fine?", Date().addingTimeInterval(60)); XCTAssertEqual(QuestionBook(directory: dir).all, [])
         // Gone an hour after it was first read.
         time += 7200; XCTAssertEqual(book.state(ids[0]), .answered("made-up-answer"))
         time += 3599; XCTAssertEqual(book.state(ids[0]), .answered("made-up-answer"))
