@@ -78,6 +78,13 @@ final class PhoneAnswerTests: XCTestCase {
         XCTAssertEqual(try phones.answers(to: [question], store: bucket), [PhoneAnswer(question: question.id, option: "Yes", phone: "My iPhone")], "the first one counts, and only for a question that was given")
         XCTAssertEqual(Set(bucket.names()), [one.questionsFile, two.questionsFile, one.answerFile("other")]); XCTAssertTrue(try phones.answers(to: [question], store: bucket).isEmpty)
 
+        // Someone with the shared key, but not the passkey, can encrypt an answer. It never counts, also not as the first one, and leaves no key.
+        for passkey in [two.passkey, nil] {
+            var phone = two; phone.passkey = passkey
+            let fresh = try self.phones([phone]); bucket.files[phone.answerFile(question.id)] = try reply(phone, by: P256.Signing.PrivateKey())
+            XCTAssertTrue(try fresh.answers(to: [question], store: bucket).isEmpty); XCTAssertEqual(fresh.all, [phone]); XCTAssertNil(bucket.files[phone.answerFile(question.id)])
+        }
+
         // A removed phone can't answer any more, with or without the bucket.
         try phones.remove(id: "one"); XCTAssertTrue(try phones.answers(to: [other], store: bucket).isEmpty)
         try phones.publish([], store: bucket); XCTAssertNil(bucket.files[two.questionsFile])

@@ -182,6 +182,7 @@ PassRat can send your phone an alert when it needs you on the Mac: Claude has a 
 - Open **PassRat Alerts** to read Claude's questions and tap an answer. Each answer needs Face ID, your fingerprint or the phone's passcode. Your own words you can only type on the Mac. A phone added without **Set Up Answering** can read the questions but not answer.
 - The Mac and the phone encrypt questions and answers for each other, with a key made when you add the phone. The Mac only takes an answer signed for exactly that question and option, with the passkey the phone was added with.
 - An answer from the phone is text for Claude, like one from the Mac. Access, secrets and devices can't be approved on the phone.
+- What remains: a program on this Mac that changes PassRat's own files could still pretend to be your phone. So Claude should never take an answer as approval for something that needs one.
 - The Mac has to be awake with PassRat open. It encrypts the alert for your phone and sends it straight to Apple, Google or Mozilla. They see that an alert was sent and when, not what it says. The Worker serves the page and passes on encrypted files: one while you add the phone, and the questions and answers. It can read none of them.
 
 ## The Cloudflare Workers

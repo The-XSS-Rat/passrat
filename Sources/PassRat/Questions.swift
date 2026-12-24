@@ -157,7 +157,7 @@ extension Service {
         let text: String
         switch bell?.wait(.attention, atMost: 45, while: waiting) ?? .off {
         case .seen: return handleQuestion(Request(action: "answer", id: id), agent)
-        case .reached: text = "The person's phone got an alert that Claude needs them. It doesn't show your message: that is on the screen of their Mac."
+        case .reached: text = "The person's phone got an alert that Claude needs them. The alert doesn't show your message: they read it on the PassRat page on their phone, or on the screen of their Mac. They can only confirm it with OK on the Mac."
         case .later:
             bell?.watch(.attention, while: waiting)
             text = "Your message is on the screen of the person's Mac. Their phone wasn't alerted yet, because someone is using the Mac or the phone just got an alert. PassRat alerts it later if the message is still open when nobody uses the Mac."

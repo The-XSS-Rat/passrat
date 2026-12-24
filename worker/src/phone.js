@@ -153,13 +153,13 @@ async function answer(question, option, challenge) {
 
 // Safari ends the subscription of a page that gets a push and shows nothing, so there is always an alert.
 const worker = `
-const words = { question: "Claude has a question for you. Tap to answer.", access: "An agent asks for access.", device: "A device is waiting to join.", attention: "Claude needs you.", hello: "Alerts from your Mac work." };
+const words = { question: "Claude has a question for you. Tap to answer.", access: "An agent asks for access.", device: "A device is waiting to join.", attention: "Claude needs you. Tap to read, or open PassRat on your Mac.", hello: "Alerts from your Mac work." };
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener("push", (event) => {
   let kind; try { kind = event.data.json().kind; } catch {}
   const known = Object.hasOwn(words, kind) ? kind : "attention";
-  event.waitUntil(self.registration.showNotification("PassRat", { body: words[known] + (known === "hello" || known === "question" ? "" : " Open PassRat on your Mac."), icon: "/phone/icon.png", tag: known, renotify: true }));
+  event.waitUntil(self.registration.showNotification("PassRat", { body: words[known] + (["hello", "question", "attention"].includes(known) ? "" : " Open PassRat on your Mac."), icon: "/phone/icon.png", tag: known, renotify: true }));
 });
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
