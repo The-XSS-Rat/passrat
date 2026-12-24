@@ -247,6 +247,35 @@ final class AppTests: XCTestCase {
         phones = false; XCTAssertEqual(bell.wait(.device) { true }, .off)
     }
 
+    func testPhonesShowTheOpenQuestions() throws {
+        final class Bucket: SyncStore {
+            var files: [String: Data] = [:], writes = 0, online = true
+            func check() throws { if !online { throw PhoneProblem.unreachable } }
+            func names() throws -> [String] { try check(); return Array(files.keys) }
+            func read(_ name: String) throws -> Data? { try check(); return files[name] }
+            func write(_ name: String, _ data: Data) throws { try check(); files[name] = data; writes += 1 }
+            func delete(_ name: String) throws { try check(); files[name] = nil }
+            func has(_ name: String) throws -> Bool { try check(); return files[name] != nil }
+        }
+        final class Line: PushLine { func send(_ request: URLRequest) -> Int? { 201 } }
+        let bucket = Bucket(), phones = try Phones(directory: dir, line: Line()), shown = PhoneQuestions(phones, service.questions, service.log) { bucket }
+        _ = service.handle(Request(action: "ask", name: "Which?", names: ["a", "b"], reason: "t"))
+        XCTAssertFalse(shown.look()); XCTAssertEqual(bucket.writes, 0, "nothing leaves the Mac without a phone")
+
+        let invite = try phones.invite(name: "My iPhone", host: "a.workers.dev", store: bucket)
+        let answer = ["endpoint": "https://web.push.apple.com/x", "publicKey": P256.KeyAgreement.PrivateKey().publicKey.x963Representation.base64EncodedString(), "auth": Data(count: 16).base64EncodedString(), "key": Data(count: 32).base64EncodedString()]
+        bucket.files["phone-\(invite.id).bin"] = try AES.GCM.seal(JSONEncoder().encode(answer), using: invite.derive("passrat-phone-pair-v1"), authenticating: Data("passrat-phone-v1 \(invite.id)".utf8)).combined!
+        try phones.approve(number: XCTUnwrap(phones.look(store: bucket)).number, store: bucket)
+        bucket.writes = 0
+        XCTAssertTrue(shown.look()); XCTAssertTrue(shown.look()); XCTAssertEqual(bucket.writes, 1, "only after a change")
+        // An answer nobody signed changes nothing.
+        let name = try XCTUnwrap(bucket.files.keys.first { $0.hasPrefix("ask-") }), id = try XCTUnwrap(service.questions.all.first).id, reply = name.replacingOccurrences(of: "ask-", with: "reply-").replacingOccurrences(of: ".bin", with: "-\(id).bin")
+        bucket.files[reply] = Data(count: 300); XCTAssertTrue(shown.look()); XCTAssertNil(bucket.files[reply]); XCTAssertTrue(service.questions.isOpen(id))
+        // Closed on the Mac while there was no connection: it keeps trying.
+        service.questions.answer(id, "a"); bucket.online = false; XCTAssertTrue(shown.look())
+        bucket.online = true; XCTAssertFalse(shown.look()); XCTAssertEqual(bucket.writes, 2)
+    }
+
     func testTellsThePersonAndSaysIfThePhoneWasReached() throws {
         func tell(_ text: String = "Please approve the release.") -> Reply { service.handle(Request(action: "notify", name: text, names: ["a", "b"], reason: "Release")) }
         XCTAssertTrue(tell().message.contains("No phone gets alerts")); XCTAssertFalse(tell("").ok)

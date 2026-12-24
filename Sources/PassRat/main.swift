@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private lazy var setup = SetupModel(installer)
     private var windows: [String: NSWindow] = [:]
     private var desk: QuestionDesk!
+    private var phoneQuestions: PhoneQuestions?
     private let questionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private lazy var updater = Updater(app: Bundle.main.bundleURL)
     private let lockItem = NSMenuItem(title: "Lock Now", action: nil, keyEquivalent: "")
@@ -58,6 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let phones = try? Phones(directory: Socket.folder) {
             sharing.phones = PhoneModel(phones) { [sharing] in try sharing!.placeForPhones() }
             service.bell = PhoneBell(phones)
+            phoneQuestions = PhoneQuestions(phones, service.questions, service.log) { [sharing] in try sharing!.placeForPhones().store }
+            sharing.phones?.changed = { [weak self] in self?.phoneQuestions?.changed() }
         }
         service.questions.added = { [weak service] question in
             guard !question.isNote else { return } // `told` alerts about those
@@ -95,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         service.askPasskey = { [weak self] in self?.askPasskey($0) ?? .cancel }
         service.askToRun = { [weak self] ask in self?.askToRun(ask) ?? .deny }
         desk = QuestionDesk(service.questions)
-        service.questions.changed = { [weak self] in DispatchQueue.main.async { self?.desk.reload() } }
+        service.questions.changed = { [weak self] in DispatchQueue.main.async { self?.desk.reload() }; self?.phoneQuestions?.changed() }
         model = AppModel(service)
         model.addLogin = { [weak self] in self?.addLogin() }
         model.addSecret = { [weak self] in self?.secretEntry($0, $1, $2, nil) }
@@ -165,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.questionItem.isHidden = count == 0
         }
         desk.reload() // still open from before an update
+        phoneQuestions?.changed()
 
         service.vault.changed = { [weak self] in
             DispatchQueue.main.async { NotificationCenter.default.post(name: .vaultChanged, object: nil) }

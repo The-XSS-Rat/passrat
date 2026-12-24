@@ -134,7 +134,7 @@ public final class Phones {
     public func remove(id: String, store: SyncStore? = nil) throws {
         let gone = all.filter { $0.id == id }
         try change { $0.phones.removeAll { $0.id == id } }
-        for phone in gone { try store?.delete(phone.questionsFile) }
+        for phone in gone { try? store?.delete(phone.questionsFile) }
     }
 
     /// The first key a phone signs with stays its key. False when it already has another one, or the phone is gone.

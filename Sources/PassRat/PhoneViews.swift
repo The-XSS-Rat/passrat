@@ -56,7 +56,8 @@ final class PhoneBell {
 
 /// The phones that get alerts, as the windows see them.
 final class PhoneModel: ObservableObject {
-    @Published private(set) var all: [Phone] = []
+    @Published private(set) var all: [Phone] = [] { didSet { if all.map(\.id) != oldValue.map(\.id) { changed?() } } }
+    var changed: (() -> Void)?
     /// The address in the QR code, while one waits for a phone.
     @Published private(set) var code: String?
     /// Shown here and on the phone.
@@ -116,7 +117,7 @@ final class PhoneModel: ObservableObject {
     }
     private func end() { code = nil; number = nil }
 
-    func remove(_ phone: Phone) { run { [self] in try phones.remove(id: phone.id); return { self.note = "\(phone.name) gets no more alerts from this Mac." } } }
+    func remove(_ phone: Phone) { run { [self] in try phones.remove(id: phone.id, store: try? place().store); return { self.note = "\(phone.name) gets no more alerts from this Mac." } } }
 
     func test() {
         run { [self] in
@@ -187,7 +188,7 @@ struct AddPhoneView: View {
             } else {
                 Text("Alerts on a phone").font(.headline)
                 TextField("Name", text: $name, prompt: Text("My iPhone"))
-                words("An alert only says that something waits for you on this Mac, never a question, name or password. It works while this Mac is awake and PassRat is open. PassRat sends nothing while you use the Mac.").foregroundStyle(.secondary)
+                words("An alert only says that something waits for you, never a question, name or password. You can answer Claude's questions on the phone, after Face ID or your fingerprint. Everything else stays on this Mac. It works while this Mac is awake and PassRat is open. PassRat sends nothing while you use the Mac.").foregroundStyle(.secondary)
             }
             if !model.note.isEmpty { words(model.note).foregroundStyle(.red) }
             HStack {
