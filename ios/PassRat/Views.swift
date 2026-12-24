@@ -37,6 +37,7 @@ struct Problem: View {
 struct JoinView: View {
     @ObservedObject var model: PhoneModel
     @State private var serial = ""
+    @State private var scanning = false
 
     var body: some View {
         Form {
@@ -44,8 +45,11 @@ struct JoinView: View {
             Section {
                 Text("1. On your Mac, open PassRat, then Devices, and make a serial key for this iPhone.")
                 Text("2. Choose what this iPhone may use.")
-                Text("3. Copy the serial key on your Mac and paste it below.")
+                Text("3. Scan the QR code your Mac shows next to the key, or paste the key below.")
             } footer: { Text("A serial key works once. This iPhone gets only what you chose.") }
+            Section {
+                Button { scanning = true } label: { Label("Scan QR Code", systemImage: "qrcode.viewfinder") }.disabled(model.busy)
+            }
             Section("Serial key") {
                 TextField("PR1-…", text: $serial, axis: .vertical).font(.body.monospaced()).lineLimit(2...6)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.oneTimeCode)
@@ -58,6 +62,7 @@ struct JoinView: View {
                     .disabled(serial.isEmpty || model.busy)
             }
         }
+        .sheet(isPresented: $scanning) { ScannerView { serial = $0; model.join($0) } }
         .navigationTitle("PassRat")
     }
 }

@@ -63,7 +63,7 @@ The first sync joins both vaults and keeps every login. If the two Macs hold dif
 
 ## iPhone
 
-`ios/` has PassRat for iPhone, version 0.2.0. The phone joins with a serial key made on the Mac and gets only the logins and projects you choose. It copies or shows them after Face ID. It can't add, change or delete anything, and doesn't show files.
+`ios/` has PassRat for iPhone, version 0.3.0. The phone joins with a serial key made on the Mac and gets only the logins and projects you choose. It copies or shows them after Face ID. It can't add, change or delete anything, and doesn't show files.
 
 Install it from Xcode on the Mac. A free Apple account is enough:
 
@@ -72,7 +72,7 @@ Install it from Xcode on the Mac. A free Apple account is enough:
 3. Open `ios/PassRat.xcodeproj` and choose your iPhone at the top. Click PassRat in the list on the left, then **Signing & Capabilities**, and choose your own name with "(Personal Team)" as the team.
 4. Click **Run**. If the iPhone asks for it, turn on **Developer Mode** in Settings > Privacy & Security and restart it. If it doesn't trust the app yet, allow your account in Settings > General > VPN & Device Management.
 5. In PassRat on the Mac, open **Devices** and click **New Serial Key…**. Choose what the iPhone may use.
-6. Paste the serial key in PassRat on the iPhone and tap **Join**. Click **Allow…** on the Mac when both show the same number.
+6. In PassRat on the iPhone, tap **Scan QR Code** and point it at the code next to the serial key on the Mac. Or paste the serial key and tap **Join**. Click **Allow…** on the Mac when both show the same number.
 
 - With a free account the app stops opening after 7 days. Connect the iPhone and click **Run** again. What was on it stays, so don't delete the app first. AutoFill in Safari and other apps isn't allowed with a free account.
 - It fetches changes while the app is open. PassRat on the Mac has to be open to send them.
