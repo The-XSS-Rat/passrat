@@ -82,6 +82,8 @@ An agent sees the names of secrets, never values. To use them it asks PassRat to
 
 PassRat runs the command itself, with the secrets as environment variables, and takes the values out of the output, also in base64, hex, JSON and web address form. **This stops accidents, not a harmful command.** A command you allow can save a value, change its shape or send it somewhere, and a script file can change after you allowed it. Other programs you run can read the environment of a running command. So read the command, and give agents keys with few rights.
 
+An agent can also bring in secrets that are already in files on this Mac. It tells PassRat the file and the name in it, not the value. PassRat reads the file, shows you the list, and saves after Touch ID. It never replaces a secret. The files stay as they are, so delete the values there yourself if nothing uses them. An agent that can read your files could still open them itself.
+
 ## Import from Keysquid
 
 Under **Import**, choose the files or drop them on the page. PassRat shows the names first and saves only when you click **Import**.

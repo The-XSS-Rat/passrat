@@ -57,6 +57,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.model.link = ask
             self.open(.agents)
         }
+        service.showImport = { [weak self] ask in
+            guard let self else { return false }
+            return self.show("import", "PassRat", secret: true, ImportAskView(ask: ask, vault: self.service.vault, log: self.service.log, close: self.closer("import")))
+        }
         service.askToRun = { [weak self] ask in self?.askToRun(ask) ?? .deny }
         model = AppModel(service)
         model.addLogin = { [weak self] in self?.addLogin() }

@@ -122,6 +122,9 @@ final class AppTests: XCTestCase {
         try draw("Files", ProjectView(model: model, project: project, edit: {}, showFiles: true), NSSize(width: 700, height: 400))
         let picks = Pick.names(Array(model.logins.prefix(1)), taken: [])
         try draw("Pick", PickView(model: model, project: project, environment: "dev", close: {}, picked: picks))
+        let found = [("DISCORD_WEBHOOK", "~/notes/webhooks.md, DISCORD_WEBHOOK", "x" as String?), ("OPENPROJECT_KEY", "~/.config/openproject/config.json, apiKey", "y"), ("JENKINS_TOKEN", "~/.jenkins.xml, after “<token>”", nil)]
+            .enumerated().map { ImportAsk.Item(id: $0.offset, name: $0.element.0, place: $0.element.1, value: $0.element.2) }
+        try draw("ImportAsk", ImportAskView(ask: ImportAsk(agent: "Claude", project: project, environment: "dev", items: found), vault: service.vault, log: service.log, close: {}))
         try draw("SendOnce", SendOnceView(model: share, vault: service.vault, source: .typed, close: {}))
         try draw("NewSerial", NewSerialView(model: share, app: model, close: {}))
         try draw("Backup", BackupView(vault: service.vault, restoring: false, close: {}))
@@ -208,5 +211,32 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(service.book.links.count, 1); XCTAssertTrue(list("chan_1").contains("linked to:\n- Backend"))
         try service.book.unlink(id: "chan_1")
         XCTAssertFalse(list("chan_1").contains("linked"))
+    }
+
+    func testAgentImportsWithoutSeeingValues() throws {
+        var asks: [ImportAsk] = []
+        service.showImport = { asks.append($0); return true }
+        try Data("NEW=made-up-new\nOTHER=made-up-other\n".utf8).write(to: dir.appendingPathComponent("a.env"))
+        func ask(_ pointers: [Pointer], _ environment: String = "dev") -> Reply {
+            var reply: Reply?
+            let done = expectation(description: "answered")
+            DispatchQueue.global().async { [service, dir] in reply = service!.handle(Request(action: "import", project: "Backend", environment: environment, folder: dir!.path, pointers: pointers)); done.fulfill() }
+            wait(for: [done], timeout: 5)
+            return reply!
+        }
+        let new = Pointer(name: "NEW", file: "a.env", key: "NEW")
+        XCTAssertFalse(ask([new]).ok); XCTAssertEqual(asks.count, 0)
+        try service.book.setGrant(agent: Agent.claude, project: project.id, environments: ["dev"])
+        for bad in [[], [new, new], [Pointer(name: "API_KEY", file: "a.env", key: "NEW")], [Pointer(name: "1 x", file: "a.env")], [new, Pointer(name: "B", file: "a.env", key: "NOPE")]] {
+            let reply = ask(bad)
+            XCTAssertFalse(reply.ok); XCTAssertFalse(reply.message.contains("made-up"))
+        }
+        XCTAssertFalse(ask([new], "prod").ok); XCTAssertEqual(asks.count, 0)
+
+        // A right and a wrong guess about a value get the same answer, and nothing is saved before the person approves.
+        let right = ask([new, Pointer(name: "PART", file: "a.env", key: "OTHER", after: "made-")]), wrong = ask([new, Pointer(name: "PART", file: "a.env", key: "OTHER", after: "nope-")])
+        XCTAssertTrue(right.ok); XCTAssertEqual(right.message, wrong.message); XCTAssertFalse(right.message.contains("made-up"))
+        XCTAssertEqual(asks.map { $0.items.map(\.value) }, [["made-up-new", "up-other"], ["made-up-new", nil]])
+        XCTAssertFalse(service.vault.secrets(project: project.id).contains { $0.name == "NEW" })
     }
 }

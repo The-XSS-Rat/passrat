@@ -12,6 +12,7 @@ struct Request: Codable {
     var command: [String]?; var folder: String?; var path: String?; var seconds: Int?; var reason: String?
     /// The id of the project in the Claude app that the agent says it works in.
     var claude: String?
+    var pointers: [Pointer]?
 }
 /// `message` is written for Claude. `code` is for the Chrome extension, which has its own wording for the person.
 struct Reply: Codable { var ok: Bool; var message: String; var logins: [Login]?; var code: String? }
@@ -22,6 +23,7 @@ final class Service {
     var showSecretBox: ((_ project: Project, _ environment: String, _ name: String, _ agent: String) -> Bool)?
     var showAccess: ((AccessAsk) -> Void)?
     var showLink: ((LinkAsk) -> Void)?
+    var showImport: ((ImportAsk) -> Bool)?
     /// Shows a command for approval and waits for the answer.
     var askToRun: ((RunAsk) -> RunAnswer)?
     let book: AgentBook

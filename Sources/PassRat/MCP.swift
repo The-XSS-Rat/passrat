@@ -1,4 +1,5 @@
 import Foundation
+import PassRatCore
 
 /// The connection Claude talks to: `PassRat mcp`, one JSON message per line.
 /// It never has the vault key. It only passes requests to the running app.
@@ -13,7 +14,9 @@ enum MCP {
     PassRat also holds API keys and other secrets, per project and environment. You see their names, never their values. To use \
     them, call run_command: PassRat runs the command with the secrets as environment variables, after the person approves it, and \
     takes the values out of the output. Never write a command that prints, saves, encodes or sends a secret somewhere other than \
-    the service it is for. If a secret is missing, call request_secret and the person types it in PassRat. If you may not use a \
+    the service it is for. If a secret is missing, call request_secret and the person types it in PassRat. If it is \
+    already in a file on this Mac, call import_secrets with the place instead: PassRat reads the value itself. Find the place without \
+    printing the value, for example by listing only the names in the file. If you may not use a \
     project, call request_access. Never ask for a secret in chat.
 
     If you work in a project of the Claude app, your instructions give its id, such as chan_... Pass it to list_projects as \
@@ -44,6 +47,17 @@ enum MCP {
              ["project", "environment", "command", "secrets"], readOnly: false, destructive: true),
         tool("request_secret", "Open a secret entry box on the person's Mac so they can add or replace a secret. Never put a value in these fields.",
              place.merging(["name": "Name of the secret, such as STRIPE_API_KEY"]) { $1 }, ["project", "environment", "name"], readOnly: false),
+        ["name": "import_secrets", "description": "Bring secrets that are already in files on the person's Mac into a project. Say where each one is, never its value. PassRat reads the files itself, shows the person the list and saves after they approve. It never replaces a secret and doesn't change the files. Don't open or print the values to find them.",
+         "annotations": ["readOnlyHint": false, "destructiveHint": false],
+         "inputSchema": ["type": "object", "required": ["project", "environment", "secrets"], "additionalProperties": false, "properties": [
+            "project": ["type": "string", "description": place["project"]!], "environment": ["type": "string", "description": place["environment"]!],
+            "secrets": ["type": "array", "minItems": 1, "maxItems": 50, "items": ["type": "object", "required": ["name", "file"], "additionalProperties": false, "properties": [
+                "name": ["type": "string", "description": "Name it gets in PassRat, such as STRIPE_API_KEY"],
+                "file": ["type": "string", "description": "Path of a text file: full, from ~/, or from the current folder"],
+                "key": ["type": "string", "description": "Name in the file. For lines such as NAME=value or NAME: value, the NAME. For JSON, a path such as servers.0.token. Leave out when the whole file is the value"],
+                "after": ["type": "string", "description": "Only if other text comes first: the text right before the value, such as Bearer. The value ends at a space, a quote or <"],
+            ] as [String: Any]] as [String: Any]] as [String: Any],
+         ] as [String: Any]] as [String: Any]],
         tool("request_access", "Ask the person for access to a project. They decide in PassRat.", place.merging(["reason": "What you need it for, in one sentence"]) { $1 }, ["project", "environment"], readOnly: false),
     ]
 
@@ -55,7 +69,7 @@ enum MCP {
             switch method {
             case "initialize":
                 answer(id, ["protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18", "capabilities": ["tools": [String: Any]()],
-                            "serverInfo": ["name": "passrat", "version": "0.9.0"], "instructions": instructions])
+                            "serverInfo": ["name": "passrat", "version": "0.10.0"], "instructions": instructions])
             case "ping": answer(id, [:])
             case "tools/list": answer(id, ["tools": tools])
             case "tools/call":
@@ -78,6 +92,11 @@ enum MCP {
             return send(Request(action: "run", project: text("project"), environment: text("environment"), names: args["secrets"] as? [String], command: args["command"] as? [String],
                                 folder: text("folder") ?? FileManager.default.currentDirectoryPath, path: ProcessInfo.processInfo.environment["PATH"], seconds: args["seconds"] as? Int))
         case "request_secret": return send(Request(action: "secret", project: text("project"), environment: text("environment"), name: text("name")))
+        case "import_secrets":
+            let pointers = (args["secrets"] as? [[String: Any]] ?? []).map { item in
+                Pointer(name: item["name"] as? String ?? "", file: item["file"] as? String ?? "", key: item["key"] as? String, after: item["after"] as? String)
+            }
+            return send(Request(action: "import", project: text("project"), environment: text("environment"), folder: FileManager.default.currentDirectoryPath, pointers: pointers))
         case "request_access": return send(Request(action: "access", project: text("project"), environment: text("environment"), reason: text("reason")))
         case "list_logins": return send(Request(action: "list"))
         case "add_login": return send(Request(action: "add", site: text("site"), username: text("username"), name: text("name")))

@@ -71,7 +71,7 @@ extension Service {
             DispatchQueue.main.async { self.showAccess?(ask) }
             // The same answer whether the project exists or not.
             return Reply(ok: true, message: "PassRat shows the request to the person. If they allow it, the project appears in list_projects.")
-        case "secrets", "secret", "run": break
+        case "secrets", "secret", "run", "import": break
         default: return Reply(ok: false, message: "Unknown request.")
         }
         guard let project = granted(request, agent), let environment = request.environment else {
@@ -87,12 +87,13 @@ extension Service {
             let shown = DispatchQueue.main.sync { showSecretBox?(project, environment, name, agent.name) ?? false }
             return shown ? Reply(ok: true, message: "The entry box for \(name) is open on the person's Mac. Call list_secrets later to see whether it was saved.")
                 : Reply(ok: false, message: "An entry box is already open. The person needs to finish or close it first.")
+        case "import": return importSecrets(request, agent, project, environment)
         default: return run(request, agent, project, environment)
         }
     }
 
     /// An agent's own words, made safe to show.
-    private func clean(_ text: String?, _ most: Int) -> String { String((text ?? "").prefix(most)).unicodeScalars.filter { Vault.isPlain($0) }.map(String.init).joined() }
+    func clean(_ text: String?, _ most: Int) -> String { String((text ?? "").prefix(most)).unicodeScalars.filter { Vault.isPlain($0) }.map(String.init).joined() }
 
     private func granted(_ request: Request, _ agent: Agent) -> Project? {
         guard let name = request.project?.lowercased(), let environment = request.environment else { return nil }

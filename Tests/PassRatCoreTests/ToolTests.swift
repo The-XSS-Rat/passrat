@@ -125,4 +125,37 @@ final class ToolTests: XCTestCase {
         XCTAssertThrowsError(try R2Store(place: R2Place(endpoint: place.endpoint, bucket: "other"), key: R2Key(id: "test-id", secret: "test-secret")).check()) { XCTAssertEqual($0 as? StoreProblem, .noBucket) }
         XCTAssertThrowsError(try R2Store(place: R2Place(endpoint: URL(string: "http://127.0.0.1:1")!, bucket: "passrat"), key: R2Key(id: "a", secret: "b")).check()) { XCTAssertEqual($0 as? StoreProblem, .unreachable) }
     }
+
+    // MARK: Secrets in files
+
+    func testPointers() throws {
+        func find(_ text: String, _ key: String?, after: String? = nil) throws -> String? { try Pointer(name: "X", file: "", key: key, after: after).find(in: text) }
+        let lines = "# notes\nHOOK_A=https://x.example/a?b=c\nexport B='two words'\n- C: \"q\\\"q\"\ntoken = \"t\",\nD: plain # why\nE=1\nE=2\nF=\"open\nG=\n"
+        for (key, value) in [("HOOK_A", "https://x.example/a?b=c"), ("B", "two words"), ("C", "q\"q"), ("token", "t"), ("D", "plain")] { XCTAssertEqual(try find(lines, key), value, key) }
+        for (key, problem) in [("HOOK", Pointer.Problem.noKey), ("https", .noKey), ("E", .twice), ("F", .notOneValue), ("G", .notOneValue)] {
+            XCTAssertThrowsError(try find(lines, key), key) { XCTAssertEqual($0 as? Pointer.Problem, problem, key) }
+        }
+        let json = #"{"servers":{"a.b":{"args":["-e","TOKEN=made-up"],"headers":{"Authorization":"Bearer made-up-2"}}},"n":5}"#
+        XCTAssertEqual(try find(json, "servers.a.b.args.1", after: "TOKEN="), "made-up")
+        XCTAssertEqual(try find(json, "servers.a.b.headers.Authorization", after: "Bearer "), "made-up-2"); XCTAssertEqual(try find(json, "n"), "5")
+        XCTAssertThrowsError(try find(json, "servers")) { XCTAssertEqual($0 as? Pointer.Problem, .notOneValue) }
+        XCTAssertThrowsError(try find(json, "servers.a.b.args.9")) { XCTAssertEqual($0 as? Pointer.Problem, .noKey) }
+        XCTAssertEqual(try find("<token>made-up</token>", nil, after: "<token>"), "made-up"); XCTAssertEqual(try find(" made-up\n", nil), "made-up")
+        // A wrong guess after a key says nothing.
+        XCTAssertNil(try find("A=secret", "A", after: "sec-")); XCTAssertNil(try find(" \n", nil))
+    }
+
+    func testPointersOnlyReadNormalFiles() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("A=made-up\n".utf8).write(to: dir.appendingPathComponent("some.env"))
+        XCTAssertEqual(try Pointer(name: "A", file: "some.env", key: "A").read(folder: dir.path), "made-up")
+        XCTAssertEqual(try Pointer(name: "A", file: dir.appendingPathComponent("some.env").path, key: "A").read(folder: "/"), "made-up")
+        try Data([0xff, 0xfe, 0]).write(to: dir.appendingPathComponent("bin")); try Data(count: 1_000_001).write(to: dir.appendingPathComponent("big"))
+        XCTAssertEqual(mkfifo(dir.appendingPathComponent("pipe").path, 0o600), 0)
+        try FileManager.default.createSymbolicLink(atPath: dir.appendingPathComponent("link").path, withDestinationPath: NSHomeDirectory() + "/Library/Application Support/PassRat/vault.json")
+        for (file, problem) in [("nope", Pointer.Problem.noFile), (".", .noFile), ("pipe", .noFile), ("/dev/zero", .noFile), ("bin", .notText), ("big", .tooLarge), ("link", .offLimits),
+                                ("~/Library/Application Support/PassRat Release/signing-key.bin", .offLimits)] {
+            XCTAssertThrowsError(try Pointer(name: "A", file: file).read(folder: dir.path), file) { XCTAssertEqual($0 as? Pointer.Problem, problem, file) }
+        }
+    }
 }
