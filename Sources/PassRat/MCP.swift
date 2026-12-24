@@ -65,7 +65,7 @@ enum MCP {
         tool("request_access", "Ask the person for access to a project. They decide in PassRat.", place.merging(["reason": "What you need it for, in one sentence"]) { $1 }, ["project", "environment"], readOnly: false),
         tool("ask_person", "Show the person a question on top of their other windows on this Mac. They click an option or type an answer. Returns at once with a question id and a command that waits for the answer.",
              ["question": "The question, at most 500 characters. It must make sense by itself", "thread": "Title of the thread or task you work in, so they know who asks",
-              "link": "Address that opens this thread or session in Claude, starting with claude://claude.ai/ or https://claude.ai/, if you know it"],
+              "link": "Address of this thread or session, if you know it: claude://claude.ai/epitaxy/local_..., https://claude.ai/code/session_..., https://claude.ai/code/project/chan_...?thread=cmsg_... or https://claude.ai/chat/..."],
              lists: ["options": "2 to 5 short answers to click, the one you recommend first"], ["question", "thread", "options"], readOnly: false),
         tool("check_answer", "See whether the person answered a question from ask_person.", ["question_id": "id from ask_person"], ["question_id"], readOnly: true),
         tool("withdraw_question", "Take a question from ask_person off the screen, such as when the person answered in the chat.", ["question_id": "id from ask_person"], ["question_id"], readOnly: false),

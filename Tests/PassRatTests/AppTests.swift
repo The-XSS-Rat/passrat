@@ -115,7 +115,7 @@ final class AppTests: XCTestCase {
         let command = try Command(["sh", "-c", "curl -H \"Authorization: Bearer $API_KEY\" https://api.example/v1/users"], folder: dir.path, path: "/bin")
         try draw("Run", RunView(ask: RunAsk(agent: "Claude", project: "Backend", environment: "dev", names: ["API_KEY"], command: command, seconds: 120)) { _ in })
         let questions = QuestionDesk(service.questions)
-        _ = service.handle(Request(action: "ask", site: "https://claude.ai/code/x", name: "The old course links are ready to go live. When should I switch them on?", names: ["After the 17:30 posts (recommended)", "Now", "Not today"], reason: "Send old course links to the new pages"))
+        _ = service.handle(Request(action: "ask", site: "https://claude.ai/code/session_1", name: "The old course links are ready to go live. When should I switch them on?", names: ["After the 17:30 posts (recommended)", "Now", "Not today"], reason: "Send old course links to the new pages"))
         _ = service.handle(Request(action: "ask", name: "Second?", names: ["Yes", "No"], reason: "Another thread"))
         questions.load()
         try draw("Question", QuestionView(desk: questions))
@@ -302,11 +302,14 @@ final class AppTests: XCTestCase {
 
         _ = ask("Second?"); let second = book.all[0].id; book.answer(second, nil); XCTAssertEqual(state(second), "dismissed")
         _ = ask("Third?"); let third = book.all[0].id; XCTAssertTrue(service.handle(Request(action: "withdraw", id: third)).ok); XCTAssertEqual(state(third), "gone")
-        for bad in ["https://claude.ai.evil.test/x", "https://evil.test/claude.ai", "http://claude.ai/x", "file:///Applications", "claude://evil/x", "https://a@claude.ai/", "https://claude.ai:8443/", "https://claude.ai/ x"] {
+        for bad in ["https://claude.ai.evil.test/x", "https://evil.test/claude.ai", "http://claude.ai/x", "file:///Applications", "claude://evil/x", "https://a@claude.ai/", "https://claude.ai:8443/", "https://claude.ai/ x", "https://claude.ai/settings", "https://claude.ai/oauth/authorize?x=1",
+                    "https://claude.ai/code/artifact/1", "claude://claude.ai/new?q=hi", "https://claude.ai/code/project/chan_1/../../settings", "https://claude.ai/chat/%2e%2e", "https://claude.ai/chat/1?q=hi", "https://claude.ai/chat/1#x",
+                    "https://claude.ai/code/project/chan_1?thread=cmsg_1&q=hi", "https://claude.ai/chat/1\n", "https://claude.ai/code/project/chan_1?q=cmsg_1", " https://claude.ai/chat/1"] {
             XCTAssertFalse(service.handle(Request(action: "ask", site: bad, name: "Bad link?", names: ["a", "b"], reason: "t")).ok, bad)
         }
         XCTAssertEqual(book.all, [])
-        let address = "claude://claude.ai/epitaxy/local_1"
+        for good in ["https://claude.ai/chat/1a-2b", "https://claude.ai/code/session_1a", "https://claude.ai/code/project/chan_1", "https://claude.ai/code/project/chan_1?thread=cmsg_1"] { XCTAssertEqual(Question.link(good)?.absoluteString, good) }
+        let address = "claude://claude.ai/epitaxy/local_1a-2b"
         XCTAssertTrue(service.handle(Request(action: "ask", site: address, name: "Good link?", names: ["a", "b"], reason: "t")).ok)
         XCTAssertEqual(book.all[0].link?.absoluteString, address); XCTAssertTrue(book.all[0].isShowable); _ = book.withdraw(book.all[0].id)
         for number in 1...10 { XCTAssertTrue(ask("Number \(number)?").ok) }

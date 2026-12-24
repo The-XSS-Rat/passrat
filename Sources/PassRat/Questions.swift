@@ -10,11 +10,13 @@ struct Question: Codable, Equatable, Identifiable {
     /// Opens the thread in Claude.
     var link: URL?
 
-    /// Only Claude's own addresses, because the agent makes the link and the person clicks it.
+    /// Only the address of a chat, session or project thread that exists, because the agent makes the link and the button
+    /// calls it a thread. No other page on claude.ai, such as an artifact, settings or a new chat with text in it.
     static func link(_ text: String) -> URL? {
-        guard text.count <= 500, text.unicodeScalars.allSatisfy({ $0.isASCII && $0.value > 32 }), let parts = URLComponents(string: text),
-              ["https", "claude"].contains(parts.scheme), parts.host == "claude.ai", parts.port == nil, parts.user == nil, parts.password == nil else { return nil }
-        return parts.url
+        let shapes = ["claude://claude\\.ai/epitaxy/local_[A-Za-z0-9-]{1,80}", "https://claude\\.ai/chat/[A-Za-z0-9-]{1,80}", "https://claude\\.ai/code/session_[A-Za-z0-9]{1,80}",
+                      "https://claude\\.ai/code/project/chan_[A-Za-z0-9]{1,80}(\\?thread=cmsg_[A-Za-z0-9]{1,80})?"]
+        guard text.range(of: "\\A(?:\(shapes.joined(separator: "|")))\\z", options: .regularExpression) != nil else { return nil }
+        return URL(string: text)
     }
 
     /// The person must see all of what they answer, so nothing too long is shown.
@@ -115,7 +117,7 @@ extension Service {
                 return Reply(ok: false, message: "Give 2 to 5 different options of at most 120 characters each. The person can always type another answer.")
             }
             let link = request.site.flatMap(Question.link)
-            guard request.site == nil || link != nil else { return Reply(ok: false, message: "The link must start with https://claude.ai/ or claude://claude.ai/. Leave it out if you don't know it.") }
+            guard request.site == nil || link != nil else { return Reply(ok: false, message: "That isn't the address of a thread, session or chat in Claude. Leave the link out if you don't know it.") }
             guard let question = questions.add(agent: agent.name, topic: topic, text: text, options: options, link: link) else {
                 return Reply(ok: false, message: "\(QuestionBook.most) questions are already open. Ask in the chat instead.")
             }
