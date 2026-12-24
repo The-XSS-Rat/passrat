@@ -117,6 +117,7 @@ PassRat runs the command itself, with the secrets as environment variables, and 
 An agent can ask you something with `ask_person`. The question comes up in the top right corner, above other windows, with a sound. Click an option or type an answer. **Later** puts it away, and **Show Question** in the PassRat menu brings it back. **Don't Answer** closes it, and the agent is told not to take that as a yes. **Open Thread** goes to the thread in Claude, if the agent gave its address. PassRat only accepts addresses of chats, sessions and project threads on claude.ai, not other pages there.
 
 - The agent runs `PassRat wait <id>` in the background. That ends when you answer, so the thread carries on by itself. `check_answer` and `withdraw_question` are there as well.
+- With `notify_person` an agent tells you something without a question. You click **OK** when you've read it. The agent hears whether [your phone](#alerts-on-your-phone) was reached, so it knows if it needs another way.
 - A question opens nothing in the vault and never asks for Touch ID. The answer goes to the agent as plain text, so never type a password there.
 - Only a click or key press made on this Mac counts. macOS marks events that a program makes, and PassRat refuses those, as well as presses through Accessibility. So you can't answer through screen sharing or VoiceOver: answer in Claude then.
 - It works for agents on this Mac, not for Claude in the cloud. Claude's own permission prompts stay in Claude, and Claude may not count an answer from here as approval for a step it has blocked.
@@ -170,11 +171,13 @@ On a Mac, shared items work like its own: filling, Chrome and agents. That Mac's
 
 PassRat can send your phone an alert when it needs you on the Mac: Claude has a question, an agent wants access, or a device waits to join. Alerts come through a page on your Worker, at `/phone`, not through the PassRat app, because Apple only allows push in apps of paid developer accounts.
 
-1. On the Mac, make a QR code for phone alerts and scan it with the phone's camera.
+1. On the Mac, open PassRat, choose **Devices**, then **Add Phone…**. Scan the QR code with the phone's camera.
 2. On an iPhone, tap **Copy Code**, then **Share** and **Add to Home Screen**. Open **PassRat Alerts** from there and tap **Paste Code**. In Chrome on Android you can skip this.
 3. Tap **Turn On Alerts** and allow notifications.
 4. Choose **Allow** on the Mac only when both show the same number. The first alert arrives right away.
 
+- PassRat only alerts the phone when something still waits after 30 seconds and nobody used the Mac's keyboard, mouse or trackpad in that time. It sends at most one alert a minute of each kind.
+- **Send Test Alert** checks it at any time. **Remove** ends it for that phone.
 - An alert says what kind of thing waits, never a name, question or password. You answer on the Mac.
 - The Mac has to be awake with PassRat open. It encrypts the alert for your phone and sends it straight to Apple, Google or Mozilla. They see that an alert was sent and when, not what it says. The Worker only serves the page and passes on one encrypted file while you add the phone.
 

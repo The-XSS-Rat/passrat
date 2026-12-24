@@ -23,6 +23,11 @@ enum MCP {
     question on top of their other windows. Ask it in the chat as well, so they can answer in either place. Use it for choices, \
     never for a password or secret, and never to get around a permission prompt or a blocked action.
 
+    When the person has to know or do something soon and there is nothing to choose, call notify_person. It shows your message on \
+    their Mac, and when they aren't using the Mac it alerts their phone. The answer says whether the phone was reached. ask_person \
+    alerts the phone too, so don't call both for the same thing. Use it sparingly: only when you can't go on without them, or when \
+    they asked to be told.
+
     If you work in a project of the Claude app, your instructions give its id, such as chan_... Pass it to list_projects as \
     claude_project_id: the person may have linked it to one of these projects. To link it when they ask, call link_project.
     """
@@ -67,6 +72,9 @@ enum MCP {
              ["question": "The question, at most 500 characters. It must make sense by itself", "thread": "Title of the thread or task you work in, so they know who asks",
               "link": "Address of this thread or session, if you know it: claude://claude.ai/epitaxy/local_..., https://claude.ai/code/session_..., https://claude.ai/code/project/chan_...?thread=cmsg_... or https://claude.ai/chat/..."],
              lists: ["options": "2 to 5 short answers to click, the one you recommend first"], ["question", "thread", "options"], readOnly: false),
+        tool("notify_person", "Tell the person something on top of their other windows on this Mac, and alert their phone when they aren't using the Mac. It can take up to a minute, and says whether the phone was reached. The phone only shows that Claude needs them, not your message.",
+             ["message": "What they need to know or do, at most 500 characters. No passwords or other secrets", "thread": "Title of the thread or task you work in, so they know who it is from",
+              "link": "Address of this thread or session, if you know it, in the same shapes as for ask_person"], ["message", "thread"], readOnly: false),
         tool("check_answer", "See whether the person answered a question from ask_person.", ["question_id": "id from ask_person"], ["question_id"], readOnly: true),
         tool("withdraw_question", "Take a question from ask_person off the screen, such as when the person answered in the chat.", ["question_id": "id from ask_person"], ["question_id"], readOnly: false),
     ]
@@ -109,6 +117,7 @@ enum MCP {
             return send(Request(action: "import", project: text("project"), environment: text("environment"), folder: FileManager.default.currentDirectoryPath, pointers: pointers))
         case "request_access": return send(Request(action: "access", project: text("project"), environment: text("environment"), reason: text("reason")))
         case "ask_person": return send(Request(action: "ask", site: text("link"), name: text("question"), names: args["options"] as? [String], reason: text("thread")))
+        case "notify_person": return send(Request(action: "notify", site: text("link"), name: text("message"), reason: text("thread")))
         case "check_answer": return send(Request(action: "answer", id: text("question_id")))
         case "withdraw_question": return send(Request(action: "withdraw", id: text("question_id")))
         case "list_logins": return send(Request(action: "list"))

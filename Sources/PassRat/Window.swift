@@ -40,6 +40,7 @@ final class AppModel: ObservableObject {
     var vault: Vault { service.vault }
     var addLogin: () -> Void = {}
     var newSerial: () -> Void = {}
+    var newPhone: () -> Void = {}
     var sendOnce: (LinkSource) -> Void = { _ in }
     var addSecret: (_ project: String, _ environment: String, _ name: String) -> Void = { _, _, _ in }
     /// Shows a value in its own window, which stays out of screenshots.

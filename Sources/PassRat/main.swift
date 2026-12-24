@@ -23,10 +23,10 @@ final class Counter {
     private let lock = NSLock()
     private var count = 0
     var value: Int { lock.withLock { count } }
-    func during<T>(_ work: () -> T) -> T {
+    func during<T>(_ work: () throws -> T) rethrows -> T {
         lock.withLock { count += 1 }
         defer { lock.withLock { count -= 1 } }
-        return work()
+        return try work()
     }
 }
 
@@ -54,23 +54,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             sharing = ShareModel(try Sharing.openOnThisMac(vault: service.vault, directory: Socket.folder, openCloud: R2Keychain.open))
             join = JoinModel(try JoinModel.member(service.vault, Socket.folder))
         } catch { fail(error.localizedDescription) }
-        service.showEntryBox = { [weak self] site, username in self?.entry(site, username, fromClaude: true) ?? false }
-        service.showSecretBox = { [weak self] project, environment, name, agent in self?.secretEntry(project.id, environment, name, agent) ?? false }
+        // Without its file PassRat works as before, only without alerts.
+        if let phones = try? Phones(directory: Socket.folder) {
+            sharing.phones = PhoneModel(phones) { [sharing] in try sharing!.placeForPhones() }
+            service.bell = PhoneBell(phones)
+        }
+        service.questions.added = { [weak service] question in
+            guard !question.isNote else { return } // `told` alerts about those
+            service?.bell?.watch(.question) { service?.questions.isOpen(question.id) == true }
+        }
+        service.showEntryBox = { [weak self] site, username in
+            guard let self, self.entry(site, username, fromClaude: true) else { return false }
+            self.alertWhileOpen("entry")
+            return true
+        }
+        service.showSecretBox = { [weak self] project, environment, name, agent in
+            guard let self, self.secretEntry(project.id, environment, name, agent) else { return false }
+            self.alertWhileOpen("entry")
+            return true
+        }
         service.showAccess = { [weak self] ask in
             // One at a time, so an agent can't keep swapping what the person is reading.
             guard let self, self.model.access == nil else { return }
             self.model.access = ask
             self.open(.agents)
+            self.alertWhile(.access) { [weak self] in self?.model.access == ask }
         }
         service.showLink = { [weak self] ask in
             // One at a time, so an agent can't keep swapping what the person is reading.
             guard let self, self.model.link == nil else { return }
             self.model.link = ask
             self.open(.agents)
+            self.alertWhile(.access) { [weak self] in self?.model.link == ask }
         }
         service.showImport = { [weak self] ask in
-            guard let self else { return false }
-            return self.show("import", "PassRat", secret: true, ImportAskView(ask: ask, vault: self.service.vault, log: self.service.log, close: self.closer("import")))
+            guard let self, self.show("import", "PassRat", secret: true, ImportAskView(ask: ask, vault: self.service.vault, log: self.service.log, close: self.closer("import"))) else { return false }
+            self.alertWhileOpen("import")
+            return true
         }
         service.askPasskey = { [weak self] in self?.askPasskey($0) ?? .cancel }
         service.askToRun = { [weak self] ask in self?.askToRun(ask) ?? .deny }
@@ -87,6 +107,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.newSerial = { [weak self] in
             guard let self else { return }
             self.show("serial", "PassRat", secret: true, NewSerialView(model: self.sharing, app: self.model, close: self.closer("serial")))
+        }
+        model.newPhone = { [weak self] in
+            guard let self, let phones = self.sharing.phones else { return }
+            phones.note = ""
+            self.show("phone", "PassRat", secret: true, AddPhoneView(model: phones, close: self.closer("phone")))
         }
         model.reveal = { [weak self] title, value in
             guard let self else { return }
@@ -148,7 +173,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.service.allowances.drop { key, _ in !ids.isSuperset(of: key.secrets) }
             self.sharing.sync()
         }
-        sharing.wantsAttention = { [weak self] in self?.open($0) }
+        sharing.wantsAttention = { [weak self] section in
+            self?.open(section)
+            self?.alertWhile(.device) { [weak self] in self?.sharing.isAsking == true }
+        }
         sharing.sync()
         setup.run()
         // Shown once for each version, because that is when something may need a click.
@@ -256,7 +284,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.contentViewController = nil
         if name == "main" { NSApp.setActivationPolicy(.accessory) }
         if name == "run" { answerRun?(.deny) }
+        if name == "phone" { sharing.phones?.stop() }
         if name == "passkey" { answerPasskey?(.cancel) }
+    }
+
+    /// Alerts the phone when this still waits and nobody is using the Mac. `waiting` runs on the main thread.
+    private func alertWhile(_ alert: PhoneAlert, _ waiting: @escaping () -> Bool) {
+        service.bell?.watch(alert) { DispatchQueue.main.sync(execute: waiting) }
+    }
+    private func alertWhileOpen(_ name: String) {
+        guard let window = windows[name] else { return }
+        alertWhile(.access) { [weak self, weak window] in window != nil && self?.windows[name] === window }
     }
 
     private func closer(_ name: String) -> () -> Void { { [weak self] in self?.windows[name]?.close() } }
@@ -311,6 +349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 done.signal()
             }
             show("run", "PassRat", secret: false, RunView(ask: ask) { [weak self] in self?.answerRun?($0) })
+            alertWhileOpen("run")
         }
         if done.wait(timeout: .now() + 120) == .timedOut { DispatchQueue.main.async { [self] in answerRun?(.tooLate) }; done.wait() }
         return DispatchQueue.main.sync { given ?? .deny }

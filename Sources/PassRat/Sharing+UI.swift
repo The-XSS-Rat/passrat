@@ -12,6 +12,12 @@ final class ShareModel: ObservableObject {
     /// Called when another Mac or a PC shows up, so the window can come to the front.
     var wantsAttention: ((Section) -> Void)?
 
+    /// Phones that get alerts. Nothing when their file can't be read.
+    var phones: PhoneModel?
+    /// A device or Mac shows a number and waits for the person.
+    var isAsking: Bool { !state.found.isEmpty || state.serials.contains { $0.number != nil } }
+    func placeForPhones() throws -> (store: SyncStore, host: String) { try sharing.placeForPhones() }
+
     private let sharing: Sharing
     private let queue = DispatchQueue(label: "sharing")
     private var asked: Set<String> = []

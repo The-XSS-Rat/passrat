@@ -119,6 +119,9 @@ final class AppTests: XCTestCase {
         _ = service.handle(Request(action: "ask", name: "Second?", names: ["Yes", "No"], reason: "Another thread"))
         questions.load()
         try draw("Question", QuestionView(desk: questions))
+        questions.questions.forEach { _ = service.questions.withdraw($0.id) }
+        _ = service.handle(Request(action: "notify", site: "https://claude.ai/code/session_1", name: "The release is ready. Please approve Touch ID on this Mac.", reason: "Release the new version"))
+        questions.load(); try draw("Message", QuestionView(desk: questions))
         try draw("Secret", SecretView(vault: service.vault, agent: "Claude", close: {}, project: project.id, environment: "dev", name: "NEW_KEY"))
         try draw("Entry", EntryView(vault: service.vault, fromClaude: true, close: {}, site: "https://mail.example", username: "rat"))
         try draw("EntryName", EntryView(vault: service.vault, fromClaude: false, close: {}, site: "", username: "", name: "Home Wi-Fi", noSite: true))
@@ -171,6 +174,23 @@ final class AppTests: XCTestCase {
         _ = try sharing.makeLink(.text("x"), label: "API_KEY from Backend, dev", lasts: 3600)
         let ready = ShareModel(sharing)
         ready.loadLinks(); model.reload()
+        final class Line: PushLine { func send(_ request: URLRequest) -> Int? { 201 } }
+        let phones = try Phones(directory: dir, line: Line()), phoneModel = PhoneModel(phones) { try sharing.placeForPhones() }
+        ready.phones = phoneModel
+        try draw("Add phone", AddPhoneView(model: phoneModel, close: {}))
+        func settle(_ done: () -> Bool) { for _ in 0..<100 where !done() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) } }
+        phoneModel.makeCode("My iPhone"); settle { phoneModel.code != nil }
+        let invite = try XCTUnwrap(phones.waiting); XCTAssertEqual(phoneModel.code, invite.address)
+        try draw("Add phone code", AddPhoneView(model: phoneModel, close: {}, name: "My iPhone"))
+        let answer = ["endpoint": "https://web.push.apple.com/x", "publicKey": P256.KeyAgreement.PrivateKey().publicKey.x963Representation.base64EncodedString(), "auth": Data(count: 16).base64EncodedString(), "key": Data(count: 32).base64EncodedString()]
+        bucket.files["phone-\(invite.id).bin"] = try AES.GCM.seal(JSONEncoder().encode(answer), using: invite.derive("passrat-phone-pair-v1"), authenticating: Data("passrat-phone-v1 \(invite.id)".utf8)).combined!
+        phoneModel.look(); settle { phoneModel.number != nil }
+        try draw("Add phone number", AddPhoneView(model: phoneModel, close: {}, name: "My iPhone"))
+        XCTAssertTrue(phones.all.isEmpty)
+        // As if the person approved it, without a Touch ID question in a test.
+        try phones.approve(number: XCTUnwrap(phoneModel.number), store: bucket)
+        phoneModel.stop(); phoneModel.test(); settle { !phoneModel.note.isEmpty }
+        XCTAssertEqual(phoneModel.all.map(\.name), ["My iPhone"]); XCTAssertNil(phoneModel.code); XCTAssertTrue(phoneModel.note.hasPrefix("Sent."))
         try draw("DevicesPage", PeopleView(model: ready, join: join, app: model), NSSize(width: 720, height: 400))
         try draw("JoinBox", JoinBox(join: join), NSSize(width: 720, height: 120))
         try draw("StoragePage", StorageView(model: ready, app: model), NSSize(width: 720, height: 600))
@@ -202,6 +222,46 @@ final class AppTests: XCTestCase {
             try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
         }
         window.close()
+    }
+
+    func testPhoneRingsOnlyWhenNobodyIsAtTheMac() {
+        var time = Date(), idle: TimeInterval = 0, rung: [PhoneAlert] = [], problem: String?, phones = true, waits = true
+        let bell = PhoneBell(hasPhones: { phones }) { rung.append($0); return problem }
+        bell.now = { time }; bell.idle = { idle }; bell.pause = { time += 1; idle += 1; if idle > 5000 { waits = false } }
+        let start = time
+        // Someone types the whole time, then walks away.
+        bell.pause = { time += 1; idle = time.timeIntervalSince(start) < 100 ? 0 : idle + 1 }
+        XCTAssertEqual(bell.wait(.question, atMost: 45) { true }, .later); XCTAssertEqual(rung, [])
+        XCTAssertEqual(bell.wait(.question) { true }, .reached); XCTAssertEqual(rung, [.question])
+        XCTAssertGreaterThanOrEqual(time.timeIntervalSince(start), 129)
+        // Nobody is there already, but it still gives them half a minute.
+        var before = time
+        XCTAssertEqual(bell.wait(.access) { true }, .reached); XCTAssertEqual(time.timeIntervalSince(before), 30)
+        // The same kind not more than once a minute.
+        before = time
+        XCTAssertEqual(bell.wait(.access) { true }, .reached); XCTAssertEqual(time.timeIntervalSince(before), 60)
+        // Answered in time.
+        before = time
+        XCTAssertEqual(bell.wait(.device) { time.timeIntervalSince(before) < 20 }, .seen); XCTAssertEqual(rung.count, 3)
+        problem = "No connection."; XCTAssertEqual(bell.wait(.device) { waits }, .failed("No connection."))
+        phones = false; XCTAssertEqual(bell.wait(.device) { true }, .off)
+    }
+
+    func testTellsThePersonAndSaysIfThePhoneWasReached() throws {
+        func tell(_ text: String = "Please approve the release.") -> Reply { service.handle(Request(action: "notify", name: text, names: ["a", "b"], reason: "Release")) }
+        XCTAssertTrue(tell().message.contains("No phone gets alerts")); XCTAssertFalse(tell("").ok)
+        let note = try XCTUnwrap(service.questions.all.first); XCTAssertTrue(note.isNote); XCTAssertTrue(note.isShowable); XCTAssertEqual(service.questions.all.count, 1)
+        // A question still needs options.
+        XCTAssertFalse(service.handle(Request(action: "ask", name: "What?", names: [], reason: "t")).ok)
+
+        var problem: String?, rung = 0, time = Date()
+        let bell = PhoneBell(hasPhones: { true }) { XCTAssertEqual($0, .attention); rung += 1; return problem }
+        bell.now = { time }; bell.idle = { 500 }; bell.pause = { time += 1 }; service.bell = bell
+        let reached = tell(); XCTAssertTrue(reached.ok); XCTAssertTrue(reached.message.contains("phone got an alert")); XCTAssertTrue(reached.message.contains(note.id)); XCTAssertEqual(rung, 1)
+        time += 60; problem = "The phone is gone."; XCTAssertTrue(tell().message.contains("NOT reached: The phone is gone.")); XCTAssertEqual(rung, 2)
+        time += 60; bell.pause = { time += 1; self.service.questions.answer(note.id, "OK, I read it.") }
+        XCTAssertEqual(tell().message, "The person answered in PassRat: OK, I read it."); XCTAssertEqual(rung, 2)
+        XCTAssertTrue(service.handle(Request(action: "ask", name: "Which?", names: ["a", "b"], reason: "t")).message.contains("their phone gets an alert"))
     }
 
     func testOneTouchLastsADay() throws {

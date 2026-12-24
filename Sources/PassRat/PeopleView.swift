@@ -54,6 +54,7 @@ struct PeopleView: View {
                     }
                 }
             }
+            if let phones = model.phones, model.worker != nil { Divider(); PhoneBox(model: phones, add: app.newPhone) }
             if !model.note.isEmpty { Divider(); Text(model.note).padding(12) }
         }
         .disabled(model.busy)

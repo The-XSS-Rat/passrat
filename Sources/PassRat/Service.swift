@@ -32,6 +32,8 @@ final class Service {
     let allowances = Allowances()
     let unlock = Unlock()
     let questions: QuestionBook
+    /// Alerts the person's phone. Nothing when no phone can be alerted.
+    var bell: PhoneBell?
     /// Shows a site's question about a passkey and waits for the answer.
     var askPasskey: ((PasskeyQuestion) -> PasskeyChoice)?
     private let filling = NSLock()
@@ -44,7 +46,7 @@ final class Service {
         guard let agent = book.agent(token: request.token) else {
             return Reply(ok: false, message: "PassRat doesn't know this agent. It may have been removed. The person can add it again in PassRat, under Agents.")
         }
-        if ["ask", "answer", "withdraw"].contains(request.action) { return handleQuestion(request, agent) }
+        if ["ask", "notify", "answer", "withdraw"].contains(request.action) { return handleQuestion(request, agent) }
         let isLogin = ["match", "list", "add", "fill", "passkeyCreate", "passkeyGet"].contains(request.action)
         guard agent.logins || !isLogin else { return Reply(ok: false, message: "This agent may not use logins. The person can allow it in PassRat, under Agents.") }
         if !isLogin { return handleProjects(request, agent) }
@@ -116,7 +118,11 @@ final class Service {
             let timeout = DispatchWorkItem { context.invalidate() }
             DispatchQueue.global().asyncAfter(deadline: .now() + 120, execute: timeout)
             defer { timeout.cancel(); context.invalidate() }
-            return try vault.openPassword(id: login.id, context: context)
+            let asking = Counter()
+            return try asking.during {
+                bell?.watch(.access) { asking.value > 0 }
+                return try vault.openPassword(id: login.id, context: context)
+            }
         }
         guard let opened = try? open() else {
             return Reply(ok: false, message: "Not filled: the person did not approve it within two minutes, or this login could not be opened. Ask them before trying again.", code: "notApproved")

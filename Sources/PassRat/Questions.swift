@@ -19,12 +19,15 @@ struct Question: Codable, Equatable, Identifiable {
         return URL(string: text)
     }
 
+    /// Only tells the person something. There is nothing to choose.
+    var isNote: Bool { options.isEmpty }
+
     /// The person must see all of what they answer, so nothing too long is shown.
     static func fits(text: String, topic: String) -> Bool { (1...500).contains(text.count) && (1...80).contains(topic.count) }
     static func fits(options: [String]) -> Bool { (2...5).contains(options.count) && Set(options).count == options.count && options.allSatisfy { (1...120).contains($0.count) } }
     /// Also checked for what was on disk, which another program could have changed.
     var isShowable: Bool {
-        (link.map { Self.link($0.absoluteString) != nil } ?? true) && Self.fits(text: text, topic: topic) && Self.fits(options: options) && (1...100).contains(agent.count)
+        (link.map { Self.link($0.absoluteString) != nil } ?? true) && Self.fits(text: text, topic: topic) && (isNote || Self.fits(options: options)) && (1...100).contains(agent.count)
             && ([agent, topic, text] + options).allSatisfy { $0.unicodeScalars.allSatisfy(Vault.isPlain) }
     }
 }
@@ -41,12 +44,14 @@ final class QuestionBook {
     private let lock = NSLock()
     var now: () -> Date = { Date() }
     var changed: (() -> Void)?
+    var added: ((Question) -> Void)?
 
     init(directory: URL? = nil) {
         url = directory?.appendingPathComponent("questions.json")
         open = url.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([Question].self, from: $0) }.map { Array($0.filter { $0.at <= Date() && $0.isShowable }.prefix(Self.most)) } ?? []
     }
 
+    func isOpen(_ id: String) -> Bool { all.contains { $0.id == id } }
     var all: [Question] { lock.withLock { tidy(); return open } }
 
     /// The same question again gives the one that is already open. Nothing when there are too many.
@@ -60,7 +65,7 @@ final class QuestionBook {
             save()
             return (question, true)
         }
-        if result.new { changed?() }
+        if result.new { changed?(); result.question.map { added?($0) } }
         return result.question
     }
 
@@ -108,12 +113,13 @@ extension Service {
     func handleQuestion(_ request: Request, _ agent: Agent) -> Reply {
         let id = request.id ?? ""
         switch request.action {
-        case "ask":
+        case "ask", "notify":
             func plain(_ text: String?) -> String { clean((text ?? "").replacingOccurrences(of: "\n", with: " "), 2000).trimmingCharacters(in: .whitespaces) }
-            let text = plain(request.name), topic = plain(request.reason), options = (request.names ?? []).map { plain($0) }
+            let isNote = request.action == "notify"
+            let text = plain(request.name), topic = plain(request.reason), options = isNote ? [] : (request.names ?? []).map { plain($0) }
             // Refused, not shortened: the person must see all of what they answer.
-            guard Question.fits(text: text, topic: topic) else { return Reply(ok: false, message: "Give a question of at most 500 characters, and a thread of at most 80.") }
-            guard Question.fits(options: options) else {
+            guard Question.fits(text: text, topic: topic) else { return Reply(ok: false, message: "Give a \(isNote ? "message" : "question") of at most 500 characters, and a thread of at most 80.") }
+            guard isNote || Question.fits(options: options) else {
                 return Reply(ok: false, message: "Give 2 to 5 different options of at most 120 characters each. The person can always type another answer.")
             }
             let link = request.site.flatMap(Question.link)
@@ -121,13 +127,15 @@ extension Service {
             guard let question = questions.add(agent: agent.name, topic: topic, text: text, options: options, link: link) else {
                 return Reply(ok: false, message: "\(QuestionBook.most) questions are already open. Ask in the chat instead.")
             }
-            log.add(Activity(agent: agent.name, what: "Asked: \(text)", ok: true))
+            log.add(Activity(agent: agent.name, what: "\(isNote ? "Told you" : "Asked"): \(text)", ok: true))
+            if isNote { return told(question, agent) }
             let program = (Bundle.main.executablePath ?? "PassRat").replacingOccurrences(of: "'", with: "'\\''")
             return Reply(ok: true, message: """
             PassRat shows the question on the person's Mac. Question id: \(question.id)
             To carry on as soon as they answer, run this with your shell tool in the background, then go on with other work or end your turn:
             '\(program)' wait \(question.id)
             It ends when there is an answer and prints it. Without a shell, call check_answer later. If they answer somewhere else first, call withdraw_question.
+            \(bell?.isOn == true ? "If they aren't using the Mac, their phone gets an alert that Claude has a question." : "Their phone gets no alert, because none is set up in PassRat.")
             """)
         case "answer":
             switch questions.state(id) {
@@ -139,6 +147,24 @@ extension Service {
         default:
             return questions.withdraw(id) ? Reply(ok: true, message: "The question is gone from the person's screen.") : Reply(ok: false, message: "That question isn't open. Call check_answer to see whether it was answered.")
         }
+    }
+}
+
+extension Service {
+    /// Waits until it is clear whether the phone was alerted, so the agent knows if it needs another way.
+    fileprivate func told(_ note: Question, _ agent: Agent) -> Reply {
+        let id = note.id, waiting = { [questions] in questions.isOpen(id) }
+        let text: String
+        switch bell?.wait(.attention, atMost: 45, while: waiting) ?? .off {
+        case .seen: return handleQuestion(Request(action: "answer", id: id), agent)
+        case .reached: text = "The person's phone got an alert that Claude needs them. It doesn't show your message: that is on the screen of their Mac."
+        case .later:
+            bell?.watch(.attention, while: waiting)
+            text = "Your message is on the screen of the person's Mac. Their phone wasn't alerted yet, because someone is using the Mac or the phone just got an alert. PassRat alerts it later if the message is still open when nobody uses the Mac."
+        case .failed(let problem): text = "Your message is on the screen of the person's Mac, but their phone was NOT reached: \(problem) If it matters now, use another way to reach them."
+        case .off: text = "Your message is on the screen of the person's Mac. No phone gets alerts from PassRat, so if it matters now, use another way to reach them."
+        }
+        return Reply(ok: true, message: text + "\nMessage id: \(id). Call check_answer with it to see whether they read it, or withdraw_question to take it away.")
     }
 }
 
@@ -298,7 +324,7 @@ private struct QuestionBox: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Question from \(question.agent)", systemImage: "questionmark.bubble.fill").font(.headline)
+                Label("\(question.isNote ? "Message" : "Question") from \(question.agent)", systemImage: question.isNote ? "exclamationmark.bubble.fill" : "questionmark.bubble.fill").font(.headline)
                 Spacer()
                 if desk.questions.count > 1 { Text("1 of \(desk.questions.count)").font(.caption).foregroundStyle(.secondary) }
             }
@@ -307,17 +333,18 @@ private struct QuestionBox: View {
             ForEach(question.options, id: \.self) { option in
                 Button { desk.answer(question, option) } label: { words(option).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3) }
             }
-            HStack {
+            if !question.isNote { HStack {
                 TextField("Another answer", text: $typed, prompt: Text("Or type another answer")).labelsHidden().onSubmit(send)
                 Button("Send", action: send).disabled(answer.isEmpty)
-            }
-            words("Your answer goes to \(question.agent) as text and approves nothing in PassRat. Never type a password or key here.").font(.caption).foregroundStyle(.secondary)
+            } }
+            words(question.isNote ? "OK tells \(question.agent) that you read it. It approves nothing." : "Your answer goes to \(question.agent) as text and approves nothing in PassRat. Never type a password or key here.").font(.caption).foregroundStyle(.secondary)
             if !desk.problem.isEmpty { words(desk.problem).font(.caption).foregroundStyle(.red) }
             HStack {
-                Button("Don't Answer") { desk.answer(question, nil) }
+                if !question.isNote { Button("Don't Answer") { desk.answer(question, nil) } }
                 Spacer()
                 if let link = question.link { Button("Open Thread") { NSWorkspace.shared.open(link) } }
                 Button("Later") { desk.hide() }
+                if question.isNote { Button("OK") { desk.answer(question, "OK, I read it.") } }
             }
         }
         .padding(16).frame(width: 380)
