@@ -1,0 +1,17 @@
+{
+  "id": "ae4fb39c567800e6b4f835075373cbf2",
+  "host": "passrat.example.workers.dev",
+  "key": "DdBBqXzGmW69hE8R9xe8tLebwYI2aLKbLi0C3iRKCsw=",
+  "mailbox": "81c6cbd94d88a9771e7b7fdc8ec128aa",
+  "question": {
+    "id": "cb11117a-f1ee-45dd-b62b-4ba26a9c2378",
+    "agent": "Claude",
+    "topic": "Made-up thread",
+    "text": "Is <b>this</b> a \"test\"? 🐀",
+    "options": [
+      "Yes, it is",
+      "No"
+    ]
+  },
+  "box": "Goep7EcKUBHpsh90l2zcizAXcn0Qg3huQBSTiGX5J7o0IwnfkBOh5BZ6z4KprHpIJX6FJtLjlKZ1ktIEulQTtyoJVwCh72DlSn0RA2ixeKYSdtpkoP5PL/Z/LtlSaEsh8kxfJsyLwViN/TeK38/YHqR9AyzH6FHLt4y2sIDdDifXOD/5QomNBJTdx0nLJcoksbEFNfcwrXF4C2Mm2HeSD7sD0KF5qZiAgKJdTLH9Zp4o85+cqauaQbT6Yob6YwoYMd/YOVGkPCcV3PYRYe3OVogdnUYyudCV8XIgk4tDzhhpfK13St7mBRHgsHr+KJX1W4K32kcvtx7GI++Np+u/jkAC7AF1zO1CJkqOtAlKFvLxcOKtEzH2+DBXQh3rS3RezbRtwCAuoEidGhuvvB0KOJDPsKEC/+Rw54TqwnuujvkAmgERf2RqmrprafMYzDjaUlTbWNO8sR1RVkWI+nZ3/s1t6ydIooEDJuSLBc01mD2esE3B29yGtC24bLudnJG9Lv5HezEZlVA2H2YIqQwOwyhpYSL8V6WlU4HOgnSJyamFn6vc5IAxXM66MmWqOsUjhJq9FOx54QPSAn6xsRbYuRbTwNcqX5CHmxIzOs7pNjop0qsqgX3nnAUSWeI21NGtLNTt4NF2xCBbzcqNCfGM81sM/CXK22/vMwL13Rza3jBQHCIvELLGi7D/V7dNohn9dOQOIhP/yys87FC0nD2Dd3h0GsPI+pr33I4A1y6EK75Y/RzHlyEFS0Qbu5eI+HtBlZwa8SC4UL9VApXCR9B/+ko1qjF35Rg="
+}

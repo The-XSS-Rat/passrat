@@ -1,5 +1,6 @@
 // The page that shows PassRat's alerts, for the Home Screen of an iPhone or an Android phone.
 // The QR code on the Mac opens it with a secret and the Mac's sender key after the #, which a browser never sends.
+// The phone can also answer questions there, signed with a passkey, see PhoneAnswers.swift.
 // The page encrypts its push address with that secret. The Mac sends the alerts itself, so this Worker can't read or send any.
 import ICON from "./icon.js";
 
@@ -22,7 +23,7 @@ const saved = JSON.parse(localStorage.getItem("phone") ?? "null");
 if (apple && !home) { show("add"); if (!code) { $("copy").hidden = true; say("Scan the QR code on your Mac with this phone's camera first."); } }
 else if (!("PushManager" in window)) { show("none"); }
 else if (code) show("allow");
-else if (saved) { $("number").textContent = saved.number; show("done"); }
+else if (saved) { $("number").textContent = saved.number; show("done"); start(); }
 else show("paste");
 
 $("copy").onclick = async () => { try { await navigator.clipboard.writeText(code); $("copy").textContent = "Copied"; } catch { say("Copying didn't work. Scan the code again."); } };
@@ -56,25 +57,108 @@ $("turnon").onclick = async () => {
     // For what the Mac and this page may tell each other later. It can be used here, but not read out.
     await keep(await crypto.subtle.importKey("raw", key, "HKDF", false, ["deriveKey", "deriveBits"]));
     localStorage.setItem("phone", JSON.stringify({ id, number }));
-    $("number").textContent = number; show("done");
+    // A new pairing needs a new key, because the Mac keeps the first one it sees.
+    localStorage.removeItem("passkey");
+    $("number").textContent = number; show("done"); start();
   } catch { say("Alerts could not be turned on. Try again."); } finally { $("turnon").disabled = false; }
 };
-const keep = (key) => new Promise((done, fail) => {
+function keys(mode, use) { return new Promise((done, fail) => {
   const open = indexedDB.open("passrat", 1);
   open.onupgradeneeded = () => open.result.createObjectStore("keys");
   open.onerror = () => fail(open.error);
-  open.onsuccess = () => { const change = open.result.transaction("keys", "readwrite"); change.objectStore("keys").put(key, "mac"); change.oncomplete = () => { open.result.close(); done(); }; change.onerror = () => fail(change.error); };
-});`;
+  open.onsuccess = () => { const change = open.result.transaction("keys", mode), asked = use(change.objectStore("keys")); change.oncomplete = () => { open.result.close(); done(asked.result); }; change.onerror = () => fail(change.error); };
+}); }
+const keep = (key) => keys("readwrite", (store) => store.put(key, "mac"));
+
+// Questions. The Mac leaves them encrypted in its bucket, and the page looks while it is on the screen.
+let mail = null, shown = "", timer = null, looking = false;
+const sent = new Set(), sha = async (data) => new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+const passkey = () => JSON.parse(localStorage.getItem("passkey") ?? "null");
+async function start() {
+  try {
+    const { id } = JSON.parse(localStorage.getItem("phone")), key = await keys("readonly", (store) => store.get("mac"));
+    if (!key) return;
+    const derive = async (info) => new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: bytes(info) }, key, 256));
+    const aes = async (info, use) => crypto.subtle.importKey("raw", await derive(info), "AES-GCM", false, [use]);
+    mail = { id, box: Array.from((await derive("passrat-phone-mail-v1")).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join(""),
+      ask: await aes("passrat-phone-ask-v1", "decrypt"), answer: await aes("passrat-phone-answer-v1", "encrypt") };
+    shown = ""; clearInterval(timer); timer = setInterval(look, 5000); look();
+  } catch { say("Questions can't be shown. Make a new QR code on your Mac."); }
+}
+document.addEventListener("visibilitychange", () => { if (mail) look(); });
+
+async function look() {
+  if (document.hidden || looking || !mail || !$("allow").hidden || !$("paste").hidden) return;
+  looking = true;
+  try {
+    const got = await fetch("/v1/ask/" + mail.box, { cache: "no-store" });
+    // Not allowed on the Mac yet, or removed there.
+    if (got.status === 404) return show("done");
+    if (!got.ok) return;
+    const box = new Uint8Array(await got.arrayBuffer());
+    const { questions } = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: box.slice(0, 12), additionalData: bytes("passrat-phone-ask-v1 " + mail.id) }, mail.ask, box.slice(12))));
+    const state = JSON.stringify([questions, [...sent], !!passkey()]);
+    if (state !== shown) { await draw(questions); shown = state; }
+    show("ask");
+  } catch {} finally { looking = false; }
+}
+
+const element = (name, text, kind) => { const made = document.createElement(name); made.textContent = text; if (kind) made.className = kind; return made; };
+async function draw(questions) {
+  const cards = [], ready = !!passkey();
+  for (const question of questions) {
+    const card = element("article", "");
+    card.append(element("p", "Thread, as " + question.agent + " calls it: " + question.topic, "small"), element("p", question.text));
+    if (sent.has(question.id)) card.append(element("p", "Sent. Your Mac picks it up when PassRat runs there.", "small"));
+    else for (const option of question.options) {
+      // Made now, because Safari wants the passkey right after the tap.
+      const parts = await Promise.all([mail.id, question.id, question.agent, question.topic, question.text, option].map((part) => sha(bytes(part))));
+      const challenge = await sha(new Uint8Array([...bytes("passrat-phone-answer-v1"), ...parts.flatMap((part) => [...part])]));
+      const button = element("button", option); button.disabled = !ready; button.onclick = () => answer(question, option, challenge); card.append(button);
+    }
+    cards.push(card);
+  }
+  $("questions").replaceChildren(...cards); $("empty").hidden = questions.length > 0; $("setup").hidden = ready;
+}
+
+$("face").onclick = async () => {
+  say("");
+  try {
+    const made = await navigator.credentials.create({ publicKey: { rp: { name: "PassRat" }, user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "PassRat answers", displayName: "PassRat answers" }, challenge: crypto.getRandomValues(new Uint8Array(32)),
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }], authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "required", userVerification: "required" } } });
+    localStorage.setItem("passkey", JSON.stringify({ credential: base(new Uint8Array(made.rawId)), publicKey: base(new Uint8Array(made.response.getPublicKey()).slice(-65)) }));
+    look();
+  } catch { say("That didn't work. Try again."); }
+};
+
+let busy = false;
+async function answer(question, option, challenge) {
+  if (busy) return;
+  busy = true; say("");
+  try {
+    const key = passkey(), id = Uint8Array.from(atob(key.credential), (c) => c.charCodeAt(0));
+    let signed;
+    try { signed = (await navigator.credentials.get({ publicKey: { challenge, allowCredentials: [{ type: "public-key", id }], userVerification: "required" } })).response; }
+    catch { return say("Not sent. Tap the answer again and confirm it."); }
+    const part = (data) => base(new Uint8Array(data)), iv = crypto.getRandomValues(new Uint8Array(12));
+    const reply = { option, ...key, client: part(signed.clientDataJSON), data: part(signed.authenticatorData), signature: part(signed.signature) };
+    const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: bytes("passrat-phone-answer-v1 " + mail.id + " " + question.id) }, mail.answer, bytes(JSON.stringify(reply))));
+    const box = new Uint8Array(12 + sealed.length); box.set(iv); box.set(sealed, 12);
+    const got = await fetch("/v1/ask/" + mail.box + "/" + question.id, { method: "PUT", body: box });
+    if (!got.ok) return say("Not sent. Try again in a minute.");
+    sent.add(question.id); look();
+  } catch { say("Not sent. Try again in a minute."); } finally { busy = false; }
+}`;
 
 // Safari ends the subscription of a page that gets a push and shows nothing, so there is always an alert.
 const worker = `
-const words = { question: "Claude has a question for you.", access: "An agent asks for access.", device: "A device is waiting to join.", attention: "Claude needs you.", hello: "Alerts from your Mac work." };
+const words = { question: "Claude has a question for you. Tap to answer.", access: "An agent asks for access.", device: "A device is waiting to join.", attention: "Claude needs you.", hello: "Alerts from your Mac work." };
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener("push", (event) => {
   let kind; try { kind = event.data.json().kind; } catch {}
   const known = Object.hasOwn(words, kind) ? kind : "attention";
-  event.waitUntil(self.registration.showNotification("PassRat", { body: words[known] + (known === "hello" ? "" : " Open PassRat on your Mac."), icon: "/phone/icon.png", tag: known, renotify: true }));
+  event.waitUntil(self.registration.showNotification("PassRat", { body: words[known] + (known === "hello" || known === "question" ? "" : " Open PassRat on your Mac."), icon: "/phone/icon.png", tag: known, renotify: true }));
 });
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
@@ -85,7 +169,7 @@ const manifest = { name: "PassRat Alerts", short_name: "PassRat Alerts", id: "/p
   icons: [{ src: "/phone/icon.png", sizes: "192x192", type: "image/png" }] };
 const style = `:root{color-scheme:light dark}body{font:17px/1.5 system-ui;max-width:30rem;margin:0 auto;padding:max(2.5rem,env(safe-area-inset-top)) 1.2rem 2rem}h1{font-size:1.7rem}
 button{font:inherit;width:100%;padding:.8rem 1.1rem;margin:.4rem 0;border-radius:.7rem;border:1px solid;background:none;color:inherit}input{font:inherit;width:100%;box-sizing:border-box;padding:.7rem;border-radius:.7rem;border:1px solid}
-#number{font-size:2.4rem;font-weight:700;font-variant-numeric:tabular-nums;margin:.5rem 0}#problem{color:light-dark(#b00020,#ff8a80)}[hidden]{display:none!important}`;
+#number{font-size:2.4rem;font-weight:700;font-variant-numeric:tabular-nums;margin:.5rem 0}#problem{color:light-dark(#b00020,#ff8a80)}article{border:1px solid;border-radius:.9rem;padding:.4rem 1rem;margin:1rem 0;overflow-wrap:anywhere}article button{text-align:left}button:disabled{opacity:.45}.small{font-size:.85rem;opacity:.75}[hidden]{display:none!important}`;
 
 function page(headers) {
   const nonce = crypto.randomUUID();
@@ -95,6 +179,8 @@ function page(headers) {
 <section id="paste" hidden><p>On your Mac, open PassRat and make a QR code for phone alerts. Scan it with this phone's camera and copy the code.</p><button id="read">Paste Code</button><input id="typed" aria-label="Code" placeholder="Or paste it here" autocomplete="off" autocapitalize="off" spellcheck="false"></section>
 <section id="allow" hidden><p>Your phone gets an alert when PassRat needs you on your Mac. Alerts never show names or passwords.</p><button id="turnon">Turn On Alerts</button></section>
 <section id="done" hidden><p>Choose <b>Allow</b> on your Mac only if it shows this number:</p><p id="number"></p><p>You then get a first alert here. If you did that already, there is nothing to do.</p><button id="again">Use a New Code</button></section>
+<section id="ask" hidden><p id="empty">No questions now.</p><div id="setup"><p>To answer questions here, set up Face ID or your fingerprint once. It makes a passkey called "PassRat answers".</p><button id="face">Set Up Answering</button></div>
+<div id="questions"></div><p class="small">Your answer goes to the agent as text and approves nothing in PassRat.</p></section>
 <section id="none" hidden><p>This browser can't show alerts. Use Safari on an iPhone, or Chrome on Android.</p></section>
 <p id="problem" role="alert"></p><script nonce="${nonce}">${script}</script></html>`;
   return new Response(html, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8",
