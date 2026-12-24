@@ -8,6 +8,8 @@ public struct StoredFile: Equatable, Identifiable {
     public let size: Int
     public let savedAt: Date
     public let ready, here, twoVersions, exposed: Bool
+    /// Shared with this device by another one.
+    public var received = false
     /// Stands for this one file when it is shared by itself.
     public var scope: String { "\(project)//\(id)" }
 }
@@ -37,10 +39,10 @@ extension Vault {
     public static let largestFile = 45_000_000
 
     public func files(project: String) -> [StoredFile] {
-        let file = contents, all = file.files.filter { $0.project == project }
+        let file = contents, all = file.allFiles.filter { $0.project == project }
         return all.map { item in
             StoredFile(id: item.id, project: item.project, name: item.name, size: item.size, savedAt: item.savedAt, ready: item.seals[file.mac] != nil,
-                       here: FileManager.default.fileExists(atPath: contentURL(item.id).path), twoVersions: all.contains { $0.id != item.id && $0.isSame(as: item) }, exposed: file.exposed.contains(item.id))
+                       here: FileManager.default.fileExists(atPath: contentURL(item.id).path), twoVersions: all.contains { $0.id != item.id && $0.isSame(as: item) }, exposed: file.exposed.contains(item.id), received: file.isReceived(item.id))
         }.sorted { ($0.name.lowercased(), $0.savedAt, $0.id) < ($1.name.lowercased(), $1.savedAt, $1.id) }
     }
 
@@ -49,6 +51,7 @@ extension Vault {
     public func addFile(_ data: Data, name: String, project: String) throws -> String {
         guard SealedFile.isName(name) else { throw PassRatError.badFileName }
         guard data.count <= Self.largestFile else { throw PassRatError.fileTooLarge }
+        try refuseReceived(project)
         let id = UUID().uuidString.lowercased(), key = SymmetricKey(size: .bits256)
         let box = try AES.GCM.seal(data, using: key, authenticating: Self.fileMark(id)).combined!
         let item = SealedFile(id: id, project: project, name: name, size: data.count, hash: Data(SHA256.hash(data: box)), savedOn: self.name, savedAt: Date(), seals: [:])
@@ -62,12 +65,15 @@ extension Vault {
         return id
     }
 
-    public func deleteFile(id: String) throws { try change { next in retire(&next, \.files) { $0.id == id } } }
+    public func deleteFile(id: String) throws {
+        try refuseReceived(id)
+        try change { next in retire(&next, \.files) { $0.id == id } }
+    }
 
     /// Needs the person's approval, like a password.
     public func openFile(id: String, context: LAContext) throws -> (name: String, data: Data) {
         let file = contents
-        guard let item = file.files.first(where: { $0.id == id }) else { throw PassRatError.notFound }
+        guard let item = file.allFiles.first(where: { $0.id == id }) else { throw PassRatError.notFound }
         guard let box = content(of: id) else { throw PassRatError.fileNotHere }
         guard let key = Data(base64Encoded: try open(item, file.mac, context)), let sealed = try? AES.GCM.SealedBox(combined: box),
               let data = try? AES.GCM.open(sealed, using: SymmetricKey(data: key), authenticating: Self.fileMark(id)) else { throw PassRatError.vaultDamaged("The content of \(item.name) is damaged.") }
@@ -87,7 +93,7 @@ extension Vault {
 
     /// Nil when it isn't here, or isn't what was saved.
     func content(of id: String) -> Data? {
-        guard let item = contents.files.first(where: { $0.id == id }), let data = try? Data(contentsOf: contentURL(id)), Data(SHA256.hash(data: data)) == item.hash else { return nil }
+        guard let item = contents.allFiles.first(where: { $0.id == id }), let data = try? Data(contentsOf: contentURL(id)), Data(SHA256.hash(data: data)) == item.hash else { return nil }
         return data
     }
 
@@ -96,7 +102,7 @@ extension Vault {
         var right = false
         // Inside `change`, so the file can't be deleted halfway.
         try change { next in
-            guard let item = next.files.first(where: { $0.id == id }), Data(SHA256.hash(data: data)) == item.hash else { return }
+            guard let item = next.allFiles.first(where: { $0.id == id }), Data(SHA256.hash(data: data)) == item.hash else { return }
             try write(data, id)
             right = true
         }

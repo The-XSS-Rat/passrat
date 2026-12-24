@@ -9,6 +9,8 @@ public struct Login: Codable, Equatable, Identifiable {
     public let username: String
     /// False until another Mac has approved this one.
     public var ready = true
+    /// Shared with this device by another one. It can be used here, but only changed there.
+    public var received = false
     /// The site, or the name of a login that has no website.
     public var title: String { hasSite ? site : String(site.dropFirst(5)) }
     public var hasSite: Bool { !site.hasPrefix("name:") }
@@ -73,7 +75,7 @@ struct SealedLogin: Sealed {
     func isSame(as other: SealedLogin) -> Bool { site == other.site && username == other.username }
 
     var boundParts: [String] { [id, site, username] }
-    var scopes: [String] { ["login/\(site)/\(username)"] }
+    var scopes: [String] { ["login/\(site)/\(username)", Sharing.logins] }
     var isValid: Bool { Origin.place(site) == site && Vault.isShowable(username) && Vault.isShowable(savedOn) }
 }
 
@@ -130,8 +132,16 @@ public final class Vault {
         var files: [SealedFile] = []
         /// Ids of what someone could open who no longer may. Replacing a value gives it a new id, which clears it here.
         var exposed: Set<String> = []
+        /// What another device shared with this one, after it joined with a serial key.
+        var received: Received?
+
+        // What this device can use. Everything that is sent on, changed or deleted works with the own lists only.
+        var allLogins: [SealedLogin] { logins + (received?.logins ?? []) }
+        var allSecrets: [SealedSecret] { secrets + (received?.secrets ?? []) }
+        var allFiles: [SealedFile] { files + (received?.files ?? []) }
 
         mutating func dropRetired() {
+            macs.removeAll { retired.contains($0.id) }
             people.removeAll { retired.contains($0.id) }
             logins.removeAll { retired.contains($0.id) }
             projects.removeAll { retired.contains($0.id) }
@@ -203,7 +213,7 @@ public final class Vault {
         let keyURL = directory.appendingPathComponent("key.bin")
         if !fm.fileExists(atPath: keyURL.path) {
             let file = try read(directory.appendingPathComponent("vault.json")).file
-            guard file.logins.isEmpty && file.secrets.isEmpty && file.files.isEmpty else { throw PassRatError.keyMissing }
+            guard file.allLogins.isEmpty && file.allSecrets.isEmpty && file.allFiles.isEmpty else { throw PassRatError.keyMissing }
             try writePrivate(EnclaveKey.create(), to: keyURL)
         }
         return try Vault(directory: directory, key: EnclaveKey(blob: Data(contentsOf: keyURL)))
@@ -211,10 +221,11 @@ public final class Vault {
 
     public func list() -> [Login] {
         lock.withLock {
-            file.logins.map { login in
-                let others = file.logins.filter { $0.isSame(as: login) }.count > 1
+            let mine = Set(file.logins.map(\.id))
+            return file.allLogins.map { login in
+                let others = file.allLogins.filter { $0.isSame(as: login) }.count > 1
                 return Login(id: login.id, site: login.site, username: login.username,
-                             ready: login.seals[file.mac] != nil,
+                             ready: login.seals[file.mac] != nil, received: !mine.contains(login.id),
                              version: others ? "saved on \(login.savedOn), \(login.savedAt.formatted(date: .abbreviated, time: .shortened))" : nil)
             }.sorted { ($0.site, $0.username, $0.version ?? "", $0.id) < ($1.site, $1.username, $1.version ?? "", $1.id) }
         }
@@ -259,12 +270,15 @@ public final class Vault {
         }
     }
 
-    public func delete(id: String) throws { try change { next in retire(&next, \.logins) { $0.id == id } } }
+    public func delete(id: String) throws {
+        try refuseReceived(id)
+        try change { next in retire(&next, \.logins) { $0.id == id } }
+    }
 
     /// Opens one password. With the real key this shows the system approval prompt.
     /// Only the filler, the backup and sharing call this; no reply to Claude is built from it.
     public func openPassword(id: String, context: LAContext) throws -> (login: Login, password: String) {
-        guard let login = login(id: id), let (sealed, mac) = lock.withLock({ file.logins.first { $0.id == id }.map { ($0, file.mac) } })
+        guard let login = login(id: id), let (sealed, mac) = lock.withLock({ file.allLogins.first { $0.id == id }.map { ($0, file.mac) } })
         else { throw PassRatError.notFound }
         return (login, try open(sealed, mac, context))
     }
@@ -272,6 +286,7 @@ public final class Vault {
     /// Two Macs saved different passwords for the same login. Keeps this one and retires the other.
     /// It is saved as a new one, so if each Mac keeps a different one, both come back instead of neither.
     public func keep(id: String, context: LAContext) throws {
+        if let item = contents.allLogins.first(where: { $0.id == id }), let theirs = contents.received?.logins.first(where: { $0.isSame(as: item) }) { try refuseReceived(theirs.id) }
         let opened = try openPassword(id: id, context: context)
         try save(site: opened.login.site, username: opened.login.username, password: opened.password)
     }
@@ -305,6 +320,7 @@ public final class Vault {
 
     /// Lets other Macs open every password this one can open. Needs the person's approval.
     func approve(_ macs: [Mac], context: LAContext) throws {
+        guard contents.retired.isDisjoint(with: macs.map(\.id)) else { throw PassRatError.wasRemoved }
         var done: Set<String> = []
         // Goes round again for a login that was saved while the person was approving.
         while true {
@@ -442,7 +458,7 @@ public final class Vault {
             try edit(&next)
             guard next != file || zip(next.macs, file.macs).contains(where: { $0.name != $1.name }) else { return false }
             try Self.writePrivate(try JSONEncoder().encode(next), to: fileURL)
-            let gone = Set(file.files.map(\.id)).subtracting(next.files.map(\.id))
+            let gone = Set(file.allFiles.map(\.id)).subtracting(next.allFiles.map(\.id))
             file = next
             for id in gone { try? FileManager.default.removeItem(at: contentURL(id)) }
             return true

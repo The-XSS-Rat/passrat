@@ -114,7 +114,8 @@ public final class Sharing {
         tell { $0.waitingFor = settings == nil ? [] : vault.macs }
     }
 
-    public static func openOnThisMac(vault: Vault, directory: URL, openCloud: @escaping (R2Place) throws -> SyncStore) throws -> Sharing {
+    /// The key for the sync files, in this device's security chip. Made the first time.
+    public static func chipKey(directory: URL) throws -> SyncKey {
         let url = directory.appendingPathComponent("sync.bin")
         if !FileManager.default.fileExists(atPath: url.path) {
             var error: Unmanaged<CFError>?
@@ -122,8 +123,11 @@ public final class Sharing {
             else { throw error!.takeRetainedValue() }
             try Vault.writePrivate(SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access).dataRepresentation, to: url)
         }
-        let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: Data(contentsOf: url))
-        return Sharing(vault: vault, directory: directory, syncKey: key, openCloud: openCloud)
+        return try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: Data(contentsOf: url))
+    }
+
+    public static func openOnThisMac(vault: Vault, directory: URL, openCloud: @escaping (R2Place) throws -> SyncStore) throws -> Sharing {
+        Sharing(vault: vault, directory: directory, syncKey: try chipKey(directory: directory), openCloud: openCloud)
     }
 
     private func show() {
@@ -229,6 +233,22 @@ public final class Sharing {
         // The next sync takes away what was shared, also when this can't be reached now.
         defer { sync() }
         try lock.withLock { try cutOff(id) }
+    }
+
+    /// Stops sharing with one of this person's own Macs. It keeps what it has, but gets nothing new, and nothing from it is taken in.
+    public func remove(mac id: String) throws {
+        // The next sync takes away its files, also when the shared place can't be reached now.
+        defer { sync() }
+        try lock.withLock {
+            guard let mac = vault.macs.first(where: { $0.id == id }) else { return }
+            // Its last changes first, so nothing that was only there is lost.
+            for place in settings?.places ?? [] { if let theirs = try? read(from: mac, in: place) { try vault.merge(theirs, from: mac) } }
+            try vault.removeMac(id: id)
+            for place in settings?.places ?? [] {
+                let store = try store(place)
+                for name in try store.names() where name == "\(id).\(Self.cardEnding)" || (name.hasPrefix("\(id)_") && name.hasSuffix(".\(Self.syncEnding)")) { try store.delete(name) }
+            }
+        }
     }
 
     /// Takes in changes from the other Macs and hands out this one's.
@@ -401,8 +421,8 @@ public final class Sharing {
                       !card.name.isEmpty, card.name.count <= 80, Vault.isShowable(card.name) else { return nil }
                 return card
             }
-            let known = vault.people
-            macs.removeAll { card in linked.contains { $0.id == card.id } || known.contains { $0.id == card.id } || pcs.contains { $0.id == card.id } }
+            let known = vault.people, removed = vault.contents.retired
+            macs.removeAll { card in removed.contains(card.id) || linked.contains { $0.id == card.id } || known.contains { $0.id == card.id } || pcs.contains { $0.id == card.id } }
             // Done once a new Mac was approved on both sides and no other one is still looking.
             if (macs.isEmpty && !linked.allSatisfy(linkedBefore.contains)) || Date().timeIntervalSince(since) > Self.patience { lookingSince = nil; macs = [] }
         }

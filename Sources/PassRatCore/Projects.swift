@@ -9,6 +9,9 @@ public struct Project: Codable, Equatable, Identifiable {
     public internal(set) var environments: [String]
     var changedAt: Date
     var changedOn: String
+    /// Shared with this device by another one, so it can't be changed here. Never written to a file.
+    public internal(set) var received = false
+    private enum CodingKeys: String, CodingKey { case id, name, environments, changedAt, changedOn }
 
     public static let usualEnvironments = ["dev", "staging", "prod"]
 
@@ -34,6 +37,8 @@ public struct Secret: Equatable, Identifiable {
     public let twoVersions: Bool
     /// Someone who no longer has access could open this value. It should be replaced.
     public let exposed: Bool
+    /// Shared with this device by another one.
+    public var received = false
 
     /// Stands for this one secret when it is shared by itself. It stays the same when the value is replaced.
     public var scope: String { Self.scope(project, environment, name) }
@@ -61,10 +66,15 @@ struct SealedSecret: Sealed {
 extension Vault {
     public var projects: [Project] {
         let file = contents
-        return file.projects.map { project in
+        let theirs = (file.received?.projects ?? []).filter { project in !file.projects.contains { $0.id == project.id } }.map { project in
+            var project = project
+            project.received = true
+            return project
+        }
+        return (file.projects + theirs).map { project in
             // An environment another Mac still has secrets in is shown, even when the list lost it.
             var project = project
-            for name in file.secrets.filter({ $0.project == project.id }).map(\.environment) where !project.environments.contains(name) { project.environments.append(name) }
+            for name in file.allSecrets.filter({ $0.project == project.id }).map(\.environment) where !project.environments.contains(name) { project.environments.append(name) }
             return project
         }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
     }
@@ -73,10 +83,11 @@ extension Vault {
 
     public func secrets(project: String, environment: String? = nil) -> [Secret] {
         let file = contents
-        let all = file.secrets.filter { $0.project == project && (environment == nil || $0.environment == environment) }
+        let all = file.allSecrets.filter { $0.project == project && (environment == nil || $0.environment == environment) }
         return all.map { item in
             Secret(id: item.id, project: item.project, environment: item.environment, name: item.name, savedOn: item.savedOn, savedAt: item.savedAt,
-                   ready: item.seals[file.mac] != nil, twoVersions: all.contains { $0.id != item.id && $0.isSame(as: item) }, exposed: file.exposed.contains(item.id))
+                   ready: item.seals[file.mac] != nil, twoVersions: all.contains { $0.id != item.id && $0.isSame(as: item) }, exposed: file.exposed.contains(item.id),
+                   received: file.isReceived(item.id))
         }.sorted { ($0.environment, $0.name, $0.savedAt, $0.id) < ($1.environment, $1.name, $1.savedAt, $1.id) }
     }
 
@@ -93,6 +104,7 @@ extension Vault {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Project.isName(name) else { throw PassRatError.badProjectName }
         guard !environments.isEmpty, environments.count <= 50, Set(environments).count == environments.count, environments.allSatisfy(Project.isEnvironment) else { throw PassRatError.badEnvironment }
+        try refuseReceived(id)
         try change { next in
             guard !next.projects.contains(where: { $0.id != id && $0.name.lowercased() == name.lowercased() }) else { throw PassRatError.projectExists }
             guard isNew || next.projects.contains(where: { $0.id == id }) else { throw PassRatError.notFound }
@@ -105,6 +117,7 @@ extension Vault {
 
     /// Deletes the project and everything in it, on every Mac.
     public func deleteProject(id: String) throws {
+        try refuseReceived(id)
         try change { next in
             retire(&next, \.secrets) { $0.project == id }
             retire(&next, \.files) { $0.project == id }
@@ -123,6 +136,7 @@ extension Vault {
         guard Project.isEnvironment(environment) else { throw PassRatError.badEnvironment }
         guard items.allSatisfy({ Secret.isName($0.name) }) else { throw PassRatError.badSecretName }
         guard items.allSatisfy({ !$0.value.isEmpty }) else { throw PassRatError.emptySecret }
+        try refuseReceived(project)
         try change { next in
             guard let index = next.projects.firstIndex(where: { $0.id == project }) else { throw PassRatError.notFound }
             if !next.projects[index].environments.contains(environment) {
@@ -135,7 +149,10 @@ extension Vault {
         }
     }
 
-    public func deleteSecret(id: String) throws { try change { next in retire(&next, \.secrets) { $0.id == id } } }
+    public func deleteSecret(id: String) throws {
+        try refuseReceived(id)
+        try change { next in retire(&next, \.secrets) { $0.id == id } }
+    }
 
     /// Opens values, by name. With the real key this shows the system approval prompt.
     /// No reply to an agent is built from the result, except a command's output after the values were taken out.
@@ -143,7 +160,7 @@ extension Vault {
         let file = contents
         var out: [String: String] = [:]
         for id in ids {
-            guard let item = file.secrets.first(where: { $0.id == id }) else { throw PassRatError.secretNotFound }
+            guard let item = file.allSecrets.first(where: { $0.id == id }) else { throw PassRatError.secretNotFound }
             out[item.name] = try open(item, file.mac, context)
         }
         return out
@@ -151,7 +168,8 @@ extension Vault {
 
     /// Two Macs saved different values. Keeps this one, as a new one, like `keep` does for logins.
     public func keepSecret(id: String, context: LAContext) throws {
-        guard let item = contents.secrets.first(where: { $0.id == id }) else { throw PassRatError.secretNotFound }
+        guard let item = contents.allSecrets.first(where: { $0.id == id }) else { throw PassRatError.secretNotFound }
+        if let theirs = contents.received?.secrets.first(where: { $0.isSame(as: item) }) { try refuseReceived(theirs.id) }
         let value = try open(item, contents.mac, context)
         try saveSecrets([NewSecret(name: item.name, value: value)], project: item.project, environment: item.environment)
     }

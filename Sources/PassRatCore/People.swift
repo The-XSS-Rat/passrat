@@ -10,7 +10,8 @@ public struct Person: Codable, Equatable, Identifiable {
     public internal(set) var name: String
     let publicKey: Data
     let syncKey: Data
-    /// Whole projects by id, single secrets as `project/environment/name`, files as `project//id`, and logins as `login/site/username`.
+    /// Whole projects by id, single secrets as `project/environment/name`, files as `project//id`, logins as `login/site/username`,
+    /// and all logins, also later ones, as `logins`.
     public internal(set) var shared: Set<String>
     var changedAt: Date
     var changedOn: String
@@ -37,6 +38,7 @@ extension Vault {
     func setPerson(id: String, name: String, publicKey: Data, syncKey: Data, shared: Set<String>, context: LAContext) throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Project.isName(name) else { throw PassRatError.badPersonName }
+        guard !contents.retired.contains(id) else { throw PassRatError.wasRemoved }
         let theirs = try P256.KeyAgreement.PublicKey(x963Representation: publicKey)
         var values: [String: String] = [:]
         func todo<T: Sealed>(_ items: [T], _ mac: String) -> [T] {
@@ -57,7 +59,7 @@ extension Vault {
                 // Something was saved while the owner was approving: once more.
                 missed = (todo(next.secrets, next.mac).map(\.id) + todo(next.logins, next.mac).map(\.id) + todo(next.files, next.mac).map(\.id)).contains { values[$0] == nil }
                 if missed { return }
-                guard !next.retired.contains(id) else { throw PassRatError.notPaired }
+                guard !next.retired.contains(id) else { throw PassRatError.wasRemoved }
                 let before = next.people.first { $0.id == id }?.changedAt ?? .distantPast
                 next.people.removeAll { $0.id == id }
                 next.people.append(Person(id: id, name: name, publicKey: publicKey, syncKey: syncKey, shared: shared,
@@ -75,6 +77,14 @@ extension Vault {
     func removePerson(id: String) throws {
         try change { next in
             if next.people.contains(where: { $0.id == id }) { next.retired.insert(id) }
+            next.dropRetired()
+        }
+    }
+
+    /// Stops sharing with one of the owner's own Macs, on every other Mac too. The id is remembered for good.
+    func removeMac(id: String) throws {
+        try change { next in
+            if next.macs.contains(where: { $0.id == id }) { next.retired.insert(id) }
             next.dropRetired()
         }
     }

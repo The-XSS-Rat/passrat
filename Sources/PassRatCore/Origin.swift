@@ -2,7 +2,7 @@ import Foundation
 
 public enum PassRatError: Error, LocalizedError, Equatable {
     case badSite, badLoginName, badUsername, emptyPassword, vaultDamaged(String), keyMissing, notFound
-    case notReady, twoVersions, notPaired, notApproved
+    case notReady, twoVersions, notPaired, notApproved, fromElsewhere, wasRemoved
     case shortPassphrase, wrongPassphrase, badBackup
     case badProjectName, projectExists, badEnvironment, badSecretName, emptySecret, secretExists, secretNotFound, badPersonName, badFileName, fileTooLarge, fileNotHere
 
@@ -18,6 +18,8 @@ public enum PassRatError: Error, LocalizedError, Equatable {
         case .notReady: return "This login is waiting for approval on the Mac it was saved on."
         case .twoVersions: return "Some logins have two passwords. Choose which one to keep under Logins… first."
         case .notPaired: return "The other Mac started again. Check the new number, then allow it."
+        case .fromElsewhere: return "Another device shared this one, so it can only be changed or deleted there."
+        case .wasRemoved: return "That device was removed. It can come back with a serial key, under Devices."
         case .notApproved: return "That was not approved, so nothing was shared."
         case .shortPassphrase: return "Use a passphrase of at least 14 characters."
         case .wrongPassphrase: return "Wrong passphrase, or the backup file is damaged."

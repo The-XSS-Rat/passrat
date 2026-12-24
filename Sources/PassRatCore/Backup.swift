@@ -17,18 +17,19 @@ public enum Backup {
 
     public static func export(_ vault: Vault, passphrase: String, files: Bool = true, context: LAContext) throws -> Data {
         guard passphrase.count >= 14 else { throw PassRatError.shortPassphrase }
-        let logins = vault.list()
+        // What another device shared stays with that device.
+        let logins = vault.list().filter { !$0.received }
         guard logins.allSatisfy({ $0.version == nil }) else { throw PassRatError.twoVersions }
         guard logins.allSatisfy(\.ready) else { throw PassRatError.notReady }
         let items = try logins.map { login -> Item in
             let opened = try vault.openPassword(id: login.id, context: context)
             return Item(site: login.site, username: login.username, password: opened.password)
         }
-        let projects = try vault.projects.map { project -> Folder in
-            let secrets = vault.secrets(project: project.id)
+        let projects = try vault.projects.filter { !$0.received }.map { project -> Folder in
+            let secrets = vault.secrets(project: project.id).filter { !$0.received }
             guard secrets.allSatisfy({ !$0.twoVersions }) else { throw PassRatError.twoVersions }
             guard secrets.allSatisfy(\.ready) else { throw PassRatError.notReady }
-            let kept = files ? vault.files(project: project.id) : []
+            let kept = files ? vault.files(project: project.id).filter { !$0.received } : []
             guard kept.allSatisfy({ !$0.twoVersions }) else { throw PassRatError.twoVersions }
             guard kept.allSatisfy(\.ready) else { throw PassRatError.notReady }
             return Folder(name: project.name, environments: project.environments, secrets: try secrets.map {
