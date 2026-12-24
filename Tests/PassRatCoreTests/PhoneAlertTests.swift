@@ -83,7 +83,7 @@ final class PhoneAlertTests: XCTestCase {
         let match = try XCTUnwrap(try phones.look(store: bucket))
         XCTAssertThrowsError(try phones.approve(number: "000 00", store: bucket)); XCTAssertTrue(phones.all.isEmpty)
         try phones.approve(number: match.number, store: bucket)
-        XCTAssertEqual(phones.all.map(\.name), ["My iPhone"]); XCTAssertTrue(bucket.files.isEmpty); XCTAssertNil(phones.waiting)
+        XCTAssertEqual(phones.all.map(\.name), ["My iPhone"]); XCTAssertEqual(bucket.names(), [phones.all[0].questionsFile], "an empty list tells the page it was allowed"); XCTAssertNil(phones.waiting)
 
         XCTAssertTrue(phones.alert(.question).isEmpty)
         XCTAssertEqual(try line.sent.map { String(decoding: try open($0.httpBody!, key, auth), as: UTF8.self) }, ["{\"kind\":\"hello\"}\u{2}", "{\"kind\":\"question\"}\u{2}"])

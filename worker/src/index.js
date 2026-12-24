@@ -3,12 +3,13 @@
 //   serial-<id>.json  {expires, owner, macs, proof}   a serial key. Deleting it cancels the serial or cuts off its PC.
 //   link-<id>.json    {expires}  and  link-<id>.bin   a one-time link. Deleting them cancels the link.
 //   phone-<id>.json   {expires}  a QR code for phone alerts, see phone.js. The phone's encrypted answer becomes phone-<id>.bin.
+//   ask-<id>.bin      the open questions for a phone, encrypted. While it's there, the phone may leave reply-<id>-<question>.bin.
 // The Worker writes what happened, for the owner to see: used-<id>.json and opened-<id>.json.
 import { DurableObject } from "cloudflare:workers";
 import { page } from "./page.js";
 import { phonePage } from "./phone.js";
 
-const FOLDER = "passrat/", CARD_LIMIT = 64 * 1024, PHONE_LIMIT = 8192, DAY = 86400;
+const FOLDER = "passrat/", REPLIES = 20, CARD_LIMIT = 64 * 1024, PHONE_LIMIT = 8192, DAY = 86400;
 const HEX = /^[0-9a-f]{64}$/, UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SAFE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" };
 
@@ -85,7 +86,7 @@ async function* list(env, prefix) {
   let cursor;
   do {
     const found = await env.VAULT.list({ prefix: FOLDER + prefix, cursor });
-    for (const file of found.objects) yield { name: file.key.slice(FOLDER.length), tag: file.httpEtag };
+    for (const file of found.objects) yield { name: file.key.slice(FOLDER.length), tag: file.httpEtag, at: file.uploaded.getTime() / 1000 };
     cursor = found.truncated ? found.cursor : undefined;
   } while (cursor);
 }
@@ -95,7 +96,7 @@ async function files(request, env, name) {
   if (!who) return fail("cut_off", 401);
   if (name === undefined) {
     const mine = [];
-    for await (const file of list(env, "")) if (mayRead(who, file.name)) mine.push(file);
+    for await (const file of list(env, "")) if (mayRead(who, file.name)) mine.push({ name: file.name, tag: file.tag });
     return json({ files: mine });
   }
   if (!mayRead(who, name) && !SAVED.test(name)) return fail("not_found", 404);
@@ -144,7 +145,25 @@ async function phone(request, env, id) {
   return json({});
 }
 
-/** Every night: links past their date, opened ones that were left, old QR codes for phones, and unused serials past their date. */
+/** The open questions for a phone. The id is the secret: it comes from a key only the phone and the Mac have. */
+async function questions(env, id) {
+  const file = await env.VAULT.get(`${FOLDER}ask-${id}.bin`);
+  return file ? new Response(file.body, { headers: { ...SAFE, "Content-Type": "application/octet-stream" } }) : fail("not_found", 404);
+}
+
+/** Takes an answer for the Mac to pick up. The Mac checks who signed it. */
+async function reply(request, env, id, question) {
+  if (!(await env.VAULT.head(`${FOLDER}ask-${id}.bin`))) return fail("not_found", 404);
+  // The Mac takes answers away within seconds, so this many only pile up when something is wrong.
+  if ((await env.VAULT.list({ prefix: `${FOLDER}reply-${id}-`, limit: REPLIES })).objects.length >= REPLIES) return fail("too_many", 429);
+  if (Number(request.headers.get("Content-Length") ?? 0) > PHONE_LIMIT) return fail("too_large", 413);
+  const data = await request.arrayBuffer();
+  if (data.byteLength > PHONE_LIMIT || data.byteLength < 28) return fail("too_large", 413);
+  await env.VAULT.put(`${FOLDER}reply-${id}-${question}.bin`, data);
+  return json({});
+}
+
+/** Every night: links past their date, opened ones that were left, old QR codes for phones, old questions and answers, and unused serials past their date. */
 async function clean(env) {
   const gone = [];
   for await (const { name } of list(env, "link-")) {
@@ -153,6 +172,8 @@ async function clean(env) {
     if (!link || !(link.expires > now()) || (await env.VAULT.head(`${FOLDER}opened-${id}.json`))) gone.push(name, `link-${id}.bin`);
   }
   for await (const { name } of list(env, "phone-")) if (name.endsWith(".json") && !((await readJSON(env, name))?.expires > now() - DAY)) gone.push(name, name.replace(/json$/, "bin"));
+  // A question is open for a day at most.
+  for (const kind of ["ask-", "reply-"]) for await (const { name, at } of list(env, kind)) if (at < now() - 2 * DAY) gone.push(name);
   for await (const { name } of list(env, "opened-")) if ((await readJSON(env, name))?.at < now() - 30 * DAY) gone.push(name);
   for await (const { name } of list(env, "serial-")) {
     if (!((await readJSON(env, name))?.expires > now()) && !(await env.VAULT.head(`${FOLDER}used-${name.slice(7)}`))) gone.push(name);
@@ -173,6 +194,8 @@ export default {
       if ((match = route.match(/^POST \/v1\/links\/([0-9a-f]{32})$/))) return await open(env, ctx, match[1]);
       if ((match = route.match(/^GET \/l\/([0-9a-f]{32})$/))) return page(SAFE);
       if ((match = route.match(/^PUT \/v1\/phone\/([0-9a-f]{32})$/))) return await phone(request, env, match[1]);
+      if ((match = route.match(/^GET \/v1\/ask\/([0-9a-f]{32})$/))) return await questions(env, match[1]);
+      if ((match = route.match(/^PUT \/v1\/ask\/([0-9a-f]{32})\/([0-9a-f-]{36})$/)) && UUID.test(match[2])) return await reply(request, env, match[1], match[2]);
       const alerts = phonePage(route, SAFE);
       if (alerts) return alerts;
       return fail("not_found", 404);

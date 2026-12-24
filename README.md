@@ -119,7 +119,7 @@ An agent can ask you something with `ask_person`. The question comes up in the t
 - The agent runs `PassRat wait <id>` in the background. That ends when you answer, so the thread carries on by itself. `check_answer` and `withdraw_question` are there as well.
 - With `notify_person` an agent tells you something without a question. You click **OK** when you've read it. The agent hears whether [your phone](#alerts-on-your-phone) was reached, so it knows if it needs another way.
 - A question opens nothing in the vault and never asks for Touch ID. The answer goes to the agent as plain text, so never type a password there.
-- Only a click or key press made on this Mac counts. macOS marks events that a program makes, and PassRat refuses those, as well as presses through Accessibility. So you can't answer through screen sharing or VoiceOver: answer in Claude then.
+- On the Mac, only a click or key press made there counts. macOS marks events that a program makes, and PassRat refuses those, as well as presses through Accessibility. So you can't answer through screen sharing or VoiceOver: answer in Claude then.
 - It works for agents on this Mac, not for Claude in the cloud. Claude's own permission prompts stay in Claude, and Claude may not count an answer from here as approval for a step it has blocked.
 - Questions stay open for a day, at most ten at a time, also when PassRat restarts for an update. Answers are never written to disk or the activity log, and go an hour after the agent read them. The text of the question is in the activity log. The panel is left out of screenshots and recordings.
 
@@ -173,13 +173,17 @@ PassRat can send your phone an alert when it needs you on the Mac: Claude has a 
 
 1. On the Mac, open PassRat, choose **Devices**, then **Add Phone…**. Scan the QR code with the phone's camera.
 2. On an iPhone, tap **Copy Code**, then **Share** and **Add to Home Screen**. Open **PassRat Alerts** from there and tap **Paste Code**. In Chrome on Android you can skip this.
-3. Tap **Turn On Alerts** and allow notifications.
+3. Tap **Set Up Answering** if you want to answer Claude's questions on the phone. That makes a passkey. Then tap **Turn On Alerts** and allow notifications.
 4. Choose **Allow** on the Mac only when both show the same number. The first alert arrives right away.
 
 - PassRat only alerts the phone when something still waits after 30 seconds and nobody used the Mac's keyboard, mouse or trackpad in that time. It sends at most one alert a minute of each kind.
 - **Send Test Alert** checks it at any time. **Remove** ends it for that phone.
-- An alert says what kind of thing waits, never a name, question or password. You answer on the Mac.
-- The Mac has to be awake with PassRat open. It encrypts the alert for your phone and sends it straight to Apple, Google or Mozilla. They see that an alert was sent and when, not what it says. The Worker only serves the page and passes on one encrypted file while you add the phone.
+- An alert says what kind of thing waits, never a name, question or password.
+- Open **PassRat Alerts** to read Claude's questions and tap an answer. Each answer needs Face ID, your fingerprint or the phone's passcode. Your own words you can only type on the Mac. A phone added without **Set Up Answering** can read the questions but not answer.
+- The Mac and the phone encrypt questions and answers for each other, with a key made when you add the phone. The Mac only takes an answer signed for exactly that question and option, with the passkey the phone was added with.
+- An answer from the phone is text for Claude, like one from the Mac. Access, secrets and devices can't be approved on the phone.
+- What remains: a program on this Mac that changes PassRat's own files could still pretend to be your phone. So Claude should never take an answer as approval for something that needs one.
+- The Mac has to be awake with PassRat open. It encrypts the alert for your phone and sends it straight to Apple, Google or Mozilla. They see that an alert was sent and when, not what it says. The Worker serves the page and passes on encrypted files: one while you add the phone, and the questions and answers. It can read none of them.
 
 ## The Cloudflare Workers
 

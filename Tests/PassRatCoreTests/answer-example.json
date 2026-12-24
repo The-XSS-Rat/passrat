@@ -1,0 +1,19 @@
+{
+  "secret": "B22BG8pqnuWEnILyJwZP+iSDMBbnQx0g4LOHtwWpHeU=",
+  "sender": "BL1Jq86uhODr1r9v/zg6p0UxaEgwzpXMAdD9IDlvr8m0QZszJ+rRl5rmhlYB3Gv/EXjemHI8UDiv9ewEshROIog=",
+  "host": "passrat.example.workers.dev",
+  "number": "084 200",
+  "pair": "gSks/e+mlef2yhffZ9xO9OKiH19i9oSYbWCgib9QxQouYKzvGcK3yEpY1dayH3vwee9yhMJfSJfZU6Fb/8xnOTcEM2zL97SpiWnu8UiWZ5ZAPNauxLfvT07NDKVXXSCb3Yp/Kri8Bi9+oCGK5zeEhLRFiIB9WYLe4OcKa6xiuxkYYn82mdRs0cEYmvLRf5ebUhYZbkArOmy9zJ5wuNmKms6UIm07DycOq563B8xRV/OH+ktd48hmYZ1VRZ3VvoovneTgE1sh7RAEVa/kKL5kWphRZc3ctRxNXzJu44JSlmMbTsM16dNal2za1GHoV3fkQ/me39wRCWoZO33mvhejKKzCvfueHUYlRtuFwj5ruULRR1qN7mKoJDedVAh/VRyjIQU/fnattZ75iWNWl5O1gnu4Hdww4ysGaIrgTfzZhOUvlKPkqmcIA1DiksfV9b2ndG9X4WISn8MA9s/P7RzFmGySBia9ki7vkzxeVNvGn7YJFGXt4YCgQpMuRI0pxGCerjxQe8cVITxTH7Qx2WXqp8GkgiP7rR9KNtyNcl9Lj693uRbEprx8nmw13Z5bHwaSnYq3Q/8aMK3yEQ==",
+  "mailbox": "3f14523be9fe90ed39df30d4b04bca80",
+  "question": {
+    "id": "f7771bdc-eeea-4582-99a0-ae5d90cf92ed",
+    "agent": "Claude",
+    "topic": "Made-up thread",
+    "text": "Is <b>this</b> a \"test\"? 🐀",
+    "options": [
+      "Yes, it is",
+      "No"
+    ]
+  },
+  "box": "0YqeKCQqNN2rUwO9QSb37jigb63yZ4T7WHCykuewIgXL0TB60f3f6b6hgJPqrLMl37JcZXgbfqqcKO8JcUs7jOWlDPX9WnOqJqID7C7M5sRnN7NeYEgZIW5b55DDMcRFtdlgdT2WM0O3mV5WS4Z962epToN1tqA+xC7GaubCQ+3vMLwFYpXNHMdgplobXsuaeCoVOAx1q9rMoE8aE3tBnQajIvgUcvINVI13+ioZoLiyR7B7H4eD2UxaseRUAK2aWNKFLivAztQQQ1sf0gKX/R7Ol5Rd1NAlSE0geet2svOxLGwhPM9c5ngEOOW9CS7aqhNJtFcDs9ihnlYbt6DR2aZlzzzIILXG43Aj4l0JtPjmFBN3Y4KdvivItAGtUNXC1sgA8nGtb2rLrEgwPlomPK8vxCCWrKlxTVErwkfCh9thXHSkP6O3GUjNqq1tT19u5vqzciC46EhRUiUzM0bxXEI5bB6hoSk9PykwAU8YHQFjEG1RHRMjnvH6q/rAqBe/KwgfoiyHTRkDDPnHC+h2+ugQBIsl+vjmioaBMlBXcV+DwSZt5WxovZTtjPRrFmVXVcpfaA=="
+}
