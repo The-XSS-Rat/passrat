@@ -11,7 +11,7 @@ public protocol MemberLine {
 }
 
 public enum MemberProblem: LocalizedError, Equatable {
-    case badSerial, refused, already, cutOff, slowDown, unreachable, failed(Int), wrongOwner, tooNew, keychain
+    case badSerial, refused, already, cutOff, slowDown, unreachable, failed(Int), wrongOwner, tooEarly, tooNew, keychain
     public var errorDescription: String? {
         switch self {
         case .badSerial: return "That isn't a serial key. It starts with PR1 and ends with an address. Copy all of it."
@@ -22,6 +22,7 @@ public enum MemberProblem: LocalizedError, Equatable {
         case .unreachable: return "PassRat can't reach the internet right now."
         case .failed(let status): return "The PassRat Worker answered with error \(status)."
         case .wrongOwner: return "What answered isn't the Mac that made this serial key, so nothing was shared. Make a new serial key."
+        case .tooEarly: return "Your Mac approved this device before it could show its number, so the numbers weren't compared. Remove it on your Mac and make a new serial key."
         case .tooNew: return "Your Mac has a newer PassRat. Update PassRat on this device."
         case .keychain: return "The Keychain on this device can't be used."
         }
@@ -120,7 +121,12 @@ public final class Member {
             guard let token = try tokens.load() else { throw MemberProblem.keychain }
             let line = line(now.host)
             do {
-                if now.first == nil { try pair(ownerId, line, token) }
+                if now.first == nil {
+                    let approved = try line.files(token: token).contains { $0.name.hasSuffix("_\(now.device).passrat-sync") }
+                    try pair(ownerId, line, token)
+                    // The Mac took its card away after approving, so its keys can't be checked any more.
+                    if approved, file?.first == nil { try forget(); throw MemberProblem.tooEarly }
+                }
                 if file?.first != nil { try fetch(line, token) }
                 // The Mac may be waiting for this device's next card, also after its own keys were checked.
                 if file?.owners == nil, now.first != nil { try pair(ownerId, line, token) }

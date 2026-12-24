@@ -63,15 +63,20 @@ The first sync joins both vaults and keeps every login. If the two Macs hold dif
 
 ## iPhone
 
-`ios/` has PassRat for iPhone, version 0.1.0. The phone joins the vault in R2 as one more approved device, with its own keys in its own security chip. It lists logins and project secrets, copies or shows them after Face ID, and can add and delete logins.
+`ios/` has PassRat for iPhone, version 0.2.0. The phone joins with a serial key made on the Mac and gets only the logins and projects you choose. It copies or shows them after Face ID. It can't add, change or delete anything, and doesn't show files.
 
-1. Open `ios/PassRat.xcodeproj` in Xcode, choose your iPhone at the top and click Run. The iPhone needs Developer Mode, in Settings > Privacy & Security.
-2. In Cloudflare, make a token for the iPhone only, for the bucket of the vault. Type it in PassRat on the iPhone and tap **Connect**.
-3. On each Mac, open **Storage** and click **Add Another Mac**. Allow it on both when they show the same number.
+Install it from Xcode on the Mac. A free Apple account is enough:
 
-- With a free Apple developer account the app stops opening after 7 days, until you run it from Xcode again. AutoFill in Safari and other apps isn't allowed with a free account.
-- It syncs while the app is open.
-- If you lose the iPhone, delete its token in Cloudflare and change your passwords. The Mac app can't remove a single device yet.
+1. In Xcode, open **Settings > Accounts** and sign in with your Apple Account.
+2. Connect the iPhone with a cable, unlock it and choose **Trust**.
+3. Open `ios/PassRat.xcodeproj` and choose your iPhone at the top. Click PassRat in the list on the left, then **Signing & Capabilities**, and choose your own name with "(Personal Team)" as the team.
+4. Click **Run**. If the iPhone asks for it, turn on **Developer Mode** in Settings > Privacy & Security and restart it. If it doesn't trust the app yet, allow your account in Settings > General > VPN & Device Management.
+5. In PassRat on the Mac, open **Devices** and click **New Serial Key…**. Choose what the iPhone may use.
+6. Paste the serial key in PassRat on the iPhone and tap **Join**. Click **Allow…** on the Mac when both show the same number.
+
+- With a free account the app stops opening after 7 days. Connect the iPhone and click **Run** again. What was on it stays, so don't delete the app first. AutoFill in Safari and other apps isn't allowed with a free account.
+- It fetches changes while the app is open. PassRat on the Mac has to be open to send them.
+- If you lose the iPhone, click **Remove…** next to it under **Devices** on the Mac. It gets nothing new, and deletes everything the next time PassRat opens there with internet. A phone that stays offline keeps what it has, behind Face ID or its passcode, so change those passwords too.
 - The simulator can't make a key that asks for Face ID, so there the app asks for it, but the chip doesn't enforce it. On a real iPhone the chip does.
 
 ## Projects and secrets
@@ -187,7 +192,7 @@ cd worker && npm test
 
 The R2 test uses a stand-in on this Mac that checks signatures. It needs `python3` with `botocore`, and is skipped without it. `PASSRAT_PICTURES=folder swift test --filter testPagesDraw` saves a picture of each page.
 
-To test the iPhone app, start `Tests/r2/stand-in.py`, play the Mac with `PhoneTests` (see the file), and start a debug build in the simulator with `SIMCTL_CHILD_PASSRAT_TEST_PORT=<port> xcrun simctl launch booted com.thexssrat.passrat.phone`. The key is `test-id` / `test-secret`.
+To test the iPhone app, start `node Tests/phone/worker.mjs`, which runs the real Worker on this Mac with an empty bucket. Play the Mac with `PhoneTests` (see the file), and start a debug build in the simulator with `SIMCTL_CHILD_PASSRAT_TEST_WORKER=<address> xcrun simctl launch booted com.thexssrat.passrat.phone`.
 
 The extension test uses made-up logins and a stand-in for the app. It needs Playwright and Chrome for Testing:
 

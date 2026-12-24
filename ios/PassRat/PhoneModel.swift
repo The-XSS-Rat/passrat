@@ -2,21 +2,23 @@ import LocalAuthentication
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The vault on this iPhone. It uses the same code and files as the Mac app: to the Macs, this phone is one more
-/// approved device, with its own keys in its own security chip.
+/// The vault on this iPhone. It joins with a serial key made on a Mac and holds only what that Mac shares with it,
+/// sealed to keys in this phone's own security chip. Nothing can be changed here.
 final class PhoneModel: ObservableObject {
     @Published private(set) var logins: [Login] = []
     @Published private(set) var projects: [Project] = []
-    @Published private(set) var state = Sharing.State()
+    @Published private(set) var state = Member.State.none
     @Published private(set) var unlocked = false
     @Published private(set) var busy = false
     /// Why the vault can't be opened at all.
     @Published private(set) var broken: String?
     @Published var note = ""
+    /// Why the last sync didn't work.
+    @Published private(set) var problem: String?
 
     private(set) var vault: Vault?
-    private var sharing: Sharing?
-    private let queue = DispatchQueue(label: "sharing")
+    private var member: Member?
+    private let queue = DispatchQueue(label: "member")
     private var ticks = 0
     private var shouldAsk = true
 
@@ -27,7 +29,7 @@ final class PhoneModel: ObservableObject {
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let self else { return }
             ticks += 1
-            if state.looking || !state.waitingFor.isEmpty || ticks % 10 == 0 { sync() }
+            if case .joining = state { sync() } else if ticks % 10 == 0 { sync() }
         }
     }
 
@@ -40,17 +42,28 @@ final class PhoneModel: ObservableObject {
             try directory.setResourceValues(values)
             let vault = try Vault.openOnThisMac(directory: directory)
             self.vault = vault
-            sharing = try Sharing.openOnThisMac(vault: vault, directory: directory, openCloud: PhoneKeychain.open)
+            member = Member(directory: directory, vault: vault, syncKey: try Sharing.chipKey(directory: directory), tokens: PhoneKeychain(), files: false) {
+                WorkerLine(base: Self.address($0), agent: "PassRat-iPhone")
+            }
             vault.changed = { [weak self] in DispatchQueue.main.async { self?.refresh() } }
             broken = nil
         } catch { broken = Self.words(error) }
         refresh()
     }
 
+    private static func address(_ host: String) -> URL {
+        #if DEBUG && targetEnvironment(simulator)
+        // Tests run the Worker on the Mac. A build for a real iPhone doesn't have this.
+        if let test = ProcessInfo.processInfo.environment["PASSRAT_TEST_WORKER"].flatMap(URL.init(string:)) { return test }
+        #endif
+        // `Serial` accepts only a plain host name.
+        return URL(string: "https://\(host)")!
+    }
+
     private func refresh() {
         logins = vault?.list() ?? []
         projects = vault?.projects ?? []
-        if let now = sharing?.state, now != state { state = now }
+        if let now = member?.state, now != state { state = now }
     }
 
     // MARK: Lock
@@ -81,41 +94,32 @@ final class PhoneModel: ObservableObject {
     // MARK: Sync
 
     func sync() {
-        guard let sharing, sharing.state.isOn else { return }
-        queue.async { [weak self] in sharing.sync(); DispatchQueue.main.async { self?.refresh() } }
-    }
-
-    func connect(_ place: R2Place, _ key: R2Key, done: @escaping (Bool) -> Void) {
-        guard let sharing else { return }
-        run(done) {
-            try PhoneKeychain.save(key, for: place)
-            do { _ = try sharing.moveToCloud(place, store: R2Store(place: place, key: key), leaveOut: [], tidy: false) } catch {
-                PhoneKeychain.delete(place)
-                throw error
-            }
+        guard let member else { return }
+        queue.async { [weak self] in
+            // Without a serial key there is nothing to fetch, and the reason why it stopped stays on the screen.
+            guard member.state != .none, member.state != .cutOff else { return }
+            var problem: String?
+            do { try member.sync() } catch { problem = Self.words(error) }
+            DispatchQueue.main.async { self?.problem = problem; self?.refresh() }
         }
     }
 
-    func lookAgain() {
-        guard let sharing else { return }
-        // With a place set up already, the folder isn't used.
-        run { try sharing.share(in: Self.directory) }
+    func join(_ serial: String) {
+        guard let member else { return }
+        busy = true; note = ""; problem = nil
+        queue.async { [weak self] in
+            var problem = ""
+            do { try member.join(serial) } catch { problem = Self.words(error) }
+            DispatchQueue.main.async { self?.busy = false; self?.note = problem; self?.refresh() }
+        }
     }
 
-    func allow(_ found: Sharing.Found) {
-        guard let sharing else { return }
-        busy = true
-        approve("share the vault with your Mac. Both should show \(found.number)") { try sharing.approve(found, context: $0) } done: { [weak self] _ in self?.busy = false }
-    }
-
-    /// Takes the vault off this iPhone. The Macs and the bucket keep theirs.
+    /// Takes everything off this iPhone, its keys included. The Mac keeps everything.
     func erase() {
         guard !busy else { return }
         busy = true
-        approve("erase the vault on this iPhone") { [self] _ in
-            let place = sharing?.place
-            try sharing?.stop()
-            if let place { PhoneKeychain.delete(place) }
+        approve("erase PassRat on this iPhone") { [self] _ in
+            try member?.leave()
             try FileManager.default.removeItem(at: Self.directory)
         } done: { [weak self] worked in
             self?.busy = false
@@ -123,26 +127,7 @@ final class PhoneModel: ObservableObject {
         }
     }
 
-    private func run(_ done: @escaping (Bool) -> Void = { _ in }, _ work: @escaping () throws -> Void) {
-        busy = true; note = ""
-        queue.async { [weak self] in
-            var problem = ""
-            do { try work() } catch { problem = Self.words(error) }
-            DispatchQueue.main.async { self?.busy = false; self?.note = problem; self?.refresh(); done(problem.isEmpty) }
-        }
-    }
-
-    // MARK: Logins
-
-    func save(site: String, username: String, password: String) -> Bool {
-        do { try vault?.save(site: site, username: username, password: password) } catch { note = Self.words(error); return false }
-        refresh(); sync()
-        return true
-    }
-
-    func delete(_ login: Login) {
-        approve("delete the login for \(login.title) on all your devices") { [self] _ in try vault?.delete(id: login.id) } done: { [weak self] _ in self?.sync() }
-    }
+    // MARK: Values
 
     /// Other devices don't get it through Universal Clipboard, and iOS drops it after 45 seconds.
     static func copy(_ value: String) {
@@ -151,27 +136,26 @@ final class PhoneModel: ObservableObject {
 
     /// The shared code was written for Macs.
     static func words(_ error: Error) -> String {
-        guard error is PassRatError || error is StoreProblem else { return "That did not work." }
+        guard error is PassRatError || error is MemberProblem else { return "That did not work." }
         return error.localizedDescription.replacingOccurrences(of: "this Mac's", with: "this iPhone's").replacingOccurrences(of: "this Mac", with: "this iPhone")
-            .replacingOccurrences(of: " under Storage", with: " under Sync")
     }
 }
 
-/// The key for the bucket. It never leaves this iPhone and isn't in a backup.
-enum PhoneKeychain {
-    private static func query(_ place: R2Place) -> [CFString: Any] {
-        [kSecClass: kSecClassGenericPassword, kSecAttrService: "PassRat.r2", kSecAttrAccount: "\(place.endpoint.host ?? "")/\(place.bucket)"]
+/// The token for the Worker. It never leaves this iPhone and isn't in a backup.
+struct PhoneKeychain: TokenPlace {
+    private let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "PassRat.member", kSecAttrAccount: "token"]
+
+    func save(_ token: String) throws {
+        delete()
+        let item = query.merging([kSecValueData: Data(token.utf8), kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]) { $1 }
+        guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw MemberProblem.keychain }
     }
-    static func save(_ key: R2Key, for place: R2Place) throws {
-        delete(place)
-        let item = query(place).merging([kSecValueData: try JSONEncoder().encode(key), kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]) { $1 }
-        guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw StoreProblem.keychain }
-    }
-    static func delete(_ place: R2Place) { SecItemDelete(query(place) as CFDictionary) }
-    static func open(_ place: R2Place) throws -> SyncStore {
+    func delete() { SecItemDelete(query as CFDictionary) }
+    func load() throws -> String? {
         var found: CFTypeRef?
-        guard SecItemCopyMatching(query(place).merging([kSecReturnData: true]) { $1 } as CFDictionary, &found) == errSecSuccess,
-              let data = found as? Data, let key = try? JSONDecoder().decode(R2Key.self, from: data) else { throw StoreProblem.noKey }
-        return R2Store(place: place, key: key)
+        let status = SecItemCopyMatching(query.merging([kSecReturnData: true]) { $1 } as CFDictionary, &found)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = found as? Data else { throw MemberProblem.keychain }
+        return String(decoding: data, as: UTF8.self)
     }
 }

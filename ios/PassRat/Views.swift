@@ -3,8 +3,6 @@ import SwiftUI
 
 struct RootView: View {
     @ObservedObject var model: PhoneModel
-    private enum Tab { case logins, projects, sync }
-    @State private var tab: Tab?
 
     var body: some View {
         if let broken = model.broken {
@@ -17,16 +15,14 @@ struct RootView: View {
                 Text(model.note).foregroundStyle(.secondary)
             }
             .padding()
-        } else if !model.state.isOn {
-            NavigationStack { ConnectView(model: model) }
-        } else {
-            // Until a Mac shares the vault there is nothing else to do.
-            TabView(selection: Binding(get: { tab ?? (model.state.sharedWith.isEmpty && model.logins.isEmpty ? .sync : .logins) }, set: { tab = $0 })) {
-                NavigationStack { LoginsView(model: model) }.tabItem { Label("Logins", systemImage: "key") }.tag(Tab.logins)
-                NavigationStack { ProjectsView(model: model) }.tabItem { Label("Projects", systemImage: "folder") }.tag(Tab.projects)
-                NavigationStack { SyncView(model: model) }.tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
-                    .badge(model.state.found.count).tag(Tab.sync)
+        } else if model.state == .joined {
+            TabView {
+                NavigationStack { LoginsView(model: model) }.tabItem { Label("Logins", systemImage: "key") }
+                NavigationStack { ProjectsView(model: model) }.tabItem { Label("Projects", systemImage: "folder") }
+                NavigationStack { DeviceView(model: model) }.tabItem { Label("This iPhone", systemImage: "iphone") }
             }
+        } else {
+            NavigationStack { if case .joining(let number) = model.state { WaitingView(model: model, number: number) } else { JoinView(model: model) } }
         }
     }
 }
@@ -38,92 +34,92 @@ struct Problem: View {
 
 // MARK: First use
 
-struct ConnectView: View {
+struct JoinView: View {
     @ObservedObject var model: PhoneModel
-    @State private var address = ""
-    @State private var bucket = ""
-    @State private var id = ""
-    @State private var secret = ""
-
-    private var place: R2Place? {
-        #if DEBUG && targetEnvironment(simulator)
-        // Tests use a stand-in for R2 on the Mac. A build for a real iPhone doesn't have this.
-        if let port = ProcessInfo.processInfo.environment["PASSRAT_TEST_PORT"] { return R2Place(endpoint: URL(string: "http://127.0.0.1:\(port)")!, bucket: "passrat") }
-        #endif
-        return R2Place(address: address, bucket: bucket)
-    }
+    @State private var serial = ""
 
     var body: some View {
         Form {
+            if model.state == .cutOff { Section { Label("This iPhone's access was removed on your Mac. Everything shared with it was deleted here.", systemImage: "iphone.slash") } }
             Section {
-                Text("Use the vault from your Macs on this iPhone. It has to be in your R2 bucket. You approve this iPhone on each Mac.")
+                Text("1. On your Mac, open PassRat, then Devices, and make a serial key for this iPhone.")
+                Text("2. Choose what this iPhone may use.")
+                Text("3. Copy the serial key on your Mac and paste it below.")
+            } footer: { Text("A serial key works once. This iPhone gets only what you chose.") }
+            Section("Serial key") {
+                TextField("PR1-…", text: $serial, axis: .vertical).font(.body.monospaced()).lineLimit(2...6)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.oneTimeCode)
+                PasteButton(payloadType: String.self) { texts in DispatchQueue.main.async { serial = texts.first ?? "" } }
             }
-            Section {
-                Text("1. In Cloudflare, open R2, then Manage next to API Tokens.")
-                Text("2. Create a token for this iPhone with Object Read & Write, for the bucket of your vault only.")
-                Text("3. Copy the values into the fields below. Text you copy on your Mac can be pasted here.")
-                Link("Open Cloudflare R2", destination: URL(string: "https://dash.cloudflare.com/?to=/:account/r2/overview")!)
-            } header: { Text("Make a key for this iPhone") } footer: { Text("A key of its own means you can cut off only this iPhone if you lose it.") }
-            Section {
-                TextField("S3 API address", text: $address).keyboardType(.URL)
-                TextField("Bucket, if not in the address", text: $bucket)
-                TextField("Access Key ID", text: $id)
-                SecureField("Secret Access Key", text: $secret).textContentType(.oneTimeCode)
-            } header: { Text("Your bucket") } footer: {
-                if !address.isEmpty && place == nil { Text(StoreProblem.badAddress.localizedDescription) }
-            }
-            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            if model.state != .cutOff { SyncProblem(model: model) }
             Problem(model: model)
             Section {
-                Button {
-                    // An empty field when the page closes, or iOS offers to save the key in its own passwords.
-                    let typed = secret
-                    secret = ""
-                    if let place { model.connect(place, R2Key(id: id, secret: typed)) { if !$0 { secret = typed } } }
-                } label: { HStack { Text("Connect"); if model.busy { Spacer(); ProgressView() } } }
-                    .disabled(place == nil || id.isEmpty || secret.isEmpty || model.busy)
+                Button { model.join(serial) } label: { HStack { Text("Join"); if model.busy { Spacer(); ProgressView() } } }
+                    .disabled(serial.isEmpty || model.busy)
             }
         }
         .navigationTitle("PassRat")
     }
 }
 
-// MARK: Sync
+struct WaitingView: View {
+    @ObservedObject var model: PhoneModel
+    let number: String?
+    @State private var stopping = false
 
-struct SyncView: View {
+    var body: some View {
+        Form {
+            Section {
+                if let number {
+                    Text("Approve this iPhone on your Mac").font(.headline)
+                    Text(number).font(.largeTitle.monospacedDigit().bold())
+                    Text("Approve it only if your Mac shows this number.").foregroundStyle(.secondary)
+                } else {
+                    HStack(spacing: 12) { ProgressView(); Text("Waiting for your Mac. Keep PassRat open there.") }
+                }
+            }
+            SyncProblem(model: model)
+            Problem(model: model)
+            Section { Button("Stop", role: .destructive) { stopping = true }.disabled(model.busy) }
+        }
+        .navigationTitle("Almost there")
+        .confirmationDialog("Stop joining?", isPresented: $stopping, titleVisibility: .visible) {
+            Button("Stop", role: .destructive) { model.erase() }
+        } message: { Text("This serial key can't be used again. You make a new one on your Mac.") }
+    }
+}
+
+struct SyncProblem: View {
+    @ObservedObject var model: PhoneModel
+    var body: some View { if let problem = model.problem { Section { Text(problem).foregroundStyle(.red) } } }
+}
+
+// MARK: This iPhone
+
+struct DeviceView: View {
     @ObservedObject var model: PhoneModel
     @State private var erasing = false
 
     var body: some View {
         Form {
             Section {
-                ForEach(model.state.sharedWith) { mac in Label("Shared with \(mac.name)", systemImage: "checkmark.circle.fill") }
-                ForEach(model.state.found) { found in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Found a Mac").font(.headline)
-                        Text(found.number).font(.largeTitle.monospacedDigit().bold())
-                        Text("Allow it only if your own Mac shows this number.").foregroundStyle(.secondary)
-                        Button("Allow…") { model.allow(found) }.buttonStyle(.borderedProminent).disabled(model.busy)
-                    }
-                }
-                if model.state.found.isEmpty {
-                    if !model.state.waitingFor.isEmpty { Label("Waiting for your Mac. Approve this iPhone there.", systemImage: "hourglass") }
-                    else if model.state.looking {
-                        HStack(spacing: 12) { ProgressView(); Text("Looking for your Mac. On the Mac, open PassRat, then Storage, and click Add Another Mac or Look Again.") }
-                    } else if model.state.sharedWith.isEmpty { Text("No Mac yet.") }
-                }
-                if !model.state.looking { Button("Add a Mac") { model.lookAgain() }.disabled(model.busy) }
-            } header: { Text("Your Macs") } footer: { Text("Approve this iPhone on each Mac you save logins on. Keep PassRat open on both while they find each other.") }
-            if let problem = model.state.problem { Section { Text(problem.replacingOccurrences(of: "this Mac", with: "this iPhone")).foregroundStyle(.red) } }
+                Label("Joined", systemImage: "checkmark.circle.fill")
+                Button("Check for Changes") { model.sync() }
+            } footer: { Text("Your Mac decides what is on this iPhone. Change it there, under Devices. PassRat must be open on the Mac to send changes.") }
+            SyncProblem(model: model)
+            Section("If you lose this iPhone") {
+                Text("On your Mac, open PassRat, then Devices, and remove this iPhone. It then gets nothing new, and it deletes everything the next time PassRat is opened with internet.")
+                Text("Then change the passwords that were on it.")
+            }
             Problem(model: model)
             Section {
                 Button("Erase From This iPhone", role: .destructive) { erasing = true }.disabled(model.busy)
-            } footer: { Text("Your Macs keep everything. If you lose this iPhone, delete its key in Cloudflare and change your passwords.") }
+            } footer: { Text("Your Mac keeps everything. Remove this iPhone there too.") }
         }
-        .navigationTitle("Sync")
-        .confirmationDialog("Erase the vault on this iPhone?", isPresented: $erasing, titleVisibility: .visible) {
+        .navigationTitle("This iPhone")
+        .confirmationDialog("Erase PassRat on this iPhone?", isPresented: $erasing, titleVisibility: .visible) {
             Button("Erase", role: .destructive) { model.erase() }
-        } message: { Text("Something you saved here that hasn't reached a Mac yet is lost.") }
+        } message: { Text("To use it here again you need a new serial key.") }
     }
 }
 
@@ -132,7 +128,6 @@ struct SyncView: View {
 struct LoginsView: View {
     @ObservedObject var model: PhoneModel
     @State private var search = ""
-    @State private var adding = false
 
     private var shown: [Login] { search.isEmpty ? model.logins : model.logins.filter { $0.title.localizedCaseInsensitiveContains(search) || $0.username.localizedCaseInsensitiveContains(search) } }
 
@@ -149,14 +144,12 @@ struct LoginsView: View {
         }
         .overlay {
             if model.logins.isEmpty {
-                ContentUnavailableView("No logins yet", systemImage: "key", description: Text(model.state.sharedWith.isEmpty ? "Open Sync to connect your Mac." : "Add one with the plus button."))
+                ContentUnavailableView("No logins yet", systemImage: "key", description: Text("Share logins with this iPhone on your Mac, under Devices."))
             } else if shown.isEmpty { ContentUnavailableView.search(text: search) }
         }
         .searchable(text: $search)
         .refreshable { model.sync() }
         .navigationTitle("Logins")
-        .toolbar { Button("Add Login", systemImage: "plus") { adding = true } }
-        .sheet(isPresented: $adding) { NavigationStack { AddLoginView(model: model) } }
     }
 }
 
@@ -164,7 +157,6 @@ struct LoginView: View {
     @ObservedObject var model: PhoneModel
     let login: Login
     @Environment(\.dismiss) private var dismiss
-    @State private var deleting = false
 
     var body: some View {
         Form {
@@ -176,13 +168,9 @@ struct LoginView: View {
             if let version = login.version { Section { Text("There are two passwords for this login. This one was \(version). Choose which one to keep on a Mac.") } }
             if login.hasSite, let url = URL(string: login.site) { Section { Link("Open \(login.title)", destination: url) } }
             Problem(model: model)
-            Section { Button("Delete Login", role: .destructive) { deleting = true } }
         }
         .navigationTitle(login.title.replacingOccurrences(of: "https://", with: ""))
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Delete this login on all your devices?", isPresented: $deleting, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { model.delete(login) }
-        }
         .onChange(of: model.logins) { _, now in if !now.contains(where: { $0.id == login.id }) { dismiss() } }
     }
 }
@@ -209,46 +197,10 @@ struct SecretSection: View {
                     var value = ""
                     model.approve("show the \(what) for \(title)") { value = try open($0) } done: { if $0 { shown = value } }
                 }
-            } else { Text("A Mac that has this \(what) still has to approve this iPhone. Open Sync and choose Add a Mac.") }
+            } else { Text("A Mac that has this \(what) has to share it with this iPhone again.") }
         } footer: { if ready { Text("A copied \(what) is cleared after 45 seconds. Until then other apps can paste it.") } }
         .task(id: shown) { if shown != nil { try? await Task.sleep(for: .seconds(30)); if !Task.isCancelled { shown = nil } } }
         .task(id: copied) { if copied { try? await Task.sleep(for: .seconds(3)); copied = false } }
-    }
-}
-
-struct AddLoginView: View {
-    @ObservedObject var model: PhoneModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var noSite = false
-    @State private var site = ""
-    @State private var username = ""
-    @State private var password = ""
-
-    private var place: String? { noSite ? Origin.named(site) : Origin.normalize(site) }
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle("Not for a website", isOn: $noSite)
-                TextField(noSite ? "Name, such as Home Wi-Fi" : "Website", text: $site).keyboardType(noSite ? .default : .URL)
-                TextField("Username", text: $username)
-                SecureField("Password", text: $password).textContentType(.oneTimeCode)
-            } footer: { Text("The same website and username replaces the old password on all your devices.") }
-            .textInputAutocapitalization(.never).autocorrectionDisabled()
-            Problem(model: model)
-        }
-        .navigationTitle("Add Login").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Save") {
-                    guard let place, model.save(site: place, username: username, password: password) else { return }
-                    // As in ConnectView, empty before the page closes.
-                    password = ""
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { dismiss() }
-                }.disabled(place == nil || password.isEmpty)
-            }
-        }
     }
 }
 
@@ -258,7 +210,7 @@ struct ProjectsView: View {
     @ObservedObject var model: PhoneModel
     var body: some View {
         List(model.projects) { project in NavigationLink(project.name) { ProjectView(model: model, project: project) } }
-            .overlay { if model.projects.isEmpty { ContentUnavailableView("No projects", systemImage: "folder", description: Text("Projects from your Macs show up here.")) } }
+            .overlay { if model.projects.isEmpty { ContentUnavailableView("No projects", systemImage: "folder", description: Text("Share projects with this iPhone on your Mac, under Devices.")) } }
             .navigationTitle("Projects")
     }
 }

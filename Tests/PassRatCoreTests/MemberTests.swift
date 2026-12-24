@@ -150,6 +150,29 @@ final class MemberTests: XCTestCase {
         XCTAssertEqual(try phone.vault.openFile(id: id, context: ok).data, Data("made-up".utf8))
     }
 
+    func testApprovedBeforeThisDeviceShowsTheNumber() throws {
+        let (_, sharing) = try mac()
+        // Which side has the number first depends on the ids.
+        for _ in 0..<40 {
+            let phone = try phone()
+            try phone.join(try sharing.makeSerial(name: "My iPhone", shared: ["login/https://one.example/rat"]))
+            while phone.state == .joining(number: nil) {
+                sharing.sync()
+                if let waiting = sharing.state.serials.first(where: { $0.number != nil }) {
+                    try sharing.approve(serial: waiting.id, number: waiting.number!, context: ok)
+                    XCTAssertThrowsError(try phone.sync()) { XCTAssertEqual($0 as? MemberProblem, .tooEarly) }
+                    XCTAssertEqual(phone.state, .none)
+                    return
+                }
+                try phone.sync()
+            }
+            try phone.member.leave()
+            line.token = nil
+            for serial in sharing.state.serials { try sharing.cancelSerial(id: serial.id) }
+        }
+        XCTFail("the Mac never had the number first")
+    }
+
     func testAnotherMacThanTheSerialKeySaysIsRefused() throws {
         let (_, sharing) = try mac(), phone = try phone()
         line.liar = true
