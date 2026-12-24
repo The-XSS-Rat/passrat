@@ -64,7 +64,8 @@ enum MCP {
          ] as [String: Any]] as [String: Any]],
         tool("request_access", "Ask the person for access to a project. They decide in PassRat.", place.merging(["reason": "What you need it for, in one sentence"]) { $1 }, ["project", "environment"], readOnly: false),
         tool("ask_person", "Show the person a question on top of their other windows on this Mac. They click an option or type an answer. Returns at once with a question id and a command that waits for the answer.",
-             ["question": "The question, at most 500 characters. It must make sense by itself", "thread": "Title of the thread or task you work in, so they know who asks"],
+             ["question": "The question, at most 500 characters. It must make sense by itself", "thread": "Title of the thread or task you work in, so they know who asks",
+              "link": "Address that opens this thread or session in Claude, starting with claude://claude.ai/ or https://claude.ai/, if you know it"],
              lists: ["options": "2 to 5 short answers to click, the one you recommend first"], ["question", "thread", "options"], readOnly: false),
         tool("check_answer", "See whether the person answered a question from ask_person.", ["question_id": "id from ask_person"], ["question_id"], readOnly: true),
         tool("withdraw_question", "Take a question from ask_person off the screen, such as when the person answered in the chat.", ["question_id": "id from ask_person"], ["question_id"], readOnly: false),
@@ -107,7 +108,7 @@ enum MCP {
             }
             return send(Request(action: "import", project: text("project"), environment: text("environment"), folder: FileManager.default.currentDirectoryPath, pointers: pointers))
         case "request_access": return send(Request(action: "access", project: text("project"), environment: text("environment"), reason: text("reason")))
-        case "ask_person": return send(Request(action: "ask", name: text("question"), names: args["options"] as? [String], reason: text("thread")))
+        case "ask_person": return send(Request(action: "ask", site: text("link"), name: text("question"), names: args["options"] as? [String], reason: text("thread")))
         case "check_answer": return send(Request(action: "answer", id: text("question_id")))
         case "withdraw_question": return send(Request(action: "withdraw", id: text("question_id")))
         case "list_logins": return send(Request(action: "list"))

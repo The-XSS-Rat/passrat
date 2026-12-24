@@ -7,13 +7,22 @@ struct Question: Codable, Equatable, Identifiable {
     let id, agent, topic, text: String
     let options: [String]
     let at: Date
+    /// Opens the thread in Claude.
+    var link: URL?
+
+    /// Only Claude's own addresses, because the agent makes the link and the person clicks it.
+    static func link(_ text: String) -> URL? {
+        guard text.count <= 500, text.unicodeScalars.allSatisfy({ $0.isASCII && $0.value > 32 }), let parts = URLComponents(string: text),
+              ["https", "claude"].contains(parts.scheme), parts.host == "claude.ai", parts.port == nil, parts.user == nil, parts.password == nil else { return nil }
+        return parts.url
+    }
 
     /// The person must see all of what they answer, so nothing too long is shown.
     static func fits(text: String, topic: String) -> Bool { (1...500).contains(text.count) && (1...80).contains(topic.count) }
     static func fits(options: [String]) -> Bool { (2...5).contains(options.count) && Set(options).count == options.count && options.allSatisfy { (1...120).contains($0.count) } }
     /// Also checked for what was on disk, which another program could have changed.
     var isShowable: Bool {
-        Self.fits(text: text, topic: topic) && Self.fits(options: options) && (1...100).contains(agent.count)
+        (link.map { Self.link($0.absoluteString) != nil } ?? true) && Self.fits(text: text, topic: topic) && Self.fits(options: options) && (1...100).contains(agent.count)
             && ([agent, topic, text] + options).allSatisfy { $0.unicodeScalars.allSatisfy(Vault.isPlain) }
     }
 }
@@ -39,12 +48,12 @@ final class QuestionBook {
     var all: [Question] { lock.withLock { tidy(); return open } }
 
     /// The same question again gives the one that is already open. Nothing when there are too many.
-    func add(agent: String, topic: String, text: String, options: [String]) -> Question? {
+    func add(agent: String, topic: String, text: String, options: [String], link: URL? = nil) -> Question? {
         let result: (question: Question?, new: Bool) = lock.withLock {
             tidy()
             if let same = open.first(where: { $0.agent == agent && $0.topic == topic && $0.text == text && $0.options == options }) { return (same, false) }
             guard open.count < Self.most else { return (nil, false) }
-            let question = Question(id: UUID().uuidString.lowercased(), agent: agent, topic: topic, text: text, options: options, at: now())
+            let question = Question(id: UUID().uuidString.lowercased(), agent: agent, topic: topic, text: text, options: options, at: now(), link: link)
             open.append(question)
             save()
             return (question, true)
@@ -105,7 +114,9 @@ extension Service {
             guard Question.fits(options: options) else {
                 return Reply(ok: false, message: "Give 2 to 5 different options of at most 120 characters each. The person can always type another answer.")
             }
-            guard let question = questions.add(agent: agent.name, topic: topic, text: text, options: options) else {
+            let link = request.site.flatMap(Question.link)
+            guard request.site == nil || link != nil else { return Reply(ok: false, message: "The link must start with https://claude.ai/ or claude://claude.ai/. Leave it out if you don't know it.") }
+            guard let question = questions.add(agent: agent.name, topic: topic, text: text, options: options, link: link) else {
                 return Reply(ok: false, message: "\(QuestionBook.most) questions are already open. Ask in the chat instead.")
             }
             log.add(Activity(agent: agent.name, what: "Asked: \(text)", ok: true))
@@ -303,6 +314,7 @@ private struct QuestionBox: View {
             HStack {
                 Button("Don't Answer") { desk.answer(question, nil) }
                 Spacer()
+                if let link = question.link { Button("Open Thread") { NSWorkspace.shared.open(link) } }
                 Button("Later") { desk.hide() }
             }
         }

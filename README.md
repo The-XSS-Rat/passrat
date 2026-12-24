@@ -114,7 +114,7 @@ PassRat runs the command itself, with the secrets as environment variables, and 
 
 ### Questions
 
-An agent can ask you something with `ask_person`. The question comes up in the top right corner, above other windows, with a sound. Click an option or type an answer. **Later** puts it away, and **Show Question** in the PassRat menu brings it back. **Don't Answer** closes it, and the agent is told not to take that as a yes.
+An agent can ask you something with `ask_person`. The question comes up in the top right corner, above other windows, with a sound. Click an option or type an answer. **Later** puts it away, and **Show Question** in the PassRat menu brings it back. **Don't Answer** closes it, and the agent is told not to take that as a yes. **Open Thread** goes to the thread in Claude, if the agent gave its address. PassRat only accepts addresses on claude.ai.
 
 - The agent runs `PassRat wait <id>` in the background. That ends when you answer, so the thread carries on by itself. `check_answer` and `withdraw_question` are there as well.
 - A question opens nothing in the vault and never asks for Touch ID. The answer goes to the agent as plain text, so never type a password there.
