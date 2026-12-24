@@ -111,3 +111,9 @@ is a serial with its derived values and a proof.
 - `site` can also be `name:` followed by a name of 1 to 60 characters without `/`, such as `name:Home Wi-Fi`. Everything else is the same, the binding (`id`, `site`, `username`) and the scope (`login/<site>/<username>`) included.
 - Show the part after `name:`. Never fill it on a page or make it a link: only copy and show.
 - An address always starts with `http`, so the two can't be confused.
+
+## The owner's own devices (Mac 0.11.0, iPhone 0.2.0)
+
+- The owner's other Mac and iPhone can join with a serial key too, as described above. Nothing in the format changed. Their code is `Sources/PassRatCore/Member.swift`.
+- They use a new random device id for each serial key, because a removed id stays blocked for good. That is what lets a removed device come back.
+- The scope `logins` stands for all logins, also later ones. Like the other scopes, it never leaves the owner's Macs.
