@@ -133,7 +133,7 @@ final class AppTests: XCTestCase {
         try draw("Pick", PickView(model: model, project: project, environment: "dev", close: {}, picked: picks))
         let found = [("DISCORD_WEBHOOK", "~/notes/webhooks.md, DISCORD_WEBHOOK", "x" as String?), ("OPENPROJECT_KEY", "~/.config/openproject/config.json, apiKey", "y"), ("JENKINS_TOKEN", "~/.jenkins.xml, after “<token>”", nil)]
             .enumerated().map { ImportAsk.Item(id: $0.offset, name: $0.element.0, place: $0.element.1, value: $0.element.2) }
-        try draw("ImportAsk", ImportAskView(ask: ImportAsk(agent: "Claude", project: project, environment: "dev", items: found), vault: service.vault, log: service.log, close: {}))
+        try draw("ImportAsk", ImportAskView(ask: ImportAsk(agent: "Claude", project: project, environment: "dev", items: found), vault: service.vault, log: service.log, unlock: service.unlock, close: {}))
         try draw("SendOnce", SendOnceView(model: share, vault: service.vault, source: .typed, close: {}))
         try draw("NewSerial", NewSerialView(model: share, app: model, close: {}))
         let asks = PasskeyAsk(site: "github.example", challenge: "AAAA", account: "cmF0", username: "rat")
@@ -311,6 +311,26 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(try unlock.with("a") { _ -> Int in if first { first = false; throw CocoaError(.featureUnsupported) }; return 7 }, 7); XCTAssertEqual(asked, 6)
         // A login that is gone is no reason to ask again.
         XCTAssertThrowsError(try unlock.with("a") { _ in throw PassRatError.notFound }); XCTAssertEqual(asked, 6)
+    }
+
+    func testAddingAsksOnceADay() throws {
+        let unlock = Unlock(), project = try service.vault.addProject(name: "adding")
+        var asked = 0, yes = true
+        unlock.ask = { _, _ in asked += 1; return yes }
+        func add(_ name: String) -> String? {
+            let done = expectation(description: name)
+            var problem: String?
+            unlock.approve("import \(name)", { [vault = service.vault] _ in try vault.saveSecrets([.init(name: name, value: "made-up")], project: project.id, environment: "dev") }) {
+                XCTAssertTrue(Thread.isMainThread); problem = $0; done.fulfill()
+            }
+            wait(for: [done], timeout: 10)
+            return problem
+        }
+        XCTAssertNil(add("ONE")); XCTAssertNil(add("TWO")); XCTAssertEqual(asked, 1)
+        XCTAssertEqual(service.vault.secrets(project: project.id).map(\.name).sorted(), ["ONE", "TWO"])
+        unlock.close(); yes = false
+        XCTAssertEqual(add("THREE"), PassRatError.notApproved.localizedDescription); XCTAssertEqual(asked, 2)
+        XCTAssertEqual(service.vault.secrets(project: project.id).count, 2)
     }
 
     func testPasskeysOnlyForChrome() throws {

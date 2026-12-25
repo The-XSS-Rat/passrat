@@ -1,8 +1,9 @@
 import LocalAuthentication
 import PassRatCore
 
-/// After one Touch ID, what the person does themselves doesn't ask again for 24 hours: filling from Chrome, showing and copying.
-/// It keeps the approval, not the passwords. Nothing an agent asks for goes through here.
+/// After one Touch ID, what the person does themselves doesn't ask again for 24 hours: filling from Chrome, showing, copying,
+/// and adding things to the vault. It keeps the approval, not the passwords. Nothing an agent wants to use goes through here. An agent
+/// can start an import, but the person clicks it, and it only adds.
 final class Unlock {
     static let hours = 24
     private let lock = NSLock()
@@ -44,6 +45,15 @@ final class Unlock {
         }
         changed?()
         return result
+    }
+
+    /// The same for a window: works away from the main thread, then reports what went wrong on it.
+    func approve(_ reason: String, _ work: @escaping (LAContext) throws -> Void, done: @escaping (String?) -> Void) {
+        DispatchQueue.global().async { [self] in
+            var problem: String?
+            do { try with(reason, work) } catch { problem = (error as? PassRatError)?.localizedDescription ?? "That did not work. Nothing was changed on this Mac." }
+            DispatchQueue.main.async { done(problem) }
+        }
     }
 
     func close() {

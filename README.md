@@ -41,7 +41,7 @@ It uses the same vault as the app and Claude, on the Mac it runs on.
 2. In Chrome, open `chrome://extensions`, turn on **Developer mode** and drag the folder onto that page.
 3. Open a login page you saved a login for. Click the key in the login box, then approve with Touch ID.
 
-One approval lasts 24 hours for what you do yourself: filling with the key in Chrome, **Copy…** and **Show…**. Choose **Lock Now** from the PassRat menu to end it sooner. It also ends when PassRat restarts, such as for an update. Until then, anyone or anything that can use this Mac as you can fill and copy your passwords, and so can Claude if you let it control Chrome or PassRat. PassRat still asks each time for a fill that Claude asks for itself, commands of agents, passkeys, access, devices, one-time links, files and backups.
+One approval lasts 24 hours for what you do yourself: filling with the key in Chrome, **Copy…**, **Show…**, and adding things, also when Claude found the secrets to import. Choose **Lock Now** from the PassRat menu to end it sooner. It also ends when PassRat restarts, such as for an update. Until then, anyone or anything that can use this Mac as you can fill and copy your passwords, and so can Claude if you let it control Chrome or PassRat. PassRat still asks each time for a fill that Claude asks for itself, commands of agents, passkeys, access, devices, one-time links, files and backups.
 
 To add a login, click the PassRat icon in Chrome's toolbar and choose **Add a login for this site…**. Do these steps on each Mac and in each Chrome profile. After an update, restart Chrome.
 
@@ -123,7 +123,7 @@ An agent can ask you something with `ask_person`. The question comes up in the t
 - It works for agents on this Mac, not for Claude in the cloud. Claude's own permission prompts stay in Claude, and Claude may not count an answer from here as approval for a step it has blocked.
 - Questions stay open for a day, at most ten at a time, also when PassRat restarts for an update. Answers are never written to disk or the activity log, and go an hour after the agent read them. The text of the question is in the activity log. The panel is left out of screenshots and recordings.
 
-An agent can also bring in secrets that are already in files on this Mac. It tells PassRat the file and the name in it, not the value. PassRat reads the file, shows you the list, and saves after Touch ID. It never replaces a secret. The files stay as they are, so delete the values there yourself if nothing uses them. An agent that can read your files could still open them itself.
+An agent can also bring in secrets that are already in files on this Mac. It tells PassRat the file and the name in it, not the value. PassRat reads the file, shows you the list, and saves when you click **Import…**, after Touch ID if you didn't approve anything in the last 24 hours. It never replaces a secret. The files stay as they are, so delete the values there yourself if nothing uses them. An agent that can read your files could still open them itself.
 
 ## Import from Keysquid
 
