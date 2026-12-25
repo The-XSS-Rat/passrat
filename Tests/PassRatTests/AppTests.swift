@@ -170,7 +170,7 @@ final class AppTests: XCTestCase {
         }
         _ = try sharing.makeSerial(name: "Sam", shared: [project.id], edits: false)
         try service.vault.setPerson(id: UUID().uuidString.lowercased(), name: "Alex", publicKey: P256.KeyAgreement.PrivateKey().publicKey.x963Representation,
-                                    syncKey: P256.KeyAgreement.PrivateKey().publicKey.x963Representation, shared: [project.id, "login/https://bank.example/rat"], edits: false, context: LAContext())
+                                    syncKey: P256.KeyAgreement.PrivateKey().publicKey.x963Representation, shared: [project.id, "login/https://bank.example/rat"], edits: true, context: LAContext())
         _ = try sharing.makeLink(.text("x"), label: "API_KEY from Backend, dev", lasts: 3600)
         let ready = ShareModel(sharing)
         ready.loadLinks(); model.reload()
@@ -191,6 +191,8 @@ final class AppTests: XCTestCase {
         try phones.approve(number: XCTUnwrap(phoneModel.number), store: bucket)
         phoneModel.stop(); phoneModel.test(); settle { !phoneModel.note.isEmpty }
         XCTAssertEqual(phoneModel.all.map(\.name), ["My iPhone"]); XCTAssertNil(phoneModel.code); XCTAssertTrue(phoneModel.note.hasPrefix("Sent."))
+        let editing = try XCTUnwrap(service.vault.people.first); XCTAssertTrue(editing.mayEdit)
+        try draw("Edit device", EditPersonView(model: ready, app: model, person: editing, close: {}))
         try draw("DevicesPage", PeopleView(model: ready, join: join, app: model), NSSize(width: 720, height: 400))
         try draw("JoinBox", JoinBox(join: join), NSSize(width: 720, height: 120))
         try draw("StoragePage", StorageView(model: ready, app: model), NSSize(width: 720, height: 600))

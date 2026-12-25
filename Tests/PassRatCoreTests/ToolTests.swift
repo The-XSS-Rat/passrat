@@ -90,7 +90,7 @@ final class ToolTests: XCTestCase {
         let left = try run("(sleep 3; touch late) & echo done")
         XCTAssertEqual(left.output, "done\n"); XCTAssertFalse(left.timedOut)
         XCTAssertLessThan(try run("yes | head -c 5000000").output.count, 210_000)
-        XCTAssertFalse(Runner.isAllowed("PATH")); XCTAssertFalse(Runner.isAllowed("DYLD_INSERT_LIBRARIES")); XCTAssertTrue(Runner.isAllowed("API_KEY"))
+        for name in ["PATH", "NODE_OPTIONS", "GIT_SSH_COMMAND", "GIT_CONFIG_COUNT", "LD_PRELOAD"] { XCTAssertFalse(Runner.isAllowed(name), name) }; for name in ["GITHUB_TOKEN", "NODE_AUTH_TOKEN", "GIT_TOKEN"] { XCTAssertTrue(Runner.isAllowed(name), name) }; XCTAssertFalse(Runner.isAllowed("DYLD_INSERT_LIBRARIES")); XCTAssertTrue(Runner.isAllowed("API_KEY"))
         let env = try run("env; cat")
         XCTAssertFalse(env.output.contains("XCTest"), "the app's own environment stays out")
         XCTAssertThrowsError(try Command(["nope-made-up"], folder: dir.path, path: "/bin"))

@@ -13,7 +13,7 @@ struct PeopleView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                words("A device with a serial key gets only what you share with it, and can't change it.").foregroundStyle(.secondary)
+                words("A device with a serial key gets only what you share with it. It can change that only if you allow it under Edit.").foregroundStyle(.secondary)
                 Spacer()
                 Button("New Serial Key…", action: app.newSerial).disabled(model.worker == nil)
             }.padding(12)
@@ -44,6 +44,7 @@ struct PeopleView: View {
                             VStack(alignment: .leading) {
                                 Text(person.name).font(.headline)
                                 Text(summary(person)).foregroundStyle(.secondary)
+                                if person.mayEdit { Label("May add, change and delete", systemImage: "pencil").font(.caption) }
                                 if waiting > 0 { Text("\(waiting) shared items still need your approval. Choose Edit, then Save.").font(.caption).foregroundStyle(.orange) }
                                 Text("Device \(person.id.prefix(6).uppercased())").font(.caption).foregroundStyle(.secondary)
                             }
@@ -110,27 +111,44 @@ struct ShareChoice: View {
     private func on(_ scope: String) -> Binding<Bool> { Binding(get: { shared.contains(scope) }, set: { if $0 { shared.insert(scope) } else { shared.remove(scope) } }) }
 }
 
-private struct EditPersonView: View {
+/// Off for every device until the owner turns it on.
+struct EditsChoice: View {
+    @Binding var edits: Bool
+    let shared: Set<String>
+
+    var body: some View {
+        Toggle("This device may add, change and delete what you share with it", isOn: $edits)
+        if edits {
+            words("Only for your own device. This Mac takes its changes without asking for Touch ID, and a delete there deletes it everywhere."
+                  + (shared.contains(Sharing.logins) ? "" : " It can add logins only when you share all logins."))
+                .font(.callout).foregroundStyle(.orange)
+        }
+    }
+}
+
+struct EditPersonView: View {
     @ObservedObject var model: ShareModel
     @ObservedObject var app: AppModel
     let person: Person
     let close: () -> Void
     @State private var name = ""
     @State private var shared: Set<String> = []
+    @State private var edits = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("What \(person.name) may open").font(.headline)
             TextField("Name", text: $name)
             ShareChoice(app: app, shared: $shared)
+            EditsChoice(edits: $edits, shared: shared)
             words("Something you turn off may have been opened already. PassRat marks secrets and files, so you know what to replace.").foregroundStyle(.secondary)
             if !model.note.isEmpty { words(model.note).foregroundStyle(.red) }
             HStack {
                 Spacer()
                 Button("Cancel", action: close).keyboardShortcut(.cancelAction)
-                Button("Save…") { model.edit(person, name: name, shared: shared) { if $0 { app.reload(); close() } } }.keyboardShortcut(.defaultAction).disabled(name.isEmpty)
+                Button("Save…") { model.edit(person, name: name, shared: shared, edits: edits) { if $0 { app.reload(); close() } } }.keyboardShortcut(.defaultAction).disabled(name.isEmpty)
             }
-        }.padding(20).frame(width: 460).disabled(model.busy).onAppear { name = person.name; shared = person.shared; model.note = "" }
+        }.padding(20).frame(width: 460).disabled(model.busy).onAppear { name = person.name; shared = person.shared; edits = person.mayEdit; model.note = "" }
     }
 }
 
@@ -149,6 +167,7 @@ struct NewSerialView: View {
     let close: () -> Void
     @State var name = ""
     @State private var shared: Set<String> = []
+    @State private var edits = false
     @State var made = ""
     @State private var copied = false
 
@@ -159,6 +178,7 @@ struct NewSerialView: View {
                 TextField("Name", text: $name, prompt: Text("MacBook Air, my iPhone, or Sam"))
                 Text("Share these")
                 ShareChoice(app: app, shared: $shared)
+                EditsChoice(edits: $edits, shared: shared)
                 words("The key works for one device, once, within 7 days. The device gets nothing until you approve it here.").foregroundStyle(.secondary)
             } else {
                 Text("Serial key for \(name)").font(.headline)
@@ -174,7 +194,7 @@ struct NewSerialView: View {
                 if model.busy { ProgressView().controlSize(.small) }
                 Spacer()
                 Button(made.isEmpty ? "Cancel" : "Close", action: close).keyboardShortcut(.cancelAction)
-                if made.isEmpty { Button("Make Key") { model.makeSerial(name, shared) { made = $0 } }.keyboardShortcut(.defaultAction).disabled(name.isEmpty || shared.isEmpty) } else {
+                if made.isEmpty { Button("Make Key") { model.makeSerial(name, shared, edits: edits) { made = $0 } }.keyboardShortcut(.defaultAction).disabled(name.isEmpty || shared.isEmpty) } else {
                     Button(copied ? "Copied" : "Copy") {
                         NSPasteboard.general.prepareForNewContents(with: .currentHostOnly)
                         NSPasteboard.general.setString(made, forType: .string)

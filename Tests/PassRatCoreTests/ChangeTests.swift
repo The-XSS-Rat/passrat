@@ -320,4 +320,26 @@ final class ChangeTests: MemberCase {
         XCTAssertEqual(phone.logins, []); XCTAssertEqual(phone.vault.waitingChanges, [])
         XCTAssertEqual(vault.list(), [])
     }
+
+    /// A device picks the id of what it adds. With the id of a Mac or a project, deleting it again would take that away too.
+    func testAnAddCannotTakeSomeoneElsesId() throws {
+        let (vault, sharing) = try mac(), phone = try phone()
+        try vault.save(site: "one.example", username: "rat", password: "1")
+        let work = try vault.addProject(name: "work")
+        try vault.saveSecrets([.init(name: "KEY", value: "k")], project: work.id, environment: "dev")
+        let file = try vault.addFile(Data("x".utf8), name: "made-up.txt", project: work.id)
+        try join(phone, sharing, [Sharing.logins, work.id]); try allow(sharing, vault); try phone.sync()
+        let device = line.token!.device, me = vault.contents.mac, grant = try XCTUnwrap(vault.people[0].edits), before = vault.contents
+        let given = vault.content(for: vault.people[0], from: vault.shared, me: sharing.me)
+        let seal = try XCTUnwrap(before.logins[0].seals[me])
+        for id in [me, device, work.id, file] {
+            let login = SealedLogin(id: id, site: "https://new.example", username: "rat", savedOn: "", savedAt: Date(), seals: [device: seal, me: seal])
+            let secret = SealedSecret(id: id, project: work.id, environment: "dev", name: "NEW", savedOn: "", savedAt: Date(), seals: [device: seal, me: seal])
+            for add in [Change(id: UUID().uuidString.lowercased(), login: login, grant: grant), Change(id: UUID().uuidString.lowercased(), secret: secret, grant: grant)] {
+                let answers = try vault.take([add, Change(id: UUID().uuidString.lowercased(), replaces: [id], grant: grant)], from: device, given: given)
+                XCTAssertEqual(answers.first?.refusal, .damaged)
+            }
+        }
+        XCTAssertEqual(vault.contents, before)
+    }
 }

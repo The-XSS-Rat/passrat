@@ -59,7 +59,12 @@ public enum Runner {
     public struct Result: Equatable { public let status: Int32; public let output: String; public let timedOut: Bool }
     static let mostOutput = 200_000
     /// Names that would change which code runs instead of being read by it.
-    public static func isAllowed(_ name: String) -> Bool { !["PATH", "HOME", "SHELL", "USER", "TMPDIR", "IFS", "ENV", "BASH_ENV"].contains(name) && !name.hasPrefix("DYLD_") }
+    public static func isAllowed(_ name: String) -> Bool { !blocked.contains(name) && !["DYLD_", "LD_", "GIT_CONFIG"].contains { name.hasPrefix($0) } }
+    private static let blocked: Set<String> = [
+        "PATH", "HOME", "SHELL", "USER", "TMPDIR", "IFS", "ENV", "BASH_ENV", "ZDOTDIR", "PROMPT_COMMAND", "EDITOR", "VISUAL", "PAGER", "SSH_ASKPASS",
+        "NODE_OPTIONS", "NODE_PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PERL5OPT", "PERL5LIB", "RUBYOPT", "RUBYLIB",
+        "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "GIT_EDITOR", "GIT_PAGER", "GIT_EXTERNAL_DIFF", "GIT_EXEC_PATH",
+    ]
 
     public static func run(_ command: Command, secrets: [String: String], timeout: TimeInterval) throws -> Result {
         let own = ProcessInfo.processInfo.environment

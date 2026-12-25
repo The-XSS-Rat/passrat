@@ -163,9 +163,9 @@ final class ShareModel: ObservableObject {
         }
     }
 
-    func makeSerial(_ name: String, _ shared: Set<String>, done: @escaping (String) -> Void) {
+    func makeSerial(_ name: String, _ shared: Set<String>, edits: Bool, done: @escaping (String) -> Void) {
         var made = ""
-        run("The serial key could not be made.", { if $0 { done(made) } }) { [sharing] in made = try sharing.makeSerial(name: name, shared: shared, edits: false); return "" }
+        run("The serial key could not be made.", { if $0 { done(made) } }) { [sharing] in made = try sharing.makeSerial(name: name, shared: shared, edits: edits); return "" }
     }
 
     func cancel(_ serial: SerialState) { run("The serial key could not be cancelled.") { [sharing] in try sharing.cancelSerial(id: serial.id); return "" } }
@@ -175,8 +175,8 @@ final class ShareModel: ObservableObject {
         guard let number = serial.number else { return }
         approve("let \(serial.name) open what you share with it. Both should show \(number)") { [sharing] in try sharing.approve(serial: serial.id, number: number, context: $0) }
     }
-    func edit(_ person: Person, name: String, shared: Set<String>, done: @escaping (Bool) -> Void) {
-        approve("change what \(name) may open", done) { [sharing] in try sharing.edit(person: person.id, name: name, shared: shared, edits: person.mayEdit, context: $0) }
+    func edit(_ person: Person, name: String, shared: Set<String>, edits: Bool, done: @escaping (Bool) -> Void) {
+        approve(edits && !person.mayEdit ? "let \(name) add, change and delete what you share with it" : "change what \(name) may open", done) { [sharing] in try sharing.edit(person: person.id, name: name, shared: shared, edits: edits, context: $0) }
     }
     private func approve(_ reason: String, _ done: @escaping (Bool) -> Void = { _ in }, _ work: @escaping (LAContext) throws -> Void) {
         busy = true; note = ""
