@@ -159,12 +159,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.delegate = self
         menu.addItem(withTitle: "Quit PassRat", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
-        desk.changed = { [weak self] count in
+        desk.changed = { [weak self] open in
             guard let self else { return }
+            let count = open.count
             self.item.length = count > 0 ? NSStatusItem.variableLength : NSStatusItem.squareLength
             self.item.button?.imagePosition = count > 0 ? .imageLeading : .imageOnly
             self.item.button?.title = count > 0 ? "\(count)" : ""
-            self.questionItem.title = count == 1 ? "Show Question" : "Show \(count) Questions"
+            self.questionItem.title = QuestionDesk.menuTitle(open)
             self.questionItem.isHidden = count == 0
         }
         desk.reload() // still open from before an update
@@ -210,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         updater?.start()
     }
 
-    @objc private func showQuestions() { desk.reload(); desk.show() }
+    @objc private func showQuestions() { desk.reload(); desk.show(asked: true) }
     @objc private func lockNow() { service.unlock.close() }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

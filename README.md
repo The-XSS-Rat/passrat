@@ -114,7 +114,7 @@ PassRat runs the command itself, with the secrets as environment variables, and 
 
 ### Questions
 
-An agent can ask you something with `ask_person`. The question comes up in the top right corner, above other windows, with a sound. Click an option or type an answer. **Later** puts it away, and **Show Question** in the PassRat menu brings it back. **Don't Answer** closes it, and the agent is told not to take that as a yes. **Open Thread** goes to the thread in Claude, if the agent gave its address. PassRat only accepts addresses of chats, sessions and project threads on claude.ai, not other pages there.
+An agent can ask you something with `ask_person`. The question comes up in the top right corner, above other windows, with a sound. Click an option or type an answer. **Later** puts it away, and **Show Question** in the PassRat menu brings it to the middle of the display you're on. **Don't Answer** closes it, and the agent is told not to take that as a yes. **Open Thread** goes to the thread in Claude, if the agent gave its address. PassRat only accepts addresses of chats, sessions and project threads on claude.ai, not other pages there.
 
 - The agent runs `PassRat wait <id>` in the background. That ends when you answer, so the thread carries on by itself. `check_answer` and `withdraw_question` are there as well.
 - With `notify_person` an agent tells you something without a question. You click **OK** when you've read it. The agent hears whether [your phone](#alerts-on-your-phone) was reached, so it knows if it needs another way.

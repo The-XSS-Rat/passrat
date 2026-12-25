@@ -254,9 +254,17 @@ final class QuestionDesk: ObservableObject {
     private var panel: QuestionPanel?
     private var seen: Set<String> = []
     private var rang = Date.distantPast
-    var changed: ((Int) -> Void)?
+    /// The person asked to see the panel, so it is in the middle of the screen they are on until it goes away.
+    private var isCentered = false
+    var changed: (([Question]) -> Void)?
 
     init(_ book: QuestionBook) { self.book = book }
+
+    /// The menu item. A message has nothing to choose, so it isn't called a question.
+    static func menuTitle(_ open: [Question]) -> String {
+        let word = open.contains { !$0.isNote } ? "Question" : "Message"
+        return open.count == 1 ? "Show \(word)" : "Show \(open.count) \(word)s"
+    }
 
     /// The person is typing an answer right now.
     var inUse: Bool { panel?.isKeyWindow == true }
@@ -269,7 +277,7 @@ final class QuestionDesk: ObservableObject {
         load()
         let new = questions.contains { !seen.contains($0.id) }
         seen = Set(questions.map(\.id))
-        changed?(questions.count)
+        changed?(questions)
         if questions.isEmpty { hide(); return }
         if questions.first?.id != before { problem = ""; input.shown() }
         if new {
@@ -279,14 +287,17 @@ final class QuestionDesk: ObservableObject {
         } else if panel?.isVisible == true { place() }
     }
 
-    func show() {
+    /// `asked`: from the menu. The panel may already be open in a corner of another display, where a click on the menu
+    /// seemed to do nothing. So it moves to the middle of the display with the pointer.
+    func show(asked: Bool = false) {
         guard !questions.isEmpty else { return }
         if panel == nil { panel = QuestionPanel(QuestionView(desk: self), input: input) }
-        if panel?.isVisible != true { input.shown() }
-        place()
+        if asked || panel?.isVisible != true { input.shown() }
+        if asked { isCentered = true }
+        place(on: asked ? NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } : nil)
         panel?.orderFrontRegardless()
     }
-    func hide() { panel?.orderOut(nil) }
+    func hide() { panel?.orderOut(nil); isCentered = false }
 
     func answer(_ question: Question, _ text: String?) {
         guard input.use() else {
@@ -296,13 +307,17 @@ final class QuestionDesk: ObservableObject {
         book.answer(question.id, text)
     }
 
-    /// Top right, where notifications come in.
-    private func place() {
+    private func place(on chosen: NSScreen? = nil) {
         DispatchQueue.main.async { [self] in
-            guard let panel, let screen = (panel.isVisible ? panel.screen : nil) ?? NSScreen.main else { return }
+            guard let panel, let screen = chosen ?? (panel.isVisible ? panel.screen : nil) ?? NSScreen.main else { return }
             panel.setContentSize(panel.contentView?.fittingSize ?? panel.frame.size)
-            panel.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.maxX - panel.frame.width - 16, y: screen.visibleFrame.maxY - 16))
+            panel.setFrameTopLeftPoint(Self.corner(of: panel.frame.size, in: screen.visibleFrame, centered: isCentered))
         }
+    }
+
+    /// The top left point of the panel: top right of the screen, where notifications come in, or in the middle.
+    static func corner(of size: NSSize, in area: NSRect, centered: Bool) -> NSPoint {
+        centered ? NSPoint(x: area.midX - size.width / 2, y: area.midY + size.height / 2) : NSPoint(x: area.maxX - size.width - 16, y: area.maxY - 16)
     }
 }
 

@@ -406,6 +406,16 @@ final class AppTests: XCTestCase {
         time += QuestionBook.lasts + 1; XCTAssertEqual(book.all, []); XCTAssertEqual(state(first.id), "gone")
     }
 
+    func testTheMenuBringsThePanelToTheMiddleOfTheScreen() {
+        // A second display to the right, as macOS counts it.
+        let screen = NSRect(x: 2560, y: 198, width: 1920, height: 1050), size = NSSize(width: 380, height: 240)
+        XCTAssertEqual(QuestionDesk.corner(of: size, in: screen, centered: true), NSPoint(x: 3330, y: 843))
+        XCTAssertEqual(QuestionDesk.corner(of: size, in: screen, centered: false), NSPoint(x: 4084, y: 1232))
+        func item(_ options: [String]) -> Question { Question(id: "x", agent: "Claude", topic: "t", text: "Hi", options: options, at: Date()) }
+        XCTAssertEqual(QuestionDesk.menuTitle([item([])]), "Show Message"); XCTAssertEqual(QuestionDesk.menuTitle([item([]), item([])]), "Show 2 Messages")
+        XCTAssertEqual(QuestionDesk.menuTitle([item(["a", "b"])]), "Show Question"); XCTAssertEqual(QuestionDesk.menuTitle([item([]), item(["a", "b"])]), "Show 2 Questions")
+    }
+
     func testOpenQuestionsSurviveAnUpdateButAnswersAreNotSaved() throws {
         var time = Date()
         let book = QuestionBook(directory: dir)
