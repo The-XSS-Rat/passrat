@@ -168,7 +168,7 @@ For a device that should get only some of your vault: your other Mac, your iPhon
 2. A six-digit number appears on both. Choose **Allow…** only when it's the same. Ask by phone or in person if the device isn't with you.
 3. Change or remove access at any time. A removed device deletes what you shared when it next connects. PassRat marks the secrets and files it could open, because what was opened can't be taken back.
 
-The device never gets the R2 key, can't change what you share, and doesn't learn what else is in the vault. A serial key works once, within 7 days. A removed device can come back with a new one.
+The device never gets the R2 key, can change what you share only when you allow it under Devices > Edit, and doesn't learn what else is in the vault. A serial key works once, within 7 days. A removed device can come back with a new one.
 
 On a Mac, shared items work like its own: filling, Chrome and agents. That Mac's own items stay there and aren't sent back.
 
