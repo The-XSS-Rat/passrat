@@ -59,7 +59,7 @@ When a site in Chrome offers to make a passkey, PassRat asks if you want to save
 
 ## Two Macs
 
-Both Macs can share one vault through iCloud Drive.
+Both Macs can share one vault through iCloud Drive. This also works when one of them has its vault in R2.
 
 1. Choose **Share With My Macs** from the PassRat menu on each Mac.
 2. Both show the same number. Approve with Touch ID on each.
@@ -145,7 +145,7 @@ Under **Storage**, choose **Move to R2…**. The window has the steps for making
 
 - Everything is encrypted before it is sent, names and site addresses too. Cloudflare can see how many files there are, their sizes, when they change, and random ids. While Macs look for each other, it also sees their public keys.
 - Choose everything or only some projects. PassRat saves a copy of the vault first and switches only after it read everything back. Your old copy stays unless you choose to delete it.
-- With two Macs, do it on both. Until both have moved, changes keep going both ways.
+- A second Mac doesn't need R2. Choose **Share With My Macs** on both: the one in R2 then uses iCloud Drive too, for that other Mac only. If you do move both, changes keep going both ways until both have moved.
 - **Move Out of R2…** goes back to iCloud Drive or to this Mac only.
 - Every Mac keeps a full copy, so PassRat works without internet. A Mac without the other's approval can't read anything in the bucket.
 - The bucket is not a backup. If you lose all your Macs, only a file from **Save Backup…** can bring the vault back.

@@ -58,7 +58,7 @@ final class ShareModel: ObservableObject {
         for serial in state.serials where serial.number != nil && asked.insert(serial.id + serial.number!).inserted { wantsAttention?(.people) }
     }
 
-    func share(in folder: URL) { run("PassRat can't use that folder.") { [sharing] in try sharing.share(in: folder); return "" } }
+    func share(in folder: URL?) { run("PassRat can't use that folder.") { [sharing] in try sharing.share(in: folder); return "" } }
     func remove(_ mac: Mac) {
         run("That Mac is removed here, but its files couldn't be deleted yet. PassRat tries again by itself.") { [sharing] in try sharing.remove(mac: mac.id); return "\(mac.name == "Mac" ? "The Mac" : mac.name) is removed." }
     }

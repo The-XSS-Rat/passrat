@@ -331,9 +331,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func showMain() { open(nil) }
     @objc private func showImport() { open(.importing) }
     @objc private func showSetup() { open(.setup) }
-    /// One click: starts right away when iCloud Drive is on.
+    /// One click: starts right away when iCloud Drive is on, also on a Mac that uses R2.
     @objc private func shareNow() {
-        if !sharing.state.isOn, let folder = ShareModel.usual { sharing.share(in: folder) }
+        let state = sharing.state
+        if state.isOn ? !state.looking && state.sharedWith.isEmpty : ShareModel.usual != nil { sharing.share(in: ShareModel.usual) }
         open(.storage)
     }
 

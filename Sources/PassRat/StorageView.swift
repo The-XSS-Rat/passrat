@@ -59,8 +59,8 @@ struct StorageView: View {
         case .folder: Label(model.state.folder == ShareModel.usual?.path ? "iCloud Drive, with a full copy on this Mac" : "\(model.state.folder ?? ""), with a full copy on this Mac", systemImage: "icloud")
         case .cloud: Label("Your R2 bucket \(model.state.bucket ?? ""), with a full copy on this Mac", systemImage: "externaldrive.badge.icloud")
         }
-        if model.state.moving {
-            words(model.state.home == .cloud ? "Moving to R2. Your other Mac still uses iCloud Drive, and changes keep going both ways. Open Storage there too and choose Move to R2, with the same bucket."
+        if model.state.moving, !model.state.sharedWith.isEmpty || !model.state.waitingFor.isEmpty {
+            words(model.state.home == .cloud ? "Your other Mac uses iCloud Drive, so changes go both ways through it. That can stay like this. To use only R2, open Storage there and choose Move to R2, with the same bucket."
                   : "Moving to iCloud Drive. Your other Mac still uses R2, and changes keep going both ways. Open Storage there too and choose Move Out of R2.").foregroundStyle(.orange)
         }
         if !model.state.leaveOut.isEmpty { words("Only on this Mac: \(names(model.state.leaveOut)).").foregroundStyle(.secondary) }
@@ -110,12 +110,12 @@ struct StorageView: View {
                 } else if model.state.looking {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
-                        words(model.state.home == .cloud ? "Looking for your other Mac. On that Mac, open Storage and choose Move to R2, with the same bucket." : "Looking for your other Mac. Click Share With My Macs in PassRat there too. iCloud can take a minute.")
+                        words(model.state.folder == nil ? "Looking for your other Mac. On that Mac, open Storage and choose Move to R2, with the same bucket." : "Looking for your other Mac. Click Share With My Macs in PassRat there too. iCloud can take a minute.")
                     }
                 } else if model.state.sharedWith.isEmpty { words("No other Mac yet.") }
             }
             HStack {
-                if !model.state.looking { Button(model.state.sharedWith.isEmpty ? "Look Again" : "Add Another Mac") { model.share(in: URL(fileURLWithPath: model.state.folder ?? "/")) } }
+                if !model.state.looking { Button(model.state.sharedWith.isEmpty ? "Look Again" : "Add Another Mac") { model.share(in: model.state.folder.map { URL(fileURLWithPath: $0) } ?? ShareModel.usual) } }
                 if model.state.home == .folder { Button("Stop Sharing…") { stopping = true } }
             }
         }

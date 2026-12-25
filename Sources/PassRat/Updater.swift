@@ -64,12 +64,15 @@ final class Updater {
         UserDefaults.standard.set(version, forKey: "setUp")
         UserDefaults.standard.set(AXIsProcessTrusted(), forKey: "couldFill")
         leaving()
+        // Right after the old one quit, macOS may still count it as running and open nothing. So it tries again until PassRat is there.
         let opener = Process()
         opener.executableURL = URL(fileURLWithPath: "/bin/sh")
-        opener.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open \"$2\"", "sh", String(getpid()), app.path]
+        opener.arguments = ["-c", Self.reopen, "sh", String(getpid()), app.path]
         try? opener.run()
         NSApp.terminate(nil)
     }
+
+    static let reopen = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; for i in 1 2 3 4 5 6 7 8; do sleep 1; /usr/bin/pgrep -f \"^$2/Contents/MacOS/PassRat$\" >/dev/null && exit 0; /usr/bin/open \"$2\"; done"
 
     /// Says it once for each file, also after a restart.
     private func refuse(_ file: URL, _ problem: Update.Problem, mark: String?) {

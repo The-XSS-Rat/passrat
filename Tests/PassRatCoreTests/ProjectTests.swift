@@ -220,6 +220,49 @@ final class ProjectTests: XCTestCase {
         XCTAssertEqual(bucket.files.count, 4)
     }
 
+    /// The vault of the first Mac is in R2, the second one never heard of R2. One click on each has to be enough.
+    func testAMacInR2FindsOneThatUsesTheFolder() throws {
+        var a = try mac("Wesley Pro"); let b = try mac("Air"), project = try fill(a)
+        _ = try a.sharing.moveToCloud(place, store: bucket, leaveOut: [], tidy: false)
+        a = try again(a, "Wesley Pro"); a.sharing.sync()
+        XCTAssertFalse(a.sharing.state.looking)
+        try a.sharing.share(in: folder); try b.sharing.share(in: folder)
+        settle(a, b)
+        XCTAssertFalse(String(decoding: try Data(contentsOf: folder.appendingPathComponent("\(a.sharing.me.id).passrat-mac")), as: UTF8.self).contains("Wesley"))
+        XCTAssertEqual(a.sharing.state.found.map(\.mac.name), ["Air"]); XCTAssertEqual(a.sharing.state.found.map(\.number), b.sharing.state.found.map(\.number))
+        for m in [a, b] { try m.sharing.approve(try XCTUnwrap(m.sharing.state.found.first), context: ok) }
+        settle(a, b)
+        XCTAssertEqual(try everything(a), try everything(b)); XCTAssertEqual(try everything(b).count, 4)
+        for m in [a, b] { XCTAssertEqual(m.sharing.state.sharedWith.count, 1); XCTAssertFalse(m.sharing.state.looking); XCTAssertNil(m.sharing.state.problem) }
+        XCTAssertEqual(a.sharing.state.home, .cloud); XCTAssertEqual(b.sharing.state.home, .folder)
+        // It stays that way after a restart, in both directions.
+        a = try again(a, "Wesley Pro")
+        try a.vault.saveSecrets([.init(name: "FROM_A", value: "1")], project: project.id, environment: "dev")
+        try b.vault.saveSecrets([.init(name: "FROM_B", value: "2")], project: project.id, environment: "dev")
+        settle(a, b)
+        XCTAssertEqual(try everything(a), try everything(b)); XCTAssertEqual(a.vault.secrets(project: project.id).count, 4)
+        // Without the other Mac nothing is left in the folder, and the first is in R2 only.
+        try a.sharing.remove(mac: b.sharing.me.id); a.sharing.sync()
+        XCTAssertFalse(a.sharing.state.moving); XCTAssertNil(a.sharing.state.folder); XCTAssertEqual(a.sharing.state.home, .cloud)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains(a.sharing.me.id) && !$0.hasPrefix(b.sharing.me.id) }, [])
+    }
+
+    func testLookingInTheFolderFromR2EndsByItself() throws {
+        let a = try mac("Pro"); _ = try fill(a)
+        _ = try a.sharing.moveToCloud(place, store: bucket, leaveOut: [], tidy: false)
+        _ = try a.vault.addFile(Data("made-up".utf8), name: "a.txt", project: a.vault.projects[0].id)
+        try a.sharing.share(in: folder); settle(a)
+        XCTAssertTrue(a.sharing.state.looking)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["\(a.sharing.me.id).passrat-mac"], "only the card, no files")
+        a.sharing.stopLooking(); a.sharing.sync()
+        XCTAssertFalse(a.sharing.state.looking); XCTAssertNil(a.sharing.state.folder)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+        // R2 goes on without the folder.
+        try FileManager.default.removeItem(at: folder); try Data().write(to: folder)
+        XCTAssertThrowsError(try a.sharing.share(in: folder)); a.sharing.sync()
+        XCTAssertNil(a.sharing.state.problem); XCTAssertEqual(a.sharing.state.home, .cloud)
+    }
+
     func testAddresses() {
         let id = "0123456789abcdef0123456789abcdef"
         XCTAssertEqual(R2Place(address: " https://\(id).eu.r2.cloudflarestorage.com/my-vault/ ", bucket: "")?.bucket, "my-vault")

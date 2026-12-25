@@ -170,10 +170,20 @@ public final class Sharing {
     // MARK: Sharing
 
     /// The one click. Starts looking for other Macs where the person clicked it too.
-    /// The folder is used only when nothing is set up yet.
-    public func share(in folder: URL) throws {
+    /// A Mac in R2 looks in the folder too, because a new Mac knows nothing of the bucket. While that Mac stays
+    /// there, both places are used. Without one, the folder is left again when looking ends.
+    public func share(in folder: URL?) throws {
         try lock.withLock {
+            if var next = settings, next.now == .cloud, next.leaving != true, let folder {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                next.folder = folder.path; next.leaving = true
+                // What PassRat puts there now goes away with it, but not files that someone chose to keep there.
+                next.tidy = try !FolderStore(folder: folder).names().contains { $0.hasSuffix(".\(Self.fileEnding)") }
+                stores[.folder] = nil
+                try set(next)
+            }
             if settings == nil {
+                guard let folder else { throw StoreProblem.unreachable }
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 stores = [:]
                 try set(Settings(folder: folder.path, home: .folder))
@@ -182,6 +192,8 @@ public final class Sharing {
         }
         sync()
     }
+
+    func stopLooking() { lock.withLock { lookingSince = nil } }
 
     private func startLooking() {
         pairing = newPairing()
@@ -280,9 +292,9 @@ public final class Sharing {
             for person in vault.people where person.mayEdit { attempt { try takeChanges(from: person) } }
             attempt { try look(linked: linked) }
             // Content first, so nobody hears of a file before it can be fetched.
-            for place in settings.places { attempt { try moveFiles(in: place) } }
+            for place in settings.places where place == settings.now || !vault.macs.isEmpty { attempt { try moveFiles(in: place) } }
             for place in settings.places { attempt { try publish(in: place) } }
-            if settings.leaving == true, moved, problem == nil { attempt { try leaveOldPlace() } }
+            if settings.leaving == true, moved, lookingSince == nil, problem == nil { attempt { try leaveOldPlace() } }
             let pcs = Set(waitingSerials.compactMap(\.device)), matches = (pairing?.matches ?? []).filter { !pcs.contains($0.mac.id) }, macs = vault.macs
             linked = macs.filter(linked.contains)
             tell {
@@ -422,15 +434,14 @@ public final class Sharing {
     // MARK: Finding the other Mac
 
     private func look(linked: [Mac]) throws {
-        let store = try store(settings!.now), mine = "\(me.id).\(Self.cardEnding)"
-        let pcs = try lookForPCs(in: store)
+        let now = try store(settings!.now), mine = "\(me.id).\(Self.cardEnding)"
+        let pcs = try lookForPCs(in: now)
+        // The other place may be out of reach. That is no reason to stop here.
+        let places = [now] + settings!.places.dropFirst().compactMap { try? store($0) }
         var macs: [Card] = []
         if let since = lookingSince {
-            macs = try store.names().filter { $0.hasSuffix(".\(Self.cardEnding)") && $0 != mine }.compactMap { name -> Card? in
-                guard let data = try store.read(name), data.count < 1_000_000, let card = try? JSONDecoder().decode(Card.self, from: data),
-                      card.id != me.id, "\(card.id).\(Self.cardEnding)" == name, UUID(uuidString: card.id) != nil,
-                      !card.name.isEmpty, card.name.count <= 80, Vault.isShowable(card.name) else { return nil }
-                return card
+            for (index, store) in places.enumerated() {
+                do { macs += try cards(in: store, mine).filter { card in !macs.contains { $0.id == card.id } } } catch { if index == 0 { throw error } }
             }
             let known = vault.people, removed = vault.contents.retired
             macs.removeAll { card in removed.contains(card.id) || linked.contains { $0.id == card.id } || known.contains { $0.id == card.id } || pcs.contains { $0.id == card.id } }
@@ -441,13 +452,25 @@ public final class Sharing {
             let pairing = pairing ?? newPairing(), before = pairing.card
             self.pairing = pairing
             pairing.step(macs + pcs)
-            if try pairing.card != before || !store.has(mine) { try store.write(mine, try JSONEncoder().encode(pairing.card)) }
+            for (index, store) in places.enumerated() where index == 0 || lookingSince != nil {
+                do { if try pairing.card != before || !store.has(mine) { try store.write(mine, try JSONEncoder().encode(pairing.card)) } } catch { if index == 0 { throw error } }
+            }
             cardOut = true
             return
         }
         pairing = nil
         // Once is enough after looking ended. A folder is checked each time, because that costs nothing.
-        if store is FolderStore || cardOut { try store.delete(mine); cardOut = false }
+        for store in places where store is FolderStore || cardOut { try store.delete(mine) }
+        cardOut = false
+    }
+
+    private func cards(in store: SyncStore, _ mine: String) throws -> [Card] {
+        try store.names().filter { $0.hasSuffix(".\(Self.cardEnding)") && $0 != mine }.compactMap { name -> Card? in
+            guard let data = try store.read(name), data.count < 1_000_000, let card = try? JSONDecoder().decode(Card.self, from: data),
+                  card.id != me.id, "\(card.id).\(Self.cardEnding)" == name, UUID(uuidString: card.id) != nil,
+                  !card.name.isEmpty, card.name.count <= 80, Vault.isShowable(card.name) else { return nil }
+            return card
+        }
     }
 
     // MARK: Sync files
