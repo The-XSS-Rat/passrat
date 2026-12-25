@@ -170,7 +170,7 @@ final class FileTests: XCTestCase {
         let shared = try m.vault.addFile(made, name: "shared.p12", project: work.id), single = try m.vault.addFile(made, name: "single", project: home.id)
         _ = try m.vault.addFile(made, name: "private", project: home.id)
         try m.sharing.setWorker("w.example.com")
-        let text = try m.sharing.makeSerial(name: "Sam", shared: [work.id, "\(home.id)//\(single)"]), serial = Serial(text)!
+        let text = try m.sharing.makeSerial(name: "Sam", shared: [work.id, "\(home.id)//\(single)"], edits: false), serial = Serial(text)!
         XCTAssertFalse(String(decoding: try Data(contentsOf: root.appendingPathComponent("Pro/serials.json")), as: UTF8.self).contains(serial.random.base64EncodedString()))
         XCTAssertFalse(bucket.files.contains { $0.value.range(of: Data("Sam".utf8)) != nil })
         let file = try JSONSerialization.jsonObject(with: bucket.files["serial-\(serial.id).json"]!) as! [String: Any]
@@ -230,14 +230,14 @@ final class FileTests: XCTestCase {
         let m = try mac("Pro")
         _ = try m.sharing.moveToCloud(place, store: bucket, leaveOut: [], tidy: false)
         try m.sharing.setWorker("w.example.com")
-        let one = Serial(try m.sharing.makeSerial(name: "Sam", shared: []))!
+        let one = Serial(try m.sharing.makeSerial(name: "Sam", shared: [], edits: false))!
         try m.sharing.cancelSerial(id: one.id)
         XCTAssertTrue(m.sharing.state.serials.isEmpty)
-        _ = try m.sharing.makeSerial(name: "Sam", shared: [], lasts: -1)
+        _ = try m.sharing.makeSerial(name: "Sam", shared: [], edits: false, lasts: -1)
         m.sharing.sync()
         XCTAssertTrue(m.sharing.state.serials.isEmpty)
         XCTAssertFalse(bucket.files.keys.contains { $0.hasPrefix("serial-") })
-        let two = Serial(try m.sharing.makeSerial(name: "Sam", shared: []))!
+        let two = Serial(try m.sharing.makeSerial(name: "Sam", shared: [], edits: false))!
         m.sharing.sync()
         XCTAssertEqual(m.sharing.state.serials.count, 1)
         bucket.files["serial-\(two.id).json"] = nil

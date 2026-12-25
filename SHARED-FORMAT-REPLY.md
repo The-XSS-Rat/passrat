@@ -122,10 +122,14 @@ is a serial with its derived values and a proof.
 
 A device is read-only unless its owner allows changes for that one device. Nothing changes for a device that doesn't use this. The code is `Sources/PassRatCore/Changes.swift`.
 
-- A member's file can have `edits`: `{ "projects": [ids], "done": [ { "id", "refusal" } ] }`. Missing means read-only. `projects` are the ones shared whole, where the device may add secrets.
-- The device keeps its changes and sends all of them in one file, `PUT /v1/changes` with its token, at most 900 KB. The Worker stores it as `<device id>.passrat-changes`:
-  `{ "boxes": { "<Mac id>": base64 } }`. Each box is AES-256-GCM with the pair key, and `<device id>><Mac id>` as extra authenticated data.
-- Inside: `{ "format": 1, "changes": [ { "id", "login" or "secret", "replaces": [ids] } ] }`. A new item has seals for every Mac in `owners` and for the device. Only `replaces` is a delete. Both together is an edit. At most 200.
-- The Mac does what the device may do and answers each change in `done`: without `refusal` it was done, `scope` means it isn't shared with the device, `exists` that a login with this site and username is there but not shared with it.
-  A change without an answer waits. The device then leaves the answered ones out of its next file.
-- Doing a change twice does nothing, because the ids of new and deleted items are remembered. The Mac sets `savedOn` to the device's name and drops seals for anyone else.
+- A member's file can have `edits`: `{ "grant", "logins": true, "projects": [ids], "answers": [ { "id", "refusal" } ] }`. Missing means read-only. With `logins`, new logins can be added. `projects` are the ones shared whole, where new secrets can be added.
+  Of anything else that is shared, only the password or value can change.
+- `grant` is a new id each time the owner turns this on. Each change carries the one it was made under.
+- The device keeps its changes and sends all of them in one file, `PUT /v1/changes` with its token, at most 256 KB. The Worker stores it as `<device id>.passrat-changes`, and no device can read it:
+  `{ "boxes": { "<Mac id>": base64 } }`. Each box is AES-256-GCM with the pair key, and `passrat-changes-v1:<device id>><Mac id>` as extra authenticated data.
+- Inside: `{ "format": 1, "at": <date>, "changes": [ { "id", "login" or "secret", "replaces": [ids], "grant" } ] }`. A new item has seals for every Mac in `owners` and for the device. Only `replaces` is a delete. Both together is an edit.
+  At most 200, and at most 64 KB for one seal. `at` only goes up, and a Mac refuses a file that is older than the last one it read from this device.
+- The Mac answers each change in `answers`: without `refusal` it was done. `scope`: not shared with the device. `off`: made under an earlier grant. `name`: a secret's name that changes how programs run. `damaged`: it can't be used.
+  A refused change stays refused. The device leaves answered ones out of its next file.
+- A change without an answer waits. When a Mac in `owners` has no seal in it, the device adds that seal and sends the same change again.
+- Doing a change twice does nothing: a new item's id is used once, also after it was deleted, and only the ids in `replaces` are deleted. The Mac sets `savedOn` to the device's name, limits `savedAt` to now and drops seals for anyone else.

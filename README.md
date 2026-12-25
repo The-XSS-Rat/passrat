@@ -87,7 +87,9 @@ Install it from Xcode on the Mac. A free Apple account is enough:
 6. In PassRat on the iPhone, tap **Scan QR Code** and point it at the code next to the serial key on the Mac. Or paste the serial key and tap **Join**. Click **Allow…** on the Mac when both show the same number.
 
 - The phone can add, edit and delete logins and secrets when you allow that for it on the Mac, under **Devices**, **Edit…**. It's off for every device until you turn it on. The Mac takes the changes while PassRat is open there; until then the phone shows them as waiting. A delete counts everywhere.
-- With all logins shared or not, a login you add on the phone is shared with the phone. A secret can be added only to a project you shared whole. Projects, files and passkeys are changed on the Mac.
+- New logins can be added when you shared all logins with the phone, and new secrets in projects you shared whole. Of a login or secret that you shared by itself, only the password or value can change. Projects, files and passkeys are changed on the Mac.
+- The Mac takes changes without asking you there; the phone asks for Face ID first. Before one replaces or deletes something, the Mac keeps an encrypted copy of the vault next to it, `vault-before-phone-….json`: the last 20, and all from the last 30 days.
+- What you save on the phone isn't open to other people you share it with until you approve it on the Mac, under **Devices**, **Edit…**.
 - If you change the same login on the phone and the Mac before they synced, both passwords stay, and you choose one.
 - With a free account the app stops opening after 7 days. Connect the iPhone and click **Run** again. What was on it stays, so don't delete the app first. AutoFill in Safari and other apps isn't allowed with a free account.
 - It fetches changes while the app is open. PassRat on the Mac has to be open to send them.

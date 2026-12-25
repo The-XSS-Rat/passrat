@@ -214,14 +214,14 @@ public final class Sharing {
         try lock.withLock {
             let match = Pairing.Match(mac: found.mac, number: found.number)
             guard pairing?.matches.contains(match) == true, let syncKey = found.mac.syncKey, !vault.macs.contains(where: { $0.id == found.mac.id }) else { throw PassRatError.notPaired }
-            try vault.setPerson(id: found.mac.id, name: name, publicKey: found.mac.publicKey, syncKey: syncKey, shared: shared, context: context)
+            try vault.setPerson(id: found.mac.id, name: name, publicKey: found.mac.publicKey, syncKey: syncKey, shared: shared, edits: false, context: context)
             allowed.append(match)
         }
         sync()
     }
 
     /// Changes what someone may open, and with `edits` whether their device may change it. More needs approval, because those secrets are opened and sealed again.
-    public func edit(person id: String, name: String, shared: Set<String>, edits: Bool? = nil, context: LAContext) throws {
+    public func edit(person id: String, name: String, shared: Set<String>, edits: Bool, context: LAContext) throws {
         try lock.withLock {
             guard let person = vault.people.first(where: { $0.id == id }) else { throw PassRatError.notFound }
             try vault.setPerson(id: id, name: name, publicKey: person.publicKey, syncKey: person.syncKey, shared: shared, edits: edits, context: context)
@@ -277,7 +277,7 @@ public final class Sharing {
                 if newest?.home != settings.now { moved = false }
             }
             // Before publishing, so the answer goes along with the result.
-            for person in vault.people where person.edits == true { attempt { try takeChanges(from: person.device) } }
+            for person in vault.people where person.mayEdit { attempt { try takeChanges(from: person) } }
             attempt { try look(linked: linked) }
             // Content first, so nobody hears of a file before it can be fetched.
             for place in settings.places { attempt { try moveFiles(in: place) } }
@@ -373,11 +373,14 @@ public final class Sharing {
     private func outbox(_ settings: Settings, _ place: Home) -> [(Mac, Vault.Shared)] {
         let mine = content(settings)
         return (vault.macs + (place == .cloud ? [me] : [])).filter { $0.syncKey != nil }.map { ($0, mine) }
-            + (place == settings.now ? vault.people.map { person in
-                var content = vault.content(for: person, from: mine, me: me)
-                content.edits?.done = answers[person.id] ?? []
-                return (person.device, content)
-            } : [])
+            + (place == settings.now ? vault.people.map { ($0.device, content(for: $0, from: mine, settings)) } : [])
+    }
+
+    private func content(for person: Person, from mine: Vault.Shared, _ settings: Settings) -> Vault.Shared {
+        var content = vault.content(for: person, from: mine, me: me)
+        if settings.leaveOut?.contains(Self.logins) == true { content.edits?.logins = false }
+        content.edits?.answers = answers[person.id] ?? []
+        return content
     }
 
     private func deliver(to store: SyncStore, _ next: Settings) throws -> Report {
@@ -468,20 +471,32 @@ public final class Sharing {
 
     /// Nil when it wasn't made by that Mac for this one.
     private func unlock(_ data: Data, from mac: Mac) -> Vault.Shared? {
-        open(data, from: mac).flatMap { try? JSONDecoder().decode(Vault.Shared.self, from: $0) }
+        open(data, from: mac, Data("\(mac.id)>\(me.id)".utf8)).flatMap { try? JSONDecoder().decode(Vault.Shared.self, from: $0) }
     }
-    private func open(_ data: Data, from mac: Mac) -> Data? {
+    private func open(_ data: Data, from mac: Mac, _ context: Data) -> Data? {
         guard let box = try? AES.GCM.SealedBox(combined: data), let key = try? key(for: mac) else { return nil }
-        return try? AES.GCM.open(box, using: key, authenticating: Data("\(mac.id)>\(me.id)".utf8))
+        return try? AES.GCM.open(box, using: key, authenticating: context)
     }
 
-    /// Takes in what a device changed. An old file put back does nothing, because its changes were done before.
-    private func takeChanges(from device: Mac) throws {
-        guard let data = try store(settings!.now).read("\(device.id).\(ChangeFile.ending)"), data.count < 1_000_000,
-              let box = (try? JSONDecoder().decode(ChangeFile.self, from: data))?.boxes[me.id], let plain = open(box, from: device),
-              let content = try? JSONDecoder().decode(ChangeFile.Content.self, from: plain), content.format == 1 else { answers[device.id] = nil; return }
-        answers[device.id] = try vault.take(content.changes, from: device.id)
+    /// Takes in what a device changed, when its owner allows that. Only the Worker brings changes, so only a bucket has them.
+    private func takeChanges(from person: Person) throws {
+        guard let settings, settings.now == .cloud else { return }
+        let device = person.device, all = seenChanges
+        guard let data = try store(.cloud).read("\(device.id).\(ChangeFile.ending)"), data.count <= ChangeFile.size,
+              let box = (try? JSONDecoder().decode(ChangeFile.self, from: data))?.boxes[me.id], let plain = open(box, from: device, ChangeFile.context(from: device.id, to: me.id)),
+              let file = try? JSONDecoder().decode(ChangeFile.Content.self, from: plain), file.format == 1 else { return }
+        // Someone put an older one back.
+        if let last = all[device.id]?.at, file.at < last { return }
+        let before = all[device.id]?.refused.filter { old in file.changes.contains { $0.id == old.id } } ?? []
+        let given = content(for: person, from: content(settings), settings)
+        let new = try vault.take(file.changes.filter { change in !before.contains { $0.id == change.id } }, from: device.id, given: given)
+        answers[device.id] = before + new
+        var next = all
+        next[device.id] = SeenChanges(at: file.at, refused: before + new.filter { $0.refusal != nil })
+        if next != all { try Vault.writePrivate(try JSONEncoder().encode(next), to: seenURL) }
     }
+    private var seenURL: URL { settingsURL.deletingLastPathComponent().appendingPathComponent("changes.json") }
+    private var seenChanges: [String: SeenChanges] { (try? Data(contentsOf: seenURL)).flatMap { try? JSONDecoder().decode([String: SeenChanges].self, from: $0) } ?? [:] }
 
     private func read(from mac: Mac, in place: Home) throws -> Vault.Shared? { try store(place).read(file(from: mac.id, to: me.id)).flatMap { unlock($0, from: mac) } }
 

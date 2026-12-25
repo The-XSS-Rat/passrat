@@ -98,7 +98,7 @@ final class PeopleTests: XCTestCase {
         XCTAssertThrowsError(try a.sharing.approve(found, context: ok), "an employee's PC can't become an own Mac")
 
         // Less access, while the other Mac hasn't heard yet and still sends the old seals.
-        try a.sharing.edit(person: pc.id, name: "Sam", shared: [work.id], context: ok)
+        try a.sharing.edit(person: pc.id, name: "Sam", shared: [work.id], edits: false, context: ok)
         got = try XCTUnwrap(pc.inbox(bucket, from: owner))
         XCTAssertEqual(try pc.values(got), ["dev/W=1", "prod/NEW=4"])
         XCTAssertEqual(a.vault.secrets(project: home.id).filter(\.exposed).map(\.name), ["ONE"])

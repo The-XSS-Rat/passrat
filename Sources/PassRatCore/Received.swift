@@ -41,7 +41,7 @@ extension Vault {
             var seen: Set<String> = []
             next.received = Received(at: at, logins: mine(shared.logins, not: next.logins), projects: (shared.projects ?? []).filter { $0.isValid && seen.insert($0.id).inserted },
                                      secrets: mine(shared.secrets ?? [], not: next.secrets), files: mine(shared.files ?? [], not: next.files), edits: shared.edits, owners: shared.owners)
-            next.settle(shared.edits?.done ?? [])
+            next.settle(shared.edits?.answers ?? [])
         }
         return taken
     }

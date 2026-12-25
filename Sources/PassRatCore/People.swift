@@ -15,8 +15,9 @@ public struct Person: Codable, Equatable, Identifiable {
     public internal(set) var shared: Set<String>
     var changedAt: Date
     var changedOn: String
-    /// Whether the device may add, change and delete what is shared with it. Missing means no.
-    public internal(set) var edits: Bool?
+    /// Set while the device may add, change and delete what is shared with it. A new id each time the owner turns it on.
+    var edits: String?
+    public var mayEdit: Bool { edits != nil }
 
     var device: Mac { Mac(id: id, name: name, publicKey: publicKey, syncKey: syncKey) }
     var isValid: Bool {
@@ -37,7 +38,7 @@ extension Vault {
     public func waiting(for person: Person) -> Int { lacking(contents.secrets, person) + lacking(contents.logins, person) + lacking(contents.files, person) }
     private func lacking<T: Sealed>(_ items: [T], _ person: Person) -> Int { items.filter { person.mayOpen($0) && $0.seals[person.id] == nil }.count }
 
-    func setPerson(id: String, name: String, publicKey: Data, syncKey: Data, shared: Set<String>, edits: Bool? = nil, context: LAContext) throws {
+    func setPerson(id: String, name: String, publicKey: Data, syncKey: Data, shared: Set<String>, edits: Bool, context: LAContext) throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Project.isName(name) else { throw PassRatError.badPersonName }
         guard !contents.retired.contains(id) else { throw PassRatError.wasRemoved }
@@ -65,7 +66,7 @@ extension Vault {
                 let old = next.people.first { $0.id == id }, before = old?.changedAt ?? .distantPast
                 next.people.removeAll { $0.id == id }
                 next.people.append(Person(id: id, name: name, publicKey: publicKey, syncKey: syncKey, shared: shared,
-                                          changedAt: max(Date(), before.addingTimeInterval(0.001)), changedOn: next.mac, edits: edits ?? old?.edits))
+                                          changedAt: max(Date(), before.addingTimeInterval(0.001)), changedOn: next.mac, edits: edits ? old?.edits ?? UUID().uuidString.lowercased() : nil))
                 next.dropRetired()
                 try give(&next.secrets)
                 try give(&next.logins)
@@ -111,6 +112,6 @@ extension Vault {
         }
         return Shared(logins: only(all.logins), retired: [], projects: projects, secrets: secrets, files: files, kind: "member", format: 1,
                       owners: ([me] + contents.macs).map { Owner(id: $0.id, publicKey: $0.publicKey, syncKey: $0.syncKey) },
-                      edits: person.edits == true ? Edits(projects: projects.map(\.id).filter(person.shared.contains).sorted()) : nil, home: all.home)
+                      edits: person.edits.map { Edits(grant: $0, logins: person.shared.contains(Sharing.logins), projects: projects.map(\.id).filter(person.shared.contains).sorted()) }, home: all.home)
     }
 }

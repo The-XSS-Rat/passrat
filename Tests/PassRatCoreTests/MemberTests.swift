@@ -72,7 +72,7 @@ class MemberCase: XCTestCase {
     func passwords(_ phone: Phone) throws -> [String] { try phone.logins.map { "\($0.title) \(try phone.vault.openPassword(id: $0.id, context: ok).password)" } }
 
     func join(_ phone: Phone, _ sharing: Sharing, _ shared: Set<String>) throws {
-        try phone.join(try sharing.makeSerial(name: "My iPhone", shared: shared))
+        try phone.join(try sharing.makeSerial(name: "My iPhone", shared: shared, edits: false))
         for _ in 0..<6 { sharing.sync(); try phone.sync() }
         let waiting = try XCTUnwrap(sharing.state.serials.first { $0.number != nil })
         XCTAssertEqual(phone.state, .joining(number: waiting.number))
@@ -88,7 +88,7 @@ final class MemberTests: MemberCase {
         let work = try vault.addProject(name: "work")
         try vault.saveSecrets([.init(name: "KEY", value: "k")], project: work.id, environment: "dev")
         let login = "login/https://one.example/rat"
-        let serial = try sharing.makeSerial(name: "My iPhone", shared: [login, work.id])
+        let serial = try sharing.makeSerial(name: "My iPhone", shared: [login, work.id], edits: false)
         var phone = try phone()
         XCTAssertThrowsError(try phone.join("PR1-nonsense")) { XCTAssertEqual($0 as? MemberProblem, .badSerial) }
         try phone.join(serial.lowercased())
@@ -119,7 +119,7 @@ final class MemberTests: MemberCase {
 
         // An old file put back is refused.
         let name = try XCTUnwrap(bucket.files.keys.first { $0.hasSuffix("_\(line.token!.device).passrat-sync") }), old = bucket.files[name]
-        try sharing.edit(person: line.token!.device, name: "My iPhone", shared: [login], context: ok)
+        try sharing.edit(person: line.token!.device, name: "My iPhone", shared: [login], edits: false, context: ok)
         try phone.sync()
         XCTAssertEqual(phone.projects, [])
         bucket.files[name] = old
@@ -158,7 +158,7 @@ final class MemberTests: MemberCase {
         for i in 0..<40 {
             bucket.files.removeAll()
             let (_, sharing) = try mac("Pro \(i)"), phone = try phone()
-            try phone.join(try sharing.makeSerial(name: "My iPhone", shared: ["login/https://one.example/rat"]))
+            try phone.join(try sharing.makeSerial(name: "My iPhone", shared: ["login/https://one.example/rat"], edits: false))
             while phone.state == .joining(number: nil) {
                 sharing.sync()
                 if let waiting = sharing.state.serials.first(where: { $0.number != nil }) {
@@ -179,7 +179,7 @@ final class MemberTests: MemberCase {
     func testAnotherMacThanTheSerialKeySaysIsRefused() throws {
         let (_, sharing) = try mac(), phone = try phone()
         line.liar = true
-        try phone.join(try sharing.makeSerial(name: "My iPhone", shared: ["login/https://one.example/rat"]))
+        try phone.join(try sharing.makeSerial(name: "My iPhone", shared: ["login/https://one.example/rat"], edits: false))
         XCTAssertThrowsError(try { for _ in 0..<8 { sharing.sync(); try phone.sync() } }()) { XCTAssertEqual($0 as? MemberProblem, .wrongOwner) }
         XCTAssertEqual(phone.state, .none)
     }

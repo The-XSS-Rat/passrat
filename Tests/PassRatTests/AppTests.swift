@@ -168,9 +168,9 @@ final class AppTests: XCTestCase {
             model.section = .people
             try draw(name, MainView(model: model, share: ShareModel(sharing), join: join, setup: setup, allowFilling: {}), size)
         }
-        _ = try sharing.makeSerial(name: "Sam", shared: [project.id])
+        _ = try sharing.makeSerial(name: "Sam", shared: [project.id], edits: false)
         try service.vault.setPerson(id: UUID().uuidString.lowercased(), name: "Alex", publicKey: P256.KeyAgreement.PrivateKey().publicKey.x963Representation,
-                                    syncKey: P256.KeyAgreement.PrivateKey().publicKey.x963Representation, shared: [project.id, "login/https://bank.example/rat"], context: LAContext())
+                                    syncKey: P256.KeyAgreement.PrivateKey().publicKey.x963Representation, shared: [project.id, "login/https://bank.example/rat"], edits: false, context: LAContext())
         _ = try sharing.makeLink(.text("x"), label: "API_KEY from Backend, dev", lasts: 3600)
         let ready = ShareModel(sharing)
         ready.loadLinks(); model.reload()

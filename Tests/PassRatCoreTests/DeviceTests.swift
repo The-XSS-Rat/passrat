@@ -32,7 +32,7 @@ final class DeviceTests: XCTestCase {
         try pro.saveSecrets([.init(name: "KEY", value: "k")], project: work.id, environment: "dev")
         let content = Data("made-up file".utf8), file = try pro.addFile(content, name: "a.txt", project: work.id)
         func share(_ scopes: Set<String>) throws -> Vault.Shared {
-            try pro.setPerson(id: device, name: "Air", publicKey: airKey.publicKey.x963Representation, syncKey: sync, shared: scopes, context: ok)
+            try pro.setPerson(id: device, name: "Air", publicKey: airKey.publicKey.x963Representation, syncKey: sync, shared: scopes, edits: false, context: ok)
             return snapshot()
         }
         func snapshot() -> Vault.Shared { var out = pro.content(for: pro.people[0], from: pro.shared, me: me); out.at = Date(); return out }
@@ -121,7 +121,7 @@ final class DeviceTests: XCTestCase {
         let member = Member(directory: root.appendingPathComponent("Air"), vault: air, syncKey: P256.KeyAgreement.PrivateKey(), tokens: Tokens(), files: true) { _ in WorkerLine(base: URL(string: String(parts[0]))!, agent: "PassRat-Mac/test") }
         // Twice, because a removed device has to be able to come back.
         for _ in 0..<2 {
-            let serial = try sharing.makeSerial(name: "Air", shared: [Sharing.logins, work.id])
+            let serial = try sharing.makeSerial(name: "Air", shared: [Sharing.logins, work.id], edits: false)
             try member.join(serial)
             for _ in 0..<6 { sharing.sync(); try member.sync() }
             let waiting = try XCTUnwrap(sharing.state.serials.first), number = try XCTUnwrap(waiting.number)

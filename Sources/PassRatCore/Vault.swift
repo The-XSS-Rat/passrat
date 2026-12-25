@@ -410,9 +410,17 @@ public final class Vault {
     }
 
     /// A copy of the vault file next to it, before something big changes. It stays encrypted.
-    func saveCopy() throws {
+    func saveCopy() throws { try saveCopy(contents, "vault-copy") }
+
+    /// Keeps the last 20 of the ones made before a device changed something, and all from the last 30 days. Other copies are never deleted.
+    func saveCopy(_ file: File, _ name: String) throws {
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        try Self.writePrivate(try JSONEncoder().encode(contents), to: fileURL.deletingLastPathComponent().appendingPathComponent("vault-copy-\(stamp).json"))
+        let folder = fileURL.deletingLastPathComponent(), manager = FileManager.default
+        try Self.writePrivate(try JSONEncoder().encode(file), to: folder.appendingPathComponent("\(name)-\(stamp)\(name == "vault-copy" ? "" : "-" + UUID().uuidString.prefix(4)).json"))
+        guard name != "vault-copy" else { return }
+        let old = ((try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []).filter { $0.lastPathComponent.hasPrefix(name + "-") }
+            .map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantFuture) }.sorted { $0.1 > $1.1 }
+        for (url, at) in old.dropFirst(20) where at < Date().addingTimeInterval(-30 * 86400) { try? manager.removeItem(at: url) }
     }
 
     /// Two Macs that held the same login before they were joined. Drops the copy when the passwords are equal.

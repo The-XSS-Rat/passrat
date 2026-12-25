@@ -30,11 +30,19 @@ final class ChangeTests: MemberCase {
         XCTAssertNotNil(bucket.files[file])
         try allow(sharing, vault, false)
         XCTAssertEqual(try logins(vault), ["https://one.example rat 1"])
-        XCTAssertEqual(vault.people[0].edits, false)
-        // Changing what it may open leaves the permission as it is.
-        try allow(sharing, vault)
-        try sharing.edit(person: vault.people[0].id, name: "Mine", shared: [Sharing.logins], context: ok)
-        XCTAssertEqual(vault.people[0].edits, true)
+        XCTAssertEqual(vault.people[0].mayEdit, false)
+        // What was waiting isn't done either when it is turned on again.
+        try allow(sharing, vault); try round(phone, sharing)
+        XCTAssertEqual(try logins(vault), ["https://one.example rat 1"])
+        XCTAssertEqual(phone.vault.waitingChanges.map(\.refusal), [.off, .off])
+        for change in phone.vault.waitingChanges { try phone.vault.forgetChange(id: change.id) }
+        try phone.vault.sendLogin(site: "three.example", username: "rat", password: "3")
+        try round(phone, sharing)
+        XCTAssertEqual(try logins(vault), ["https://one.example rat 1", "https://three.example rat 3"])
+        // Another name keeps the permission as it is.
+        let grant = vault.people[0].edits
+        try sharing.edit(person: vault.people[0].id, name: "Mine", shared: [Sharing.logins], edits: true, context: ok)
+        XCTAssertEqual(vault.people[0].edits, grant)
     }
 
     func testAddEditAndDeleteLogins() throws {
@@ -83,7 +91,7 @@ final class ChangeTests: MemberCase {
         sharing.sync(); sharing.sync(); try phone.sync()
         // The answered ones are gone from the file, and nothing is left to answer.
         sharing.sync(); try phone.sync()
-        XCTAssertEqual(phone.vault.edits?.done, [])
+        XCTAssertEqual(phone.vault.edits?.answers, [])
         try vault.save(site: "one.example", username: "rat", password: "3")
         try vault.delete(id: try XCTUnwrap(vault.list().first { $0.site == "https://two.example" }).id)
         bucket.files[file] = old
@@ -116,24 +124,14 @@ final class ChangeTests: MemberCase {
         try vault.saveSecrets([.init(name: "KEY", value: "k"), .init(name: "HIDDEN", value: "h")], project: home.id, environment: "dev")
         try join(phone, sharing, ["login/https://one.example/rat", work.id, Secret.scope(home.id, "dev", "KEY")])
         try allow(sharing, vault); try phone.sync()
-        XCTAssertEqual(phone.vault.edits?.projects, [work.id])
+        XCTAssertEqual(phone.vault.edits?.projects, [work.id]); XCTAssertEqual(phone.vault.edits?.logins, false)
 
-        // A login that is there but not shared isn't replaced, and doesn't become visible.
-        try phone.vault.sendLogin(site: "hidden.example", username: "rat", password: "guess")
-        try phone.vault.sendDelete(id: try XCTUnwrap(phone.logins.first { $0.site.contains("hidden") }).id)
+        // Of a login that is shared by itself, only the password.
+        XCTAssertThrowsError(try phone.vault.sendLogin(site: "new.example", username: "rat", password: "2")) { XCTAssertEqual($0 as? PassRatError, .fromElsewhere) }
+        XCTAssertThrowsError(try phone.vault.sendLogin(site: "one.example", username: "mouse", password: "2", replacing: phone.logins[0].id)) { XCTAssertEqual($0 as? PassRatError, .fromElsewhere) }
+        try phone.vault.sendLogin(site: "one.example", username: "rat", password: "2", replacing: phone.logins[0].id)
         try round(phone, sharing)
-        XCTAssertEqual(phone.vault.waitingChanges.map(\.refusal), [.exists], "the delete of what never got there is dropped")
-        XCTAssertEqual(phone.logins.map(\.site), ["https://one.example"])
-        XCTAssertTrue(try logins(vault).contains("https://hidden.example rat never"))
-        XCTAssertFalse(vault.people[0].shared.contains("login/https://hidden.example/rat"))
-        try phone.vault.forgetChange(id: phone.vault.waitingChanges[0].id)
-        XCTAssertEqual(phone.vault.waitingChanges, [])
-
-        // A new one comes back to the phone, although not all logins are shared.
-        try phone.vault.sendLogin(site: "name:Home Wi-Fi", username: "", password: "w")
-        try round(phone, sharing)
-        XCTAssertEqual(phone.logins.map(\.title), ["https://one.example", "Home Wi-Fi"])
-        XCTAssertFalse(phone.vault.isWaiting(id: phone.logins[1].id))
+        XCTAssertEqual(try logins(vault), ["https://hidden.example rat never", "https://one.example rat 2"])
 
         // Secrets: anything in a whole project, only the value of a single one.
         try phone.vault.sendSecret(name: "NEW", value: "n", project: work.id, environment: "dev")
@@ -154,33 +152,103 @@ final class ChangeTests: MemberCase {
     func testForgedChanges() throws {
         let (vault, sharing) = try mac(), phone = try phone()
         try vault.save([.init(site: "one.example", username: "rat", password: "1"), .init(site: "hidden.example", username: "rat", password: "never")])
-        let work = try vault.addProject(name: "work")
+        let work = try vault.addProject(name: "work"), home = try vault.addProject(name: "home")
         try vault.saveSecrets([.init(name: "HIDDEN", value: "h")], project: work.id, environment: "dev")
-        try join(phone, sharing, ["login/https://one.example/rat"]); try allow(sharing, vault); try phone.sync()
+        try join(phone, sharing, ["login/https://one.example/rat", home.id]); try allow(sharing, vault); try phone.sync()
         let device = line.token!.device, before = vault.contents, hidden = try XCTUnwrap(vault.list().first { $0.site.contains("hidden") }).id, secret = vault.secrets(project: work.id)[0].id
+        let grant = try XCTUnwrap(vault.people[0].edits), one = try XCTUnwrap(vault.list().first { $0.site.contains("one") }).id
         func id() -> String { UUID().uuidString.lowercased() }
-        func take(_ change: Change) throws -> [Edits.Answer] { try vault.take([change], from: device) }
-
-        for target in [hidden, secret] { let change = Change(id: id(), replaces: [target]); XCTAssertEqual(try take(change), [.init(id: change.id, refusal: .scope)]) }
-        // A project, a device or an id from nowhere can't be retired.
-        for target in [work.id, device, before.mac, id()] { XCTAssertEqual(try take(Change(id: id(), replaces: [target])), []) }
-        XCTAssertEqual(vault.contents, before)
-
-        let seal = try XCTUnwrap(before.logins[0].seals[before.mac])
-        func login(_ seals: [String: Seal], _ id: String = UUID().uuidString.lowercased(), site: String = "https://new.example") -> SealedLogin { SealedLogin(id: id, site: site, username: "rat", savedOn: "Someone", savedAt: .distantFuture, seals: seals) }
-        for bad in [login([device: seal, before.mac: seal], "not-an-id"), login([device: seal, before.mac: seal], site: "http://new.example/path"), login([before.mac: seal])] {
-            XCTAssertEqual(try take(Change(id: id(), login: bad)).map(\.refusal), [.scope])
+        func take(login: SealedLogin? = nil, secret: SealedSecret? = nil, _ replaces: [String] = [], from: String? = nil) throws -> [Refusal?] {
+            let given = vault.content(for: vault.people[0], from: vault.shared, me: vault.thisMac(syncKey: Data()))
+            return try vault.take([Change(id: id(), login: login, secret: secret, replaces: replaces, grant: grant)], from: from ?? device, given: given).map(\.refusal)
         }
-        XCTAssertEqual(try take(Change(id: id(), login: login([device: seal]))), [], "one this Mac couldn't open waits")
-        let new = SealedSecret(id: id(), project: work.id, environment: "dev", name: "NEW", savedOn: "", savedAt: Date(), seals: [device: seal, before.mac: seal])
-        XCTAssertEqual(try take(Change(id: id(), secret: new)).map(\.refusal), [.scope])
-        XCTAssertEqual(vault.contents, before)
 
-        // Seals for others are dropped, and the date and device are the Mac's own words.
-        XCTAssertEqual(try take(Change(id: id(), login: login([device: seal, before.mac: seal, id(): seal]))).map(\.refusal), [nil])
+        for target in [hidden, secret] { XCTAssertEqual(try take([target]), [.scope]) }
+        // A project, a device or an id from nowhere can't be retired.
+        for target in [work.id, device, before.mac, id()] { XCTAssertEqual(try take([target]), []) }
+        XCTAssertEqual(try take(), [.damaged])
+
+        let seal = try XCTUnwrap(before.logins[0].seals[before.mac]), broken = Seal(encapsulatedKey: Data("x".utf8), ciphertext: seal.ciphertext), huge = Seal(encapsulatedKey: seal.encapsulatedKey, ciphertext: Data(count: 70000))
+        func login(_ seals: [String: Seal], _ id: String = UUID().uuidString.lowercased(), site: String = "https://one.example", _ username: String = "rat") -> SealedLogin { SealedLogin(id: id, site: site, username: username, savedOn: "Someone", savedAt: .distantFuture, seals: seals) }
+        let both = [device: seal, before.mac: seal]
+        for bad in [login(both, "not-an-id"), login(both, site: "http://one.example/path"), login([before.mac: seal]), login([device: seal, before.mac: broken]), login([device: seal, before.mac: huge])] {
+            XCTAssertEqual(try take(login: bad, [one]), [.damaged])
+        }
+        XCTAssertEqual(try take(login: login([device: seal]), [one]), [], "without a seal for this Mac it waits")
+        for bad in [login(both, site: "https://new.example"), login(both, site: "https://hidden.example"), login(both, "rat2")] { XCTAssertEqual(try take(login: bad, [one]).first, bad.id == "rat2" ? .damaged : .scope) }
+        XCTAssertEqual(try take(login: login(both, id(), "mouse"), [one]), [.scope])
+        func key(_ project: String, _ environment: String = "dev", _ name: String = "NEW") -> SealedSecret { SealedSecret(id: id(), project: project, environment: environment, name: name, savedOn: "", savedAt: Date(), seals: both) }
+        XCTAssertEqual(try take(secret: key(work.id)), [.scope])
+        XCTAssertEqual(try take(secret: key(home.id, "elsewhere")), [.scope])
+        XCTAssertEqual(try take(secret: key(home.id, "dev", "DYLD_INSERT_LIBRARIES")), [.name])
+        XCTAssertEqual(try take(login: login(both), [one], from: id()), [], "someone unknown")
+        XCTAssertEqual(vault.contents, before)
+        XCTAssertEqual(try copies(), [])
+
+        // Seals for others are dropped, and the date and device are the Mac's own words. Nothing about the device changes.
+        XCTAssertEqual(try take(login: login(both.merging([id(): seal]) { $1 }), [one]), [nil])
         let saved = try XCTUnwrap(vault.contents.logins.last)
         XCTAssertEqual(Set(saved.seals.keys), [device, before.mac]); XCTAssertEqual(saved.savedOn, "My iPhone"); XCTAssertLessThanOrEqual(saved.savedAt, Date())
-        XCTAssertEqual(try vault.take([Change(id: id(), replaces: [saved.id])], from: id()), [], "someone unknown")
+        XCTAssertEqual(vault.people, before.people)
+        // An id that was used and deleted never comes back.
+        try vault.delete(id: saved.id)
+        XCTAssertEqual(try take(login: login(both, saved.id)), [nil])
+        XCTAssertFalse(vault.list().contains { $0.id == saved.id })
+
+        // That seal was for another item, so nobody can open it. The old password is in the copy.
+        let copy = try JSONDecoder().decode(Vault.File.self, from: Data(contentsOf: try XCTUnwrap(copies().first)))
+        XCTAssertEqual(try vault.open(try XCTUnwrap(copy.logins.first { $0.id == one }), copy.mac, ok), "1")
+    }
+    private func copies() throws -> [URL] { try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("Pro"), includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("vault-before-phone-") } }
+
+    func testCopiesAreKeptForAWhile() throws {
+        let (vault, _) = try mac(), folder = root.appendingPathComponent("Pro")
+        for (index, days) in ([Int](repeating: 40, count: 25) + [Int](repeating: 10, count: 5)).enumerated() {
+            let url = folder.appendingPathComponent("vault-before-phone-old-\(index).json")
+            try Data("x".utf8).write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(Double(-days * 86400 - index))], ofItemAtPath: url.path)
+        }
+        try vault.saveCopy()
+        let other = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("vault-copy-") })
+        XCTAssertFalse(other.isEmpty)
+        try vault.saveCopy(vault.contents, "vault-before-phone")
+        XCTAssertEqual(try copies().count, 20)
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("vault-copy-") }), other, "other copies are never deleted")
+    }
+
+    func testRefusedStaysRefused() throws {
+        let (vault, sharing) = try mac(), phone = try phone()
+        try vault.save([.init(site: "one.example", username: "rat", password: "1"), .init(site: "two.example", username: "rat", password: "2")])
+        try join(phone, sharing, [Sharing.logins]); try allow(sharing, vault); try phone.sync()
+        let two = try XCTUnwrap(phone.logins.last).id
+        try phone.vault.sendDelete(id: two); try phone.sync()
+        try sharing.edit(person: vault.people[0].id, name: "Mine", shared: ["login/https://one.example/rat"], edits: true, context: ok)
+        XCTAssertEqual(vault.list().count, 2)
+        // The Worker still has the same file when more is shared again.
+        try sharing.edit(person: vault.people[0].id, name: "Mine", shared: [Sharing.logins], edits: true, context: ok)
+        sharing.sync(); XCTAssertEqual(vault.list().count, 2)
+        let old = bucket.files[file]
+        try phone.sync()
+        XCTAssertEqual(phone.vault.waitingChanges.map(\.refusal), [.scope])
+        XCTAssertEqual(phone.logins.count, 2)
+        // The phone took it out of its file. The old file put back is older than that, also for a Mac that was started again.
+        try FileManager.default.removeItem(at: root.appendingPathComponent("Pro/changes.json")); sharing.sync()
+        bucket.files[file] = old; sharing.sync()
+        XCTAssertEqual(vault.list().count, 2)
+    }
+
+    func testLoginsThatStayOnTheMac() throws {
+        let (vault, sharing) = try mac(), phone = try phone()
+        try vault.save(site: "one.example", username: "rat", password: "1")
+        let work = try vault.addProject(name: "work")
+        try join(phone, sharing, [Sharing.logins, work.id]); try allow(sharing, vault); try phone.sync()
+        try phone.vault.sendDelete(id: phone.logins[0].id); try phone.vault.sendLogin(site: "two.example", username: "rat", password: "2")
+        try phone.sync()
+        try sharing.setLeaveOut([Sharing.logins])
+        XCTAssertEqual(try logins(vault), ["https://one.example rat 1"])
+        try phone.sync()
+        XCTAssertEqual(phone.vault.edits?.logins, false)
+        XCTAssertEqual(phone.vault.waitingChanges.map(\.refusal), [.scope, .scope])
     }
 
     func testTwoMacs() throws {
@@ -193,7 +261,7 @@ final class ChangeTests: MemberCase {
         XCTAssertEqual(try logins(air.vault), ["https://one.example rat 1"])
         try join(phone, sharing, [Sharing.logins]); try allow(sharing, vault)
         air.sharing.sync(); try phone.sync()
-        XCTAssertEqual(air.vault.people.first?.edits, true)
+        XCTAssertEqual(air.vault.people.first?.mayEdit, true)
 
         // Only the other Mac is on. The one that comes later doesn't do it again.
         try phone.vault.sendLogin(site: "one.example", username: "rat", password: "2", replacing: phone.logins[0].id)
@@ -202,6 +270,42 @@ final class ChangeTests: MemberCase {
         XCTAssertEqual(try logins(air.vault), ["https://one.example rat 2"])
         for _ in 0..<2 { sharing.sync(); air.sharing.sync(); try phone.sync() }
         for one in [vault, air.vault, phone.vault] { XCTAssertEqual(try logins(one), ["https://one.example rat 2"]) }
+    }
+
+    /// Both Macs read the same file before they hear from each other.
+    func testTwoMacsAtOnceAndOneAddedLater() throws {
+        let (vault, sharing) = try mac(), air = try mac("Air"), phone = try phone()
+        try vault.save([.init(site: "one.example", username: "rat", password: "1"), .init(site: "two.example", username: "rat", password: "2")])
+        try join(phone, sharing, [Sharing.logins]); try allow(sharing, vault); try phone.sync()
+        // Made when the phone knew only one Mac.
+        try phone.vault.sendLogin(site: "one.example", username: "rat", password: "phone", replacing: phone.logins[0].id)
+        let id = phone.logins[0].id, change = phone.vault.waitingChanges[0].id
+        try sharing.share(in: root); try air.sharing.share(in: root)
+        for _ in 0..<6 { sharing.sync(); air.sharing.sync() }
+        for one in [sharing, air.sharing] { if let found = one.state.found.first { try one.approve(found, context: ok) } }
+        for _ in 0..<4 { sharing.sync(); air.sharing.sync() }
+        try round(phone, sharing)
+        XCTAssertTrue(try logins(vault).contains("https://one.example rat 1"), "it waits, because the other Mac couldn't open it")
+        XCTAssertEqual(phone.vault.waitingChanges.map(\.id), [change]); XCTAssertNil(phone.vault.waitingChanges[0].refusal)
+        try phone.vault.resealChanges(context: ok)
+        XCTAssertEqual(phone.vault.waitingChanges.map(\.id), [change]); XCTAssertEqual(phone.logins[0].id, id)
+        try phone.sync()
+
+        // At the same time, from the same file.
+        let name = file, box = bucket.files[name]!, files = bucket.files
+        sharing.sync()
+        let mine = bucket.files
+        bucket.files = files; air.sharing.sync()
+        bucket.files.merge(mine) { theirs, _ in theirs }
+        for (key, value) in mine where key.hasPrefix(vault.contents.mac) { bucket.files[key] = value }
+        XCTAssertEqual(bucket.files[name], box)
+        for _ in 0..<3 { sharing.sync(); air.sharing.sync(); try phone.sync() }
+        for one in [vault, air.vault, phone.vault] {
+            XCTAssertEqual(try logins(one), ["https://one.example rat phone", "https://two.example rat 2"])
+            XCTAssertEqual(one.list()[0].id, id)
+        }
+        XCTAssertEqual(phone.vault.waitingChanges, [])
+        XCTAssertEqual(vault.contents.logins.map(\.savedOn), air.vault.contents.logins.map(\.savedOn))
     }
 
     func testRemovingTheDeviceTakesItsFileAway() throws {

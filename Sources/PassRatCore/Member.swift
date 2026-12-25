@@ -62,6 +62,8 @@ public final class Member {
         var ownerId: String?
         /// The Mac that made the serial key, once its keys were checked.
         var first: Owner?
+        /// When the last changes were sent. It only goes up, also when the clock is set back.
+        var sentAt: Date?
         /// The owner's Macs, as in the newest accepted file. Nil until this device was approved.
         var owners: [Owner]?
     }
@@ -71,8 +73,8 @@ public final class Member {
     private var file: File?
     private var pairing: Pairing?
     private var sentCard: Data?
-    /// Ids of the changes in the last file. Nil until one was sent since the app started.
-    private var sentChanges: [String]?
+    /// The changes in the last file. Nil until one was sent since the app started.
+    private var sentChanges: [Change]?
     /// The Mac answered changes that are still in the file there.
     private var answered = false
     private var number: String?
@@ -210,7 +212,7 @@ public final class Member {
             next.owners = newest.owners ?? []
             next.pair = nil; next.proof = nil
             pairing = nil; number = nil
-            answered = newest.edits?.done.isEmpty == false
+            answered = newest.edits?.answers.isEmpty == false
             try set(next)
         }
         // After saving, so a failed one is fetched again.
@@ -225,17 +227,20 @@ public final class Member {
 
     /// Leaves the changes for the owner's Macs. Once they were all answered, it leaves an empty list.
     private func sendChanges(_ line: MemberLine, _ token: String) throws {
-        guard let file, let owners = file.owners, vault.edits != nil else { return }
-        let changes = vault.changesToSend(as: file.device), ids = changes.map(\.id)
-        guard ids != sentChanges, !ids.isEmpty || answered || sentChanges != nil else { return }
-        let plain = try JSONEncoder().encode(ChangeFile.Content(changes: changes))
+        guard var file, let owners = file.owners, vault.edits != nil else { return }
+        let changes = vault.changesToSend(as: file.device)
+        guard changes != sentChanges, !changes.isEmpty || answered || sentChanges != nil else { return }
+        let at = max(Date(), file.sentAt?.addingTimeInterval(0.001) ?? .distantPast), plain = try JSONEncoder().encode(ChangeFile.Content(at: at, changes: changes))
+        // First, so that no two files have the same time.
+        file.sentAt = at
+        try set(file)
         var boxes: [String: Data] = [:]
         for owner in owners {
             guard let key = try key(with: owner) else { continue }
-            boxes[owner.id] = try AES.GCM.seal(plain, using: key, authenticating: Data("\(file.device)>\(owner.id)".utf8)).combined!
+            boxes[owner.id] = try AES.GCM.seal(plain, using: key, authenticating: ChangeFile.context(from: file.device, to: owner.id)).combined!
         }
         try line.put(changes: try JSONEncoder().encode(ChangeFile(boxes: boxes)), token: token)
-        sentChanges = ids
+        sentChanges = changes
     }
 
     private func key(with owner: Owner) throws -> SymmetricKey? {

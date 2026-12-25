@@ -201,7 +201,7 @@ extension Sharing {
     // MARK: Serial keys
 
     /// Makes a serial key for one PC. It opens nothing by itself: the PC still has to be approved on this Mac.
-    public func makeSerial(name: String, shared: Set<String>, edits: Bool = false, lasts: TimeInterval = 7 * 86400) throws -> String {
+    public func makeSerial(name: String, shared: Set<String>, edits: Bool, lasts: TimeInterval = 7 * 86400) throws -> String {
         try lock.withLock {
             let name = name.trimmingCharacters(in: .whitespacesAndNewlines), (store, host) = try online()
             guard Project.isName(name) else { throw PassRatError.badPersonName }
@@ -228,7 +228,7 @@ extension Sharing {
         try lock.withLock {
             guard let serial = waitingSerials.first(where: { $0.id == id }), let match = match(for: serial), match.number == number, let syncKey = match.mac.syncKey,
                   !vault.macs.contains(where: { $0.id == match.mac.id }) else { throw PassRatError.notPaired }
-            try vault.setPerson(id: match.mac.id, name: serial.name, publicKey: match.mac.publicKey, syncKey: syncKey, shared: serial.shared, edits: serial.edits, context: context)
+            try vault.setPerson(id: match.mac.id, name: serial.name, publicKey: match.mac.publicKey, syncKey: syncKey, shared: serial.shared, edits: serial.edits == true, context: context)
             try keep(serials: waitingSerials.filter { $0.id != id })
         }
         sync()

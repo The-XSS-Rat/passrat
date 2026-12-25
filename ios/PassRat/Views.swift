@@ -160,7 +160,7 @@ struct LoginsView: View {
         }
         .searchable(text: $search)
         .refreshable { model.sync() }
-        .toolbar { if model.edits != nil { Button("Add Login", systemImage: "plus") { adding = true } } }
+        .toolbar { if model.edits?.logins == true { Button("Add Login", systemImage: "plus") { adding = true } } }
         .sheet(isPresented: $adding) { LoginForm(model: model) }
         .navigationTitle("Logins")
     }
@@ -298,6 +298,11 @@ struct WaitingMark: View {
     var body: some View { Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary).accessibilityLabel("Waiting for your Mac") }
 }
 
+/// This iPhone doesn't know who else has something, so it can only say this in general.
+struct OthersNote: View {
+    var body: some View { Text("If your Mac also shares this with someone else, they can't open what you save here until you approve it on your Mac, under Devices.") }
+}
+
 struct ChangesSection: View {
     @ObservedObject var model: PhoneModel
     var body: some View {
@@ -313,7 +318,7 @@ struct ChangesSection: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(change.title).font(.headline)
                         Text(change.refusal?.words ?? "").foregroundStyle(.secondary)
-                        Button("Dismiss") { _ = model.change { try $0.forgetChange(id: change.id) } }.buttonStyle(.borderless)
+                        Button("Dismiss") { model.dismiss(change) }.buttonStyle(.borderless)
                     }
                 }
             }
@@ -334,7 +339,7 @@ struct ChangeButtons: View {
             Button("Delete", role: .destructive) { deleting = true }
         }
         .confirmationDialog("Delete \(title)?", isPresented: $deleting, titleVisibility: .visible) {
-            Button("Delete Everywhere", role: .destructive) { model.delete(id, title) }
+            Button("Delete Everywhere", role: .destructive) { model.change("delete \(title), also on your Mac") { [id] in try $0.sendDelete(id: id) } }
         } message: { Text("It is deleted on your Mac too, and on every device it is shared with. This can't be undone.") }
     }
 }
@@ -348,16 +353,19 @@ struct LoginForm: View {
     @State private var named = false
     @Environment(\.dismiss) private var dismiss
 
+    /// A login that is shared by itself keeps its site and username, because those are what is shared.
+    private var fixed: Bool { model.edits?.logins != true }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Kind", selection: $named) { Text("Website").tag(false); Text("Something else").tag(true) }.pickerStyle(.segmented)
+                    Picker("Kind", selection: $named) { Text("Website").tag(false); Text("Something else").tag(true) }.pickerStyle(.segmented).disabled(fixed)
                     TextField(named ? "Name, such as Home Wi-Fi" : "Website, such as example.com", text: $site).keyboardType(named ? .default : .URL)
-                        .textInputAutocapitalization(named ? .sentences : .never)
-                    TextField("Username or email", text: $username).textInputAutocapitalization(.never).keyboardType(.emailAddress)
+                        .textInputAutocapitalization(named ? .sentences : .never).disabled(fixed).foregroundStyle(fixed ? .secondary : .primary)
+                    TextField("Username or email", text: $username).textInputAutocapitalization(.never).keyboardType(.emailAddress).disabled(fixed).foregroundStyle(fixed ? .secondary : .primary)
                     TextField("Password", text: $password).font(.body.monospaced()).textInputAutocapitalization(.never).privacySensitive()
-                }.autocorrectionDisabled()
+                } footer: { OthersNote() }.autocorrectionDisabled()
                 Problem(model: model)
             }
             .navigationTitle(old == nil ? "New Login" : "Edit Login").navigationBarTitleDisplayMode(.inline)
@@ -366,7 +374,7 @@ struct LoginForm: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         let place = named ? "name:" + site.trimmingCharacters(in: .whitespaces) : site
-                        if model.change({ try $0.sendLogin(site: place, username: username, password: password, replacing: old?.id) }) { dismiss() }
+                        model.change("save this login") { [username, password, old] in try $0.sendLogin(site: place, username: username, password: password, replacing: old?.id) } done: { dismiss() }
                     }.disabled(site.isEmpty || password.isEmpty)
                 }
             }
@@ -395,7 +403,7 @@ struct SecretForm: View {
                     Picker("Environment", selection: $environment) { ForEach(project.environments, id: \.self) { Text($0).tag($0) } }.disabled(fixed)
                     TextField("Name, such as API_KEY", text: $name).font(.body.monospaced()).disabled(fixed).foregroundStyle(fixed ? .secondary : .primary)
                     TextField("Value", text: $value, axis: .vertical).font(.body.monospaced()).lineLimit(1...8).privacySensitive()
-                }.textInputAutocapitalization(.never).autocorrectionDisabled()
+                } footer: { OthersNote() }.textInputAutocapitalization(.never).autocorrectionDisabled()
                 Problem(model: model)
             }
             .navigationTitle(old == nil ? "New Secret" : "Edit Secret").navigationBarTitleDisplayMode(.inline)
@@ -403,7 +411,7 @@ struct SecretForm: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        if model.change({ try $0.sendSecret(name: name, value: value, project: project.id, environment: environment, replacing: old?.id) }) { dismiss() }
+                        model.change("save this secret") { [name, value, project, environment, old] in try $0.sendSecret(name: name, value: value, project: project.id, environment: environment, replacing: old?.id) } done: { dismiss() }
                     }.disabled(name.isEmpty || value.isEmpty || environment.isEmpty)
                 }
             }

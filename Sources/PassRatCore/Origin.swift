@@ -12,7 +12,7 @@ public enum PassRatError: Error, LocalizedError, Equatable {
         case .badLoginName: return "Give it a name of at most 60 characters."
         case .badUsername: return "The username is too long or has characters that can't be shown."
         case .loginExists: return "There is already a login for this site and username. Edit that one."
-        case .tooManyChanges: return "Too many changes are waiting for your Mac. Open PassRat there first."
+        case .tooManyChanges: return "That is too much to send to your Mac at once. Open PassRat there first, so it can take what is waiting."
         case .emptyPassword: return "Type a password first."
         case .vaultDamaged(let why): return "The vault could not be read, so nothing was changed. \(why)"
         case .keyMissing: return "The vault has logins but its key is missing. Restore from a backup."

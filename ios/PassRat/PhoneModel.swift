@@ -74,7 +74,8 @@ final class PhoneModel: ObservableObject {
     // MARK: Lock
 
     func unlock() {
-        approve("open PassRat") { _ in } done: { [weak self] in self?.unlocked = $0 }
+        // Also seals waiting changes for a Mac that was added since, while there is approval for it.
+        approve("open PassRat") { [vault] in try? vault?.resealChanges(context: $0) } done: { [weak self] in self?.unlocked = $0 }
     }
     /// Asks by itself each time the app opens. Only once, because the app also becomes active again after a refused Face ID.
     func unlockOnce() {
@@ -99,16 +100,12 @@ final class PhoneModel: ObservableObject {
     // MARK: Changes
 
     /// Keeps the change here and sends it as soon as there is internet. The Mac takes it when PassRat is open there.
-    func change(_ work: (Vault) throws -> Void) -> Bool {
-        guard let vault else { return false }
-        note = ""
-        do { try work(vault) } catch { note = Self.words(error); return false }
-        refresh(); sync()
-        return true
+    func change(_ reason: String, _ work: @escaping (Vault) throws -> Void, done: @escaping () -> Void = {}) {
+        guard let vault else { return }
+        approve(reason) { _ in try work(vault) } done: { [weak self] in if $0 { self?.sync(); done() } }
     }
-    func delete(_ id: String, _ title: String) {
-        approve("delete \(title), also on your Mac") { [vault] _ in try vault?.sendDelete(id: id) } done: { [weak self] in if $0 { self?.sync() } }
-    }
+    /// Only takes a refused one off the list.
+    func dismiss(_ change: WaitingChange) { try? vault?.forgetChange(id: change.id); refresh() }
 
     // MARK: Sync
 

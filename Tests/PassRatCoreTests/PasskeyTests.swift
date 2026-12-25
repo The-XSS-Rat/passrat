@@ -69,7 +69,7 @@ final class PasskeyTests: XCTestCase {
             try check(used, used.credential == made.credential ? made : later)
         }
         let device = P256.KeyAgreement.PrivateKey().publicKey.x963Representation, id = UUID().uuidString.lowercased()
-        try pro.vault.setPerson(id: id, name: "iPhone", publicKey: device, syncKey: device, shared: [Sharing.logins], context: ok)
+        try pro.vault.setPerson(id: id, name: "iPhone", publicKey: device, syncKey: device, shared: [Sharing.logins], edits: false, context: ok)
         XCTAssertNil(pro.vault.content(for: pro.vault.people[0], from: pro.vault.shared, me: pro.vault.thisMac(syncKey: device)).passkeys)
         XCTAssertTrue(pro.vault.contents.allPasskeys.allSatisfy { $0.seals[id] == nil })
         try air.vault.deletePasskey(id: air.vault.passkeys[0].id); settle(); XCTAssertEqual(pro.vault.passkeys.count, 1)

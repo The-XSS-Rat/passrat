@@ -218,9 +218,10 @@ test("a PC reads only its own files, until it is cut off", async () => {
   assert.equal((await ask("PUT", "/v1/card", { token, body: JSON.stringify({ id: device, x: "x".repeat(70000) }) })).status, 413);
   assert.equal((await ask("PUT", "/v1/changes", { token, body: "sealed" })).status, 200);
   assert.equal(await (await vault.get(`passrat/${device}.passrat-changes`)).text(), "sealed", "under this device's own name");
-  assert.equal((await ask("PUT", "/v1/changes", { token, body: "x".repeat(950000) })).status, 413);
+  assert.equal((await ask("PUT", "/v1/changes", { token, body: "x".repeat(270000) })).status, 413);
   assert.equal((await ask("PUT", "/v1/changes", { body: "sealed" })).status, 401);
   assert.equal((await ask("GET", `/v1/files/${device}.passrat-changes`, { token })).status, 404);
+  assert.ok(!(await (await ask("GET", "/v1/files", { token })).text()).includes("passrat-changes"));
   for (const bad of [undefined, "x", token.slice(0, -1) + (token.endsWith("0") ? "1" : "0")]) assert.equal((await ask("GET", "/v1/files", { token: bad })).status, 401);
   await vault.delete(`passrat/serial-${id}.json`);
   assert.equal((await ask("GET", "/v1/files", { token })).status, 401);
@@ -252,12 +253,14 @@ test("a link opens once, and looking at it doesn't count", async () => {
 
 test("the nightly cleanup removes only what is over", async () => {
   const old = await link("text", "", Buffer.from("x"), { expires: 1 }), fresh = await link("text", "", Buffer.from("x")), late = await serial({ expires: 1 }), good = await serial(), used = await serial();
-  await redeem(used.access, randomUUID()); await put(`serial-${used.id}.json`, { expires: 1, owner: used.owner });
+  const live = randomUUID(), cut = randomUUID();
+  await put(`${live}.passrat-changes`, "x"); await put(`${cut}.passrat-changes`, "x");
+  await redeem(used.access, live); await put(`serial-${used.id}.json`, { expires: 1, owner: used.owner });
   await put("phone-1.json", { expires: 1 }); await put("phone-1.bin", "x"); await put("phone-2.json", { expires: soon() });
   await put("ask-1.bin", "x"); await put("reply-1-2.bin", "x"); await put("opened-1.json", { at: 1 }); await put("a_b.passrat-sync", "x");
   await server.getWorker().scheduled({ cron: "17 3 * * *" });
   await new Promise((done) => setTimeout(done, 300));
-  for (const [name, stays] of [[`link-${old.id}.json`, false], [`link-${old.id}.bin`, false], [`link-${fresh.id}.bin`, true], [`serial-${late.id}.json`, false], [`serial-${good.id}.json`, true], [`serial-${used.id}.json`, true], ["opened-1.json", false], ["phone-1.json", false], ["phone-1.bin", false], ["phone-2.json", true], ["ask-1.bin", true], ["reply-1-2.bin", true], ["a_b.passrat-sync", true]])
+  for (const [name, stays] of [[`link-${old.id}.json`, false], [`link-${old.id}.bin`, false], [`link-${fresh.id}.bin`, true], [`serial-${late.id}.json`, false], [`serial-${good.id}.json`, true], [`serial-${used.id}.json`, true], ["opened-1.json", false], ["phone-1.json", false], ["phone-1.bin", false], ["phone-2.json", true], ["ask-1.bin", true], ["reply-1-2.bin", true], ["a_b.passrat-sync", true], [`${live}.passrat-changes`, true], [`${cut}.passrat-changes`, false]])
     assert.equal(await has(name), stays, name);
 });
 

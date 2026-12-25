@@ -9,7 +9,7 @@ import { DurableObject } from "cloudflare:workers";
 import { page } from "./page.js";
 import { phonePage } from "./phone.js";
 
-const FOLDER = "passrat/", REPLIES = 20, CARD_LIMIT = 64 * 1024, CHANGES_LIMIT = 900 * 1024, PHONE_LIMIT = 8192, DAY = 86400;
+const FOLDER = "passrat/", REPLIES = 20, CARD_LIMIT = 64 * 1024, CHANGES_LIMIT = 256 * 1024, PHONE_LIMIT = 8192, DAY = 86400;
 const HEX = /^[0-9a-f]{64}$/, UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SAFE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" };
 
@@ -174,7 +174,7 @@ async function reply(request, env, id, question) {
   return json({});
 }
 
-/** Every night: links past their date, opened ones that were left, old QR codes for phones, old questions and answers, and unused serials past their date. */
+/** Every night: links past their date, opened ones that were left, old QR codes for phones, old questions and answers, unused serials past their date, and changes of devices that were cut off. */
 async function clean(env) {
   const gone = [];
   for await (const { name } of list(env, "link-")) {
@@ -188,6 +188,13 @@ async function clean(env) {
   for await (const { name } of list(env, "opened-")) if ((await readJSON(env, name))?.at < now() - 30 * DAY) gone.push(name);
   for await (const { name } of list(env, "serial-")) {
     if (!((await readJSON(env, name))?.expires > now()) && !(await env.VAULT.head(`${FOLDER}used-${name.slice(7)}`))) gone.push(name);
+  }
+  const left = [];
+  for await (const { name } of list(env, "")) if (name.endsWith(".passrat-changes")) left.push(name);
+  if (left.length) {
+    const live = new Set();
+    for await (const { name } of list(env, "used-")) if (await env.VAULT.head(`${FOLDER}serial-${name.slice(5)}`)) live.add((await readJSON(env, name))?.device);
+    gone.push(...left.filter((name) => !live.has(name.slice(0, 36))));
   }
   for (let i = 0; i < gone.length; i += 500) await env.VAULT.delete(gone.slice(i, i + 500).map((name) => FOLDER + name));
 }

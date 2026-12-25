@@ -29,14 +29,14 @@ final class PhoneTests: XCTestCase {
             try? FileManager.default.removeItem(at: url)
             return true
         }
-        func mint() throws { say("SERIAL \(try sharing.makeSerial(name: "My iPhone", shared: [login, project.id]))") }
+        func mint() throws { say("SERIAL \(try sharing.makeSerial(name: "My iPhone", shared: [login, project.id], edits: false))") }
         try mint()
         while !asked("done") {
             sharing.sync()
             for serial in sharing.state.serials { if let number = serial.number, asked("approve") { say("APPROVED \(number)"); try sharing.approve(serial: serial.id, number: number, context: ok) } }
             if asked("edit") { try vault.save(site: "one.example", username: "rat", password: "made-up-2"); say("EDITED") }
             if let phone = vault.people.first {
-                if asked("less") { try sharing.edit(person: phone.id, name: phone.name, shared: [login], context: ok); say("LESS") }
+                if asked("less") { try sharing.edit(person: phone.id, name: phone.name, shared: [login], edits: phone.mayEdit, context: ok); say("LESS") }
                 if asked("allow") { try sharing.edit(person: phone.id, name: phone.name, shared: phone.shared, edits: true, context: ok); say("ALLOWED") }
                 if asked("remove") { try sharing.remove(person: phone.id); say("REMOVED") }
             }
