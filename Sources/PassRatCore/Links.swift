@@ -97,6 +97,8 @@ struct WaitingSerial: Codable, Equatable {
     /// Checks that the PC has the serial key. The serial key itself isn't kept.
     let pair: Data
     var device: String?
+    /// Whether the device may change what it gets.
+    var edits: Bool?
 }
 
 public struct SerialState: Equatable, Identifiable {
@@ -199,12 +201,12 @@ extension Sharing {
     // MARK: Serial keys
 
     /// Makes a serial key for one PC. It opens nothing by itself: the PC still has to be approved on this Mac.
-    public func makeSerial(name: String, shared: Set<String>, lasts: TimeInterval = 7 * 86400) throws -> String {
+    public func makeSerial(name: String, shared: Set<String>, edits: Bool = false, lasts: TimeInterval = 7 * 86400) throws -> String {
         try lock.withLock {
             let name = name.trimmingCharacters(in: .whitespacesAndNewlines), (store, host) = try online()
             guard Project.isName(name) else { throw PassRatError.badPersonName }
             let serial = Serial(host: host), expires = Date().addingTimeInterval(lasts)
-            try keep(serials: waitingSerials + [WaitingSerial(id: serial.id, name: name, shared: shared, made: Date(), expires: expires, pair: serial.pair)])
+            try keep(serials: waitingSerials + [WaitingSerial(id: serial.id, name: name, shared: shared, made: Date(), expires: expires, pair: serial.pair, edits: edits)])
             let file = SerialFile(expires: Int(expires.timeIntervalSince1970), owner: me.id, macs: [me.id] + vault.macs.map(\.id), proof: Serial.proof(serial.pair, me.id, me.publicKey, me.syncKey!))
             try store.write("serial-\(serial.id).json", try JSONEncoder().encode(file))
             show(serials: waitingSerials)
@@ -226,7 +228,7 @@ extension Sharing {
         try lock.withLock {
             guard let serial = waitingSerials.first(where: { $0.id == id }), let match = match(for: serial), match.number == number, let syncKey = match.mac.syncKey,
                   !vault.macs.contains(where: { $0.id == match.mac.id }) else { throw PassRatError.notPaired }
-            try vault.setPerson(id: match.mac.id, name: serial.name, publicKey: match.mac.publicKey, syncKey: syncKey, shared: serial.shared, context: context)
+            try vault.setPerson(id: match.mac.id, name: serial.name, publicKey: match.mac.publicKey, syncKey: syncKey, shared: serial.shared, edits: serial.edits, context: context)
             try keep(serials: waitingSerials.filter { $0.id != id })
         }
         sync()
@@ -241,6 +243,7 @@ extension Sharing {
             try store.delete("serial-" + name.dropFirst(5)); try store.delete(name)
         }
         try store.delete("\(device).\(Self.pcEnding)")
+        try store.delete("\(device).\(ChangeFile.ending)")
     }
 
     private func end(_ serial: WaitingSerial, in store: SyncStore) throws {

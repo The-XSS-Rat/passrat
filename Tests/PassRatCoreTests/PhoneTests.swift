@@ -5,7 +5,7 @@ import XCTest
 
 /// Plays the Mac for a test of the iPhone app in the simulator, with made-up logins and the real Worker on this Mac, see Tests/phone/worker.mjs.
 /// PASSRAT_PHONE_PORT=<its second value> PASSRAT_PHONE_FOLDER=<empty folder> swift test --filter PhoneTests
-/// Put a file named edit, less, remove, again or done in the folder to make the Mac do that.
+/// Put a file named allow, edit, less, remove, again or done in the folder to make the Mac do that.
 final class PhoneTests: XCTestCase {
     func testShareWithPhone() throws {
         let env = ProcessInfo.processInfo.environment
@@ -37,10 +37,11 @@ final class PhoneTests: XCTestCase {
             if asked("edit") { try vault.save(site: "one.example", username: "rat", password: "made-up-2"); say("EDITED") }
             if let phone = vault.people.first {
                 if asked("less") { try sharing.edit(person: phone.id, name: phone.name, shared: [login], context: ok); say("LESS") }
+                if asked("allow") { try sharing.edit(person: phone.id, name: phone.name, shared: phone.shared, edits: true, context: ok); say("ALLOWED") }
                 if asked("remove") { try sharing.remove(person: phone.id); say("REMOVED") }
             }
             if asked("again") { try mint() }
-            let line = "MAC numbers \(sharing.state.serials.map { $0.number ?? "-" }); people \(vault.people.map(\.name)); problem \(sharing.state.problem ?? "none")"
+            let line = "MAC numbers \(sharing.state.serials.map { $0.number ?? "-" }); people \(vault.people.map(\.name)); logins \(try vault.list().map { "\($0.title) \($0.username) \(try vault.openPassword(id: $0.id, context: ok).password)" }); secrets \(try vault.openSecrets(ids: vault.secrets(project: project.id).map(\.id), context: ok)); problem \(sharing.state.problem ?? "none")"
             if line != before { say(line); before = line }
             Thread.sleep(forTimeInterval: 1)
         }

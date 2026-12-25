@@ -1,7 +1,7 @@
 import Foundation
 
 public enum PassRatError: Error, LocalizedError, Equatable {
-    case badSite, badLoginName, badUsername, emptyPassword, vaultDamaged(String), keyMissing, notFound
+    case badSite, badLoginName, badUsername, loginExists, tooManyChanges, emptyPassword, vaultDamaged(String), keyMissing, notFound
     case notReady, twoVersions, notPaired, notApproved, fromElsewhere, wasRemoved
     case shortPassphrase, wrongPassphrase, badBackup
     case badProjectName, projectExists, badEnvironment, badSecretName, emptySecret, secretExists, secretNotFound, badPersonName, badFileName, fileTooLarge, fileNotHere, badPasskey
@@ -11,6 +11,8 @@ public enum PassRatError: Error, LocalizedError, Equatable {
         case .badSite: return "Use a full https address, such as https://example.com."
         case .badLoginName: return "Give it a name of at most 60 characters."
         case .badUsername: return "The username is too long or has characters that can't be shown."
+        case .loginExists: return "There is already a login for this site and username. Edit that one."
+        case .tooManyChanges: return "Too many changes are waiting for your Mac. Open PassRat there first."
         case .emptyPassword: return "Type a password first."
         case .vaultDamaged(let why): return "The vault could not be read, so nothing was changed. \(why)"
         case .keyMissing: return "The vault has logins but its key is missing. Restore from a backup."

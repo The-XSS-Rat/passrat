@@ -136,11 +136,13 @@ public final class Vault {
         var received: Received?
         /// Left out when there are none, so the file stays as it was.
         var passkeys: [SealedPasskey]?
+        /// Made on this device for the one that shared with it, and not there yet, see `Changes.swift`.
+        var changes: [Change]?
         var allPasskeys: [SealedPasskey] { get { passkeys ?? [] } set { passkeys = newValue.isEmpty ? nil : newValue } }
 
         // What this device can use. Everything that is sent on, changed or deleted works with the own lists only.
-        var allLogins: [SealedLogin] { logins + (received?.logins ?? []) }
-        var allSecrets: [SealedSecret] { secrets + (received?.secrets ?? []) }
+        var allLogins: [SealedLogin] { logins + receivedLogins }
+        var allSecrets: [SealedSecret] { secrets + receivedSecrets }
         var allFiles: [SealedFile] { files + (received?.files ?? []) }
 
         mutating func dropRetired() {
@@ -257,14 +259,18 @@ public final class Vault {
     @discardableResult
     public func save(_ items: [NewLogin]) throws -> [String] {
         let new = try items.map { item -> (SealedLogin, String) in
-            guard let origin = Origin.place(item.site) else { throw item.site.hasPrefix("name:") ? PassRatError.badLoginName : PassRatError.badSite }
-            let name = item.username.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard Self.isShowable(name) else { throw PassRatError.badUsername }
-            guard !item.password.isEmpty else { throw PassRatError.emptyPassword }
-            return (SealedLogin(id: UUID().uuidString.lowercased(), site: origin, username: name, savedOn: self.name, savedAt: Date(), seals: [:]), item.password)
+            (try checked(item), item.password)
         }
         try change { next in try add(new, to: &next, \.logins) }
         return new.map(\.0.id)
+    }
+
+    func checked(_ item: NewLogin) throws -> SealedLogin {
+        guard let origin = Origin.place(item.site) else { throw item.site.hasPrefix("name:") ? PassRatError.badLoginName : PassRatError.badSite }
+        let name = item.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.isShowable(name) else { throw PassRatError.badUsername }
+        guard !item.password.isEmpty else { throw PassRatError.emptyPassword }
+        return SealedLogin(id: UUID().uuidString.lowercased(), site: origin, username: name, savedOn: self.name, savedAt: Date(), seals: [:])
     }
 
     /// Seals new items for every Mac and retires what they replace.
@@ -310,6 +316,8 @@ public final class Vault {
         var files: [SealedFile]?
         /// Only in what a person gets: "member", the version of this format, and the owner's Macs.
         var kind: String?; var format: Int?; var owners: [Owner]?
+        /// Only for a person's device that may change things.
+        var edits: Edits?
         /// Where that Mac keeps its sync files, and when it wrote this one.
         var home: Sharing.Home?; var at: Date?
         /// Only between the owner's own Macs.
@@ -445,7 +453,7 @@ public final class Vault {
 
     // MARK: Parts
 
-    private func readers<T: Sealed>(_ file: File, _ item: T) throws -> [(String, P256.KeyAgreement.PublicKey)] {
+    func readers<T: Sealed>(_ file: File, _ item: T) throws -> [(String, P256.KeyAgreement.PublicKey)] {
         try [(file.mac, key.publicKey)] + file.macs.map { ($0.id, try P256.KeyAgreement.PublicKey(x963Representation: $0.publicKey)) }
             + file.people.filter { $0.mayOpen(item) }.map { ($0.id, try P256.KeyAgreement.PublicKey(x963Representation: $0.publicKey)) }
     }

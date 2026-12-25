@@ -4,7 +4,7 @@ import XCTest
 @testable import PassRatCore
 
 /// A device that joins with a serial key, against the code of the Mac app and a small copy of the Worker's rules.
-final class MemberTests: XCTestCase {
+class MemberCase: XCTestCase {
     final class Line: MemberLine {
         let bucket: MemoryStore
         var token: (text: String, serial: String, device: String)?, reads = 0, liar = false
@@ -29,6 +29,7 @@ final class MemberTests: XCTestCase {
         }
         func file(_ name: String, token: String) throws -> Data? { _ = try check(token); reads += 1; return bucket.files[name] }
         func put(card: Data, token: String) throws { bucket.files["\(try check(token)).passrat-pc"] = card }
+        func put(changes: Data, token: String) throws { bucket.files["\(try check(token)).passrat-changes"] = changes }
     }
     final class Tokens: TokenPlace {
         var token: String?
@@ -70,6 +71,17 @@ final class MemberTests: XCTestCase {
     }
     func passwords(_ phone: Phone) throws -> [String] { try phone.logins.map { "\($0.title) \(try phone.vault.openPassword(id: $0.id, context: ok).password)" } }
 
+    func join(_ phone: Phone, _ sharing: Sharing, _ shared: Set<String>) throws {
+        try phone.join(try sharing.makeSerial(name: "My iPhone", shared: shared))
+        for _ in 0..<6 { sharing.sync(); try phone.sync() }
+        let waiting = try XCTUnwrap(sharing.state.serials.first { $0.number != nil })
+        XCTAssertEqual(phone.state, .joining(number: waiting.number))
+        try sharing.approve(serial: waiting.id, number: waiting.number!, context: ok)
+        try phone.sync()
+    }
+}
+
+final class MemberTests: MemberCase {
     func testJoinShareEditAndRemove() throws {
         let (vault, sharing) = try mac()
         try vault.save([.init(site: "one.example", username: "rat", password: "1"), .init(site: "never.example", username: "rat", password: "never")])
@@ -130,15 +142,6 @@ final class MemberTests: XCTestCase {
         XCTAssertEqual(try passwords(phone), ["https://one.example 2"])
         try phone.member.leave()
         XCTAssertEqual(phone.state, .none); XCTAssertEqual(phone.logins, [])
-    }
-
-    func join(_ phone: Phone, _ sharing: Sharing, _ shared: Set<String>) throws {
-        try phone.join(try sharing.makeSerial(name: "My iPhone", shared: shared))
-        for _ in 0..<6 { sharing.sync(); try phone.sync() }
-        let waiting = try XCTUnwrap(sharing.state.serials.first { $0.number != nil })
-        XCTAssertEqual(phone.state, .joining(number: waiting.number))
-        try sharing.approve(serial: waiting.id, number: waiting.number!, context: ok)
-        try phone.sync()
     }
 
     func testFilesArriveWithTheirContent() throws {

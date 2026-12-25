@@ -216,9 +216,15 @@ test("a PC reads only its own files, until it is cut off", async () => {
   assert.ok(await has(`${device}.passrat-pc`)); assert.ok(!(await has(`${device}.passrat-mac`)));
   assert.equal((await ask("PUT", "/v1/card", { token, body: JSON.stringify({ id: owner }) })).status, 400);
   assert.equal((await ask("PUT", "/v1/card", { token, body: JSON.stringify({ id: device, x: "x".repeat(70000) }) })).status, 413);
+  assert.equal((await ask("PUT", "/v1/changes", { token, body: "sealed" })).status, 200);
+  assert.equal(await (await vault.get(`passrat/${device}.passrat-changes`)).text(), "sealed", "under this device's own name");
+  assert.equal((await ask("PUT", "/v1/changes", { token, body: "x".repeat(950000) })).status, 413);
+  assert.equal((await ask("PUT", "/v1/changes", { body: "sealed" })).status, 401);
+  assert.equal((await ask("GET", `/v1/files/${device}.passrat-changes`, { token })).status, 404);
   for (const bad of [undefined, "x", token.slice(0, -1) + (token.endsWith("0") ? "1" : "0")]) assert.equal((await ask("GET", "/v1/files", { token: bad })).status, 401);
   await vault.delete(`passrat/serial-${id}.json`);
   assert.equal((await ask("GET", "/v1/files", { token })).status, 401);
+  assert.equal((await ask("PUT", "/v1/changes", { token, body: "sealed" })).status, 401);
   assert.equal((await redeem(access, device)).status, 403);
 });
 

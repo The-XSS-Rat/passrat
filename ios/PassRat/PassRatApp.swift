@@ -17,6 +17,12 @@ struct PassRatApp: App {
     }
 }
 
+/// A sheet is in front of the app's own cover, so it needs one too.
+struct Covered: ViewModifier {
+    @Environment(\.scenePhase) private var phase
+    func body(content: Content) -> some View { content.overlay { if phase != .active { Cover() } } }
+}
+
 /// Hides everything in the app switcher.
 struct Cover: View {
     var body: some View {

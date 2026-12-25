@@ -8,10 +8,12 @@ public protocol MemberLine {
     /// Nil when there is no such file.
     func file(_ name: String, token: String) throws -> Data?
     func put(card: Data, token: String) throws
+    /// Replaces what this device wants to change.
+    func put(changes: Data, token: String) throws
 }
 
 public enum MemberProblem: LocalizedError, Equatable {
-    case badSerial, refused, already, cutOff, slowDown, unreachable, failed(Int), wrongOwner, tooEarly, tooNew, keychain
+    case badSerial, refused, already, cutOff, slowDown, unreachable, failed(Int), oldWorker, wrongOwner, tooEarly, tooNew, keychain
     public var errorDescription: String? {
         switch self {
         case .badSerial: return "That isn't a serial key. It starts with PR1 and ends with an address. Copy all of it."
@@ -21,6 +23,7 @@ public enum MemberProblem: LocalizedError, Equatable {
         case .slowDown: return "Too many tries. Wait a minute."
         case .unreachable: return "PassRat can't reach the internet right now."
         case .failed(let status): return "The PassRat Worker answered with error \(status)."
+        case .oldWorker: return "The PassRat Worker is too old to pass on changes. Update it on your Mac."
         case .wrongOwner: return "What answered isn't the Mac that made this serial key, so nothing was shared. Make a new serial key."
         case .tooEarly: return "Your Mac approved this device before it could show its number, so the numbers weren't compared. Remove it on your Mac and make a new serial key."
         case .tooNew: return "Your Mac has a newer PassRat. Update PassRat on this device."
@@ -68,6 +71,10 @@ public final class Member {
     private var file: File?
     private var pairing: Pairing?
     private var sentCard: Data?
+    /// Ids of the changes in the last file. Nil until one was sent since the app started.
+    private var sentChanges: [String]?
+    /// The Mac answered changes that are still in the file there.
+    private var answered = false
     private var number: String?
     /// The version of each file that was read, so an unchanged one isn't fetched again.
     private var tags: [String: String] = [:]
@@ -130,6 +137,7 @@ public final class Member {
                 if file?.first != nil { try fetch(line, token) }
                 // The Mac may be waiting for this device's next card, also after its own keys were checked.
                 if file?.owners == nil, now.first != nil { try pair(ownerId, line, token) }
+                try sendChanges(line, token)
             } catch MemberProblem.cutOff {
                 wasCutOff = true
                 try forget()
@@ -202,6 +210,7 @@ public final class Member {
             next.owners = newest.owners ?? []
             next.pair = nil; next.proof = nil
             pairing = nil; number = nil
+            answered = newest.edits?.done.isEmpty == false
             try set(next)
         }
         // After saving, so a failed one is fetched again.
@@ -214,11 +223,30 @@ public final class Member {
         if tooNew { throw MemberProblem.tooNew }
     }
 
+    /// Leaves the changes for the owner's Macs. Once they were all answered, it leaves an empty list.
+    private func sendChanges(_ line: MemberLine, _ token: String) throws {
+        guard let file, let owners = file.owners, vault.edits != nil else { return }
+        let changes = vault.changesToSend(as: file.device), ids = changes.map(\.id)
+        guard ids != sentChanges, !ids.isEmpty || answered || sentChanges != nil else { return }
+        let plain = try JSONEncoder().encode(ChangeFile.Content(changes: changes))
+        var boxes: [String: Data] = [:]
+        for owner in owners {
+            guard let key = try key(with: owner) else { continue }
+            boxes[owner.id] = try AES.GCM.seal(plain, using: key, authenticating: Data("\(file.device)>\(owner.id)".utf8)).combined!
+        }
+        try line.put(changes: try JSONEncoder().encode(ChangeFile(boxes: boxes)), token: token)
+        sentChanges = ids
+    }
+
+    private func key(with owner: Owner) throws -> SymmetricKey? {
+        guard let theirs = owner.syncKey, let publicKey = try? P256.KeyAgreement.PublicKey(x963Representation: theirs) else { return nil }
+        return try syncKey.sharedSecretFromKeyAgreement(with: publicKey)
+            .hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("passrat-sharing-v2".utf8), outputByteCount: 32)
+    }
+
     /// Nil when it wasn't made by that Mac for this device.
     private func unlock(_ data: Data, from owner: Owner, to device: String) throws -> Vault.Shared? {
-        guard let theirs = owner.syncKey, let publicKey = try? P256.KeyAgreement.PublicKey(x963Representation: theirs), let box = try? AES.GCM.SealedBox(combined: data) else { return nil }
-        let key = try syncKey.sharedSecretFromKeyAgreement(with: publicKey)
-            .hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("passrat-sharing-v2".utf8), outputByteCount: 32)
+        guard let box = try? AES.GCM.SealedBox(combined: data), let key = try key(with: owner) else { return nil }
         guard let plain = try? AES.GCM.open(box, using: key, authenticating: Data("\(owner.id)>\(device)".utf8)) else { return nil }
         return try? JSONDecoder().decode(Vault.Shared.self, from: plain)
     }
@@ -235,7 +263,7 @@ public final class Member {
         try vault.forgetReceived()
         tokens.delete()
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-        file = nil; pairing = nil; sentCard = nil; number = nil; tags = [:]
+        file = nil; pairing = nil; sentCard = nil; sentChanges = nil; answered = false; number = nil; tags = [:]
         show()
     }
 
@@ -285,6 +313,11 @@ public final class WorkerLine: MemberLine {
     }
 
     public func put(card: Data, token: String) throws { _ = try send("PUT", "card", token: token, body: card) }
+
+    public func put(changes: Data, token: String) throws {
+        // Every other 404 is about a file. This one is a Worker that doesn't know the address.
+        guard try send("PUT", "changes", token: token, body: changes).0 != 404 else { throw MemberProblem.oldWorker }
+    }
 
     private func send(_ method: String, _ path: String, token: String? = nil, body: Data? = nil) throws -> (Int, Data) {
         var request = URLRequest(url: base.appendingPathComponent("v1/\(path)"))

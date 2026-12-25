@@ -1,16 +1,18 @@
 import Foundation
 
 /// What another device shared with this one, as it was in the newest file. It can be used here like everything else,
-/// but is never changed here, never sent on, and gone when the other device takes it back.
+/// but is changed only through its owner, see `Changes.swift`, never sent on, and gone when the other device takes it back.
 struct Received: Codable, Equatable {
     let at: Date
     let logins: [SealedLogin]; let projects: [Project]; let secrets: [SealedSecret]; let files: [SealedFile]
+    /// Set when this device may change things, and the Macs to seal them for.
+    var edits: Edits?; var owners: [Owner]?
 }
 
 extension Vault.File {
     func isReceived(_ id: String) -> Bool {
         guard let received else { return false }
-        return received.logins.contains { $0.id == id } || received.secrets.contains { $0.id == id } || received.files.contains { $0.id == id }
+        return receivedLogins.contains { $0.id == id } || receivedSecrets.contains { $0.id == id } || received.files.contains { $0.id == id }
             || (received.projects.contains { $0.id == id } && !projects.contains { $0.id == id })
     }
 }
@@ -38,13 +40,14 @@ extension Vault {
             }
             var seen: Set<String> = []
             next.received = Received(at: at, logins: mine(shared.logins, not: next.logins), projects: (shared.projects ?? []).filter { $0.isValid && seen.insert($0.id).inserted },
-                                     secrets: mine(shared.secrets ?? [], not: next.secrets), files: mine(shared.files ?? [], not: next.files))
+                                     secrets: mine(shared.secrets ?? [], not: next.secrets), files: mine(shared.files ?? [], not: next.files), edits: shared.edits, owners: shared.owners)
+            next.settle(shared.edits?.done ?? [])
         }
         return taken
     }
 
     /// Deletes everything that was received, the content of files included.
-    func forgetReceived() throws { try change { $0.received = nil } }
+    func forgetReceived() throws { try change { $0.received = nil; $0.changes = nil } }
 
     /// Ids of received files whose content isn't here yet.
     var receivedFilesMissing: [String] { (contents.received?.files ?? []).map(\.id).filter { content(of: $0) == nil } }

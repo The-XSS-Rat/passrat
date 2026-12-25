@@ -110,8 +110,10 @@ struct DeviceView: View {
             Section {
                 Label("Joined", systemImage: "checkmark.circle.fill")
                 Button("Check for Changes") { model.sync() }
-            } footer: { Text("Your Mac decides what is on this iPhone. Change it there, under Devices. PassRat must be open on the Mac to send changes.") }
+                LabeledContent("Add, change and delete", value: model.edits == nil ? "Off" : "On")
+            } footer: { Text("Your Mac decides what is on this iPhone, and whether you can change it here. Both are under Devices there, with Edit. PassRat must be open on the Mac to send and receive changes.") }
             SyncProblem(model: model)
+            ChangesSection(model: model)
             Section("If you lose this iPhone") {
                 Text("On your Mac, open PassRat, then Devices, and remove this iPhone. It then gets nothing new, and it deletes everything the next time PassRat is opened with internet.")
                 Text("Then change the passwords that were on it.")
@@ -133,6 +135,7 @@ struct DeviceView: View {
 struct LoginsView: View {
     @ObservedObject var model: PhoneModel
     @State private var search = ""
+    @State private var adding = false
 
     private var shown: [Login] { search.isEmpty ? model.logins : model.logins.filter { $0.title.localizedCaseInsensitiveContains(search) || $0.username.localizedCaseInsensitiveContains(search) } }
 
@@ -140,9 +143,12 @@ struct LoginsView: View {
         List {
             ForEach(shown) { login in
                 NavigationLink { LoginView(model: model, login: login) } label: {
-                    VStack(alignment: .leading) {
-                        Text(login.title.replacingOccurrences(of: "https://", with: "")).font(.headline)
-                        Text(login.username).foregroundStyle(.secondary)
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(login.title.replacingOccurrences(of: "https://", with: "")).font(.headline)
+                            Text(login.username).foregroundStyle(.secondary)
+                        }
+                        if model.vault?.isWaiting(id: login.id) == true { Spacer(); WaitingMark() }
                     }
                 }
             }
@@ -154,6 +160,8 @@ struct LoginsView: View {
         }
         .searchable(text: $search)
         .refreshable { model.sync() }
+        .toolbar { if model.edits != nil { Button("Add Login", systemImage: "plus") { adding = true } } }
+        .sheet(isPresented: $adding) { LoginForm(model: model) }
         .navigationTitle("Logins")
     }
 }
@@ -161,6 +169,7 @@ struct LoginsView: View {
 struct LoginView: View {
     @ObservedObject var model: PhoneModel
     let login: Login
+    @State private var editing: Opened?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -170,12 +179,19 @@ struct LoginView: View {
                 Button("Copy Username") { PhoneModel.copy(login.username) }
             }
             SecretSection(model: model, what: "password", title: login.title, ready: login.ready) { try model.vault?.openPassword(id: login.id, context: $0).password ?? "" }
-            if let version = login.version { Section { Text("There are two passwords for this login. This one was \(version). Choose which one to keep on a Mac.") } }
+            if let version = login.version { Section { Text("There are two passwords for this login. This one was \(version). \(model.edits == nil ? "Choose which one to keep on a Mac." : "To keep only this one, tap Edit and Save.")") } }
             if login.hasSite, let url = URL(string: login.site) { Section { Link("Open \(login.title)", destination: url) } }
+            if model.edits != nil {
+                ChangeButtons(model: model, id: login.id, title: login.title, ready: login.ready) {
+                    var value = ""
+                    model.approve("edit \(login.title)") { value = try model.vault?.openPassword(id: login.id, context: $0).password ?? "" } done: { if $0 { editing = Opened(value: value) } }
+                }
+            }
             Problem(model: model)
         }
         .navigationTitle(login.title.replacingOccurrences(of: "https://", with: ""))
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $editing) { LoginForm(model: model, old: login, password: $0.value) }
         .onChange(of: model.logins) { _, now in if !now.contains(where: { $0.id == login.id }) { dismiss() } }
     }
 }
@@ -223,6 +239,7 @@ struct ProjectsView: View {
 struct ProjectView: View {
     @ObservedObject var model: PhoneModel
     let project: Project
+    @State private var adding = false
 
     var body: some View {
         List {
@@ -231,12 +248,8 @@ struct ProjectView: View {
                 if !secrets.isEmpty {
                     Section(environment) {
                         ForEach(secrets) { secret in
-                            NavigationLink(secret.name) {
-                                Form {
-                                    SecretSection(model: model, what: "value", title: secret.name, ready: secret.ready) { try model.vault?.openSecrets(ids: [secret.id], context: $0)[secret.name] ?? "" }
-                                    if secret.twoVersions { Section { Text("There are two values for this secret. Choose which one to keep on a Mac.") } }
-                                    Problem(model: model)
-                                }.navigationTitle(secret.name).navigationBarTitleDisplayMode(.inline)
+                            NavigationLink { SecretView(model: model, secret: secret) } label: {
+                                HStack { Text(secret.name); if model.vault?.isWaiting(id: secret.id) == true { Spacer(); WaitingMark() } }
                             }
                         }
                     }
@@ -244,6 +257,158 @@ struct ProjectView: View {
             }
         }
         .overlay { if model.vault?.secrets(project: project.id).isEmpty != false { ContentUnavailableView("No secrets", systemImage: "key") } }
+        .toolbar { if model.edits?.projects.contains(project.id) == true, !project.environments.isEmpty { Button("Add Secret", systemImage: "plus") { adding = true } } }
+        .sheet(isPresented: $adding) { SecretForm(model: model, project: project) }
         .navigationTitle(project.name)
+    }
+}
+
+struct SecretView: View {
+    @ObservedObject var model: PhoneModel
+    let secret: Secret
+    @State private var editing: Opened?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Form {
+            SecretSection(model: model, what: "value", title: secret.name, ready: secret.ready) { try open($0) }
+            if secret.twoVersions { Section { Text("There are two values for this secret. \(model.edits == nil ? "Choose which one to keep on a Mac." : "To keep only this one, tap Edit and Save.")") } }
+            if model.edits != nil {
+                ChangeButtons(model: model, id: secret.id, title: secret.name, ready: secret.ready) {
+                    var value = ""
+                    model.approve("edit \(secret.name)") { value = try open($0) } done: { if $0 { editing = Opened(value: value) } }
+                }
+            }
+            Problem(model: model)
+        }
+        .navigationTitle(secret.name).navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $editing) { opened in if let project = model.projects.first(where: { $0.id == secret.project }) { SecretForm(model: model, project: project, old: secret, value: opened.value) } }
+        // A changed secret is a new one, also when the Mac changed it.
+        .onChange(of: model.vault?.secrets(project: secret.project).contains { $0.id == secret.id }) { _, here in if here != true { dismiss() } }
+    }
+    private func open(_ context: LAContext) throws -> String { try model.vault?.openSecrets(ids: [secret.id], context: context)[secret.name] ?? "" }
+}
+
+// MARK: Changing things
+
+/// A value that was opened with Face ID to be edited.
+struct Opened: Identifiable { let id = UUID(); let value: String }
+
+struct WaitingMark: View {
+    var body: some View { Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary).accessibilityLabel("Waiting for your Mac") }
+}
+
+struct ChangesSection: View {
+    @ObservedObject var model: PhoneModel
+    var body: some View {
+        let waiting = model.changes.filter { $0.refusal == nil }, refused = model.changes.filter { $0.refusal != nil }
+        if !waiting.isEmpty {
+            Section {
+                ForEach(waiting) { change in Label(change.title, systemImage: change.deletes ? "trash" : "square.and.pencil") }
+            } header: { Text("Waiting for your Mac") } footer: { Text("Your Mac takes these when PassRat is open there.") }
+        }
+        if !refused.isEmpty {
+            Section("Not saved") {
+                ForEach(refused) { change in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(change.title).font(.headline)
+                        Text(change.refusal?.words ?? "").foregroundStyle(.secondary)
+                        Button("Dismiss") { _ = model.change { try $0.forgetChange(id: change.id) } }.buttonStyle(.borderless)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct ChangeButtons: View {
+    @ObservedObject var model: PhoneModel
+    let id, title: String
+    let ready: Bool
+    let edit: () -> Void
+    @State private var deleting = false
+
+    var body: some View {
+        Section {
+            if ready { Button("Edit", action: edit) }
+            Button("Delete", role: .destructive) { deleting = true }
+        }
+        .confirmationDialog("Delete \(title)?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Delete Everywhere", role: .destructive) { model.delete(id, title) }
+        } message: { Text("It is deleted on your Mac too, and on every device it is shared with. This can't be undone.") }
+    }
+}
+
+struct LoginForm: View {
+    @ObservedObject var model: PhoneModel
+    var old: Login?
+    @State var password = ""
+    @State private var site = ""
+    @State private var username = ""
+    @State private var named = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Kind", selection: $named) { Text("Website").tag(false); Text("Something else").tag(true) }.pickerStyle(.segmented)
+                    TextField(named ? "Name, such as Home Wi-Fi" : "Website, such as example.com", text: $site).keyboardType(named ? .default : .URL)
+                        .textInputAutocapitalization(named ? .sentences : .never)
+                    TextField("Username or email", text: $username).textInputAutocapitalization(.never).keyboardType(.emailAddress)
+                    TextField("Password", text: $password).font(.body.monospaced()).textInputAutocapitalization(.never).privacySensitive()
+                }.autocorrectionDisabled()
+                Problem(model: model)
+            }
+            .navigationTitle(old == nil ? "New Login" : "Edit Login").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        let place = named ? "name:" + site.trimmingCharacters(in: .whitespaces) : site
+                        if model.change({ try $0.sendLogin(site: place, username: username, password: password, replacing: old?.id) }) { dismiss() }
+                    }.disabled(site.isEmpty || password.isEmpty)
+                }
+            }
+        }
+        .modifier(Covered())
+        .onAppear { model.note = ""; if let old { site = old.title; username = old.username; named = !old.hasSite } }
+    }
+}
+
+struct SecretForm: View {
+    @ObservedObject var model: PhoneModel
+    let project: Project
+    var old: Secret?
+    @State var value = ""
+    @State private var name = ""
+    @State private var environment = ""
+    @Environment(\.dismiss) private var dismiss
+
+    /// One secret that is shared by itself keeps its name, because that name is what is shared.
+    private var fixed: Bool { model.edits?.projects.contains(project.id) != true }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Environment", selection: $environment) { ForEach(project.environments, id: \.self) { Text($0).tag($0) } }.disabled(fixed)
+                    TextField("Name, such as API_KEY", text: $name).font(.body.monospaced()).disabled(fixed).foregroundStyle(fixed ? .secondary : .primary)
+                    TextField("Value", text: $value, axis: .vertical).font(.body.monospaced()).lineLimit(1...8).privacySensitive()
+                }.textInputAutocapitalization(.never).autocorrectionDisabled()
+                Problem(model: model)
+            }
+            .navigationTitle(old == nil ? "New Secret" : "Edit Secret").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        if model.change({ try $0.sendSecret(name: name, value: value, project: project.id, environment: environment, replacing: old?.id) }) { dismiss() }
+                    }.disabled(name.isEmpty || value.isEmpty || environment.isEmpty)
+                }
+            }
+        }
+        .modifier(Covered())
+        .onAppear { model.note = ""; name = old?.name ?? ""; environment = old?.environment ?? project.environments.first ?? "" }
     }
 }

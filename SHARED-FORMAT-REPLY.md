@@ -117,3 +117,15 @@ is a serial with its derived values and a proof.
 - The owner's other Mac and iPhone can join with a serial key too, as described above. Nothing in the format changed. Their code is `Sources/PassRatCore/Member.swift`.
 - They use a new random device id for each serial key, because a removed id stays blocked for good. That is what lets a removed device come back.
 - The scope `logins` stands for all logins, also later ones. Like the other scopes, it never leaves the owner's Macs.
+
+## Changes from a device (iPhone 0.4.0, and the Mac version after 0.14.1)
+
+A device is read-only unless its owner allows changes for that one device. Nothing changes for a device that doesn't use this. The code is `Sources/PassRatCore/Changes.swift`.
+
+- A member's file can have `edits`: `{ "projects": [ids], "done": [ { "id", "refusal" } ] }`. Missing means read-only. `projects` are the ones shared whole, where the device may add secrets.
+- The device keeps its changes and sends all of them in one file, `PUT /v1/changes` with its token, at most 900 KB. The Worker stores it as `<device id>.passrat-changes`:
+  `{ "boxes": { "<Mac id>": base64 } }`. Each box is AES-256-GCM with the pair key, and `<device id>><Mac id>` as extra authenticated data.
+- Inside: `{ "format": 1, "changes": [ { "id", "login" or "secret", "replaces": [ids] } ] }`. A new item has seals for every Mac in `owners` and for the device. Only `replaces` is a delete. Both together is an edit. At most 200.
+- The Mac does what the device may do and answers each change in `done`: without `refusal` it was done, `scope` means it isn't shared with the device, `exists` that a login with this site and username is there but not shared with it.
+  A change without an answer waits. The device then leaves the answered ones out of its next file.
+- Doing a change twice does nothing, because the ids of new and deleted items are remembered. The Mac sets `savedOn` to the device's name and drops seals for anyone else.

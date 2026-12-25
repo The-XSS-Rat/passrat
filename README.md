@@ -75,7 +75,7 @@ The first sync joins both vaults and keeps every login. If the two Macs hold dif
 
 ## iPhone
 
-`ios/` has PassRat for iPhone, version 0.3.0. The phone joins with a serial key made on the Mac and gets only the logins and projects you choose. It copies or shows them after Face ID. It can't add, change or delete anything, and doesn't show files.
+`ios/` has PassRat for iPhone, version 0.4.0. The phone joins with a serial key made on the Mac and gets only the logins and projects you choose. It copies or shows them after Face ID. It doesn't show files.
 
 Install it from Xcode on the Mac. A free Apple account is enough:
 
@@ -86,6 +86,9 @@ Install it from Xcode on the Mac. A free Apple account is enough:
 5. In PassRat on the Mac, open **Devices** and click **New Serial Key…**. Choose what the iPhone may use.
 6. In PassRat on the iPhone, tap **Scan QR Code** and point it at the code next to the serial key on the Mac. Or paste the serial key and tap **Join**. Click **Allow…** on the Mac when both show the same number.
 
+- The phone can add, edit and delete logins and secrets when you allow that for it on the Mac, under **Devices**, **Edit…**. It's off for every device until you turn it on. The Mac takes the changes while PassRat is open there; until then the phone shows them as waiting. A delete counts everywhere.
+- With all logins shared or not, a login you add on the phone is shared with the phone. A secret can be added only to a project you shared whole. Projects, files and passkeys are changed on the Mac.
+- If you change the same login on the phone and the Mac before they synced, both passwords stay, and you choose one.
 - With a free account the app stops opening after 7 days. Connect the iPhone and click **Run** again. What was on it stays, so don't delete the app first. AutoFill in Safari and other apps isn't allowed with a free account.
 - It fetches changes while the app is open. PassRat on the Mac has to be open to send them.
 - If you lose the iPhone, click **Remove…** next to it under **Devices** on the Mac. It gets nothing new, and deletes everything the next time PassRat opens there with internet. A phone that stays offline keeps what it has, behind Face ID or its passcode, so change those passwords too.

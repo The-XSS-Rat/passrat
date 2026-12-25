@@ -3,11 +3,15 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The vault on this iPhone. It joins with a serial key made on a Mac and holds only what that Mac shares with it,
-/// sealed to keys in this phone's own security chip. Nothing can be changed here.
+/// sealed to keys in this phone's own security chip. When that Mac allows it, changes made here go back to it, see `Changes.swift`.
 final class PhoneModel: ObservableObject {
     @Published private(set) var logins: [Login] = []
     @Published private(set) var projects: [Project] = []
     @Published private(set) var state = Member.State.none
+    /// What this iPhone may add. Nil when it can't change anything.
+    @Published private(set) var edits: Edits?
+    /// Changes the Mac hasn't taken yet, or refused.
+    @Published private(set) var changes: [WaitingChange] = []
     @Published private(set) var unlocked = false
     @Published private(set) var busy = false
     /// Why the vault can't be opened at all.
@@ -29,7 +33,7 @@ final class PhoneModel: ObservableObject {
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let self else { return }
             ticks += 1
-            if case .joining = state { sync() } else if ticks % 10 == 0 { sync() }
+            if case .joining = state { sync() } else if ticks % (changes.contains { $0.refusal == nil } ? 3 : 10) == 0 { sync() } // sooner while the Mac still has to take something
         }
     }
 
@@ -63,6 +67,7 @@ final class PhoneModel: ObservableObject {
     private func refresh() {
         logins = vault?.list() ?? []
         projects = vault?.projects ?? []
+        edits = vault?.edits; changes = vault?.waitingChanges ?? []
         if let now = member?.state, now != state { state = now }
     }
 
@@ -89,6 +94,20 @@ final class PhoneModel: ObservableObject {
             context.invalidate()
             DispatchQueue.main.async { self?.note = problem; self?.refresh(); done(problem.isEmpty) }
         }
+    }
+
+    // MARK: Changes
+
+    /// Keeps the change here and sends it as soon as there is internet. The Mac takes it when PassRat is open there.
+    func change(_ work: (Vault) throws -> Void) -> Bool {
+        guard let vault else { return false }
+        note = ""
+        do { try work(vault) } catch { note = Self.words(error); return false }
+        refresh(); sync()
+        return true
+    }
+    func delete(_ id: String, _ title: String) {
+        approve("delete \(title), also on your Mac") { [vault] _ in try vault?.sendDelete(id: id) } done: { [weak self] in if $0 { self?.sync() } }
     }
 
     // MARK: Sync

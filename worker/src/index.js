@@ -9,7 +9,7 @@ import { DurableObject } from "cloudflare:workers";
 import { page } from "./page.js";
 import { phonePage } from "./phone.js";
 
-const FOLDER = "passrat/", REPLIES = 20, CARD_LIMIT = 64 * 1024, PHONE_LIMIT = 8192, DAY = 86400;
+const FOLDER = "passrat/", REPLIES = 20, CARD_LIMIT = 64 * 1024, CHANGES_LIMIT = 900 * 1024, PHONE_LIMIT = 8192, DAY = 86400;
 const HEX = /^[0-9a-f]{64}$/, UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SAFE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" };
 
@@ -118,6 +118,17 @@ async function card(request, env) {
   return json({});
 }
 
+/** What a device wants to change, encrypted for the owner's Macs. They decide whether this device may. */
+async function changes(request, env) {
+  const who = await member(request, env);
+  if (!who) return fail("cut_off", 401);
+  if (Number(request.headers.get("Content-Length") ?? 0) > CHANGES_LIMIT) return fail("too_large", 413);
+  const data = await request.arrayBuffer();
+  if (data.byteLength > CHANGES_LIMIT) return fail("too_large", 413);
+  await env.VAULT.put(`${FOLDER}${who.device}.passrat-changes`, data);
+  return json({});
+}
+
 /** Hands out a link's content once. Looking at the page doesn't count, only the button does. */
 async function open(env, ctx, id) {
   const link = await readJSON(env, `link-${id}.json`);
@@ -191,6 +202,7 @@ export default {
       if (route === "GET /v1/files") return await files(request, env);
       if ((match = route.match(/^GET \/v1\/files\/([0-9a-z_.-]{1,120})$/))) return await files(request, env, match[1]);
       if (route === "PUT /v1/card") return await card(request, env);
+      if (route === "PUT /v1/changes") return await changes(request, env);
       if ((match = route.match(/^POST \/v1\/links\/([0-9a-f]{32})$/))) return await open(env, ctx, match[1]);
       if ((match = route.match(/^GET \/l\/([0-9a-f]{32})$/))) return page(SAFE);
       if ((match = route.match(/^PUT \/v1\/phone\/([0-9a-f]{32})$/))) return await phone(request, env, match[1]);
