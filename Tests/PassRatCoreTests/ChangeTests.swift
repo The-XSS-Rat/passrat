@@ -342,4 +342,73 @@ final class ChangeTests: MemberCase {
         }
         XCTAssertEqual(vault.contents, before)
     }
+
+    private func id() -> String { UUID().uuidString.lowercased() }
+    /// What a sync does with the changes of a device, without hearing from other Macs first.
+    private func take(_ changes: [Change], _ vault: Vault, _ device: String) throws -> [Edits.Answer] {
+        let person = try XCTUnwrap(vault.people.first { $0.id == device })
+        return try vault.take(changes, from: device, given: vault.content(for: person, from: vault.shared, me: vault.thisMac(syncKey: Data())))
+    }
+    private func pair() throws -> (a: (vault: Vault, sharing: Sharing), b: (vault: Vault, sharing: Sharing)) {
+        let a = try mac(), b = try mac("Air")
+        try a.vault.save([.init(site: "one.example", username: "rat", password: "1"), .init(site: "two.example", username: "rat", password: "2")])
+        try a.sharing.share(in: root); try b.sharing.share(in: root)
+        for _ in 0..<6 { a.sharing.sync(); b.sharing.sync() }
+        for one in [a.sharing, b.sharing] { if let found = one.state.found.first { try one.approve(found, context: ok) } }
+        for _ in 0..<4 { a.sharing.sync(); b.sharing.sync() }
+        return ((a.vault, a.sharing), (b.vault, b.sharing))
+    }
+
+    func testR1NarrowingOnOneMacIsNotUndoneByAnAdd() throws {
+        let (a, b) = try pair(), phone = try phone()
+        try join(phone, a.sharing, [Sharing.logins]); try allow(a.sharing, a.vault)
+        b.sharing.sync(); try phone.sync()
+        try phone.vault.sendLogin(site: "new.example", username: "rat", password: "n"); try phone.sync()
+        // The owner takes all but one login and the permission away on the Air. The other Mac hasn't heard yet and does the add.
+        let device = b.vault.people[0].id
+        try b.vault.setPerson(id: device, name: "My iPhone", publicKey: b.vault.people[0].publicKey, syncKey: b.vault.people[0].syncKey, shared: ["login/https://one.example/rat"], edits: false, context: ok)
+        let c = try JSONDecoder().decode(ChangeFile.self, from: XCTUnwrap(bucket.files[file])); XCTAssertNotNil(c.boxes[a.vault.contents.mac])
+        XCTAssertEqual(try take(phone.vault.changesToSend(as: device), a.vault, device).map(\.refusal), [nil])
+        for _ in 0..<3 { a.sharing.sync(); b.sharing.sync() }
+        for vault in [a.vault, b.vault] { XCTAssertFalse(vault.people[0].mayEdit); XCTAssertEqual(vault.people[0].shared, ["login/https://one.example/rat"]) }
+    }
+
+    func testR2AGarbageSealDoesNotLoseThePassword() throws {
+        let (vault, sharing) = try mac(), phone = try phone()
+        try vault.save(site: "one.example", username: "rat", password: "1")
+        try join(phone, sharing, [Sharing.logins]); try allow(sharing, vault); try phone.sync()
+        func copies() throws -> Set<String> { Set(try FileManager.default.subpathsOfDirectory(atPath: root.path).filter { $0.contains("vault-copy") || $0.contains("vault-before-phone") }) }
+        let before = try copies(), device = line.token!.device, old = vault.contents.logins[0], grant = vault.people[0].edits
+        // One that can be seen to be wrong, and one that only opening it would show.
+        for bad in [Seal(encapsulatedKey: Data([1]), ciphertext: Data([2])), Seal(encapsulatedKey: P256.KeyAgreement.PrivateKey().publicKey.x963Representation, ciphertext: Data(count: 40))] {
+            _ = try take([Change(id: id(), login: SealedLogin(id: id(), site: old.site, username: "rat", savedOn: "", savedAt: Date(), seals: [device: bad, vault.contents.mac: bad]), replaces: [old.id], grant: grant)], vault, device)
+            let kept = vault.contents.logins.contains { $0.id == old.id }
+            XCTAssertTrue(try kept || copies() != before, "the old password is gone everywhere")
+        }
+        XCTAssertFalse(vault.contents.logins.contains { $0.id == old.id }, "the second one is done, so the copy counts")
+    }
+
+    func testR3EveryMacCanOpenAnAdd() throws {
+        let (a, b) = try pair(), phone = try phone()
+        try join(phone, a.sharing, [Sharing.logins]); try allow(a.sharing, a.vault); b.sharing.sync(); try phone.sync()
+        try phone.vault.sendLogin(site: "new.example", username: "rat", password: "n")
+        let device = line.token!.device; var changes = phone.vault.changesToSend(as: device)
+        changes[0].login!.seals[b.vault.contents.mac] = nil // the phone hadn't heard of the Air
+        let answers = try take(changes, a.vault, device)
+        XCTAssertEqual(answers, [], "says done, but the Air can never open it")
+    }
+
+    func testR5RefusedOrOldChangesDoNotComeBack() throws {
+        let (vault, sharing) = try mac(), phone = try phone()
+        try vault.save([.init(site: "one.example", username: "rat", password: "1"), .init(site: "two.example", username: "rat", password: "2")])
+        try join(phone, sharing, [Sharing.logins]); try allow(sharing, vault); try phone.sync()
+        try phone.vault.sendDelete(id: try XCTUnwrap(phone.logins.first { $0.site.contains("two") }).id); try phone.sync()
+        let old = bucket.files[file]
+        try allow(sharing, vault, false); sharing.sync()
+        XCTAssertEqual(vault.list().count, 2)
+        // Weeks later the owner turns it on again. The old file is still there, or was put back.
+        bucket.files[file] = old
+        try allow(sharing, vault); sharing.sync()
+        XCTAssertEqual(vault.list().count, 2, "a change from before it was turned off was done")
+    }
 }
