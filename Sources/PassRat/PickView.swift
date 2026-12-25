@@ -71,7 +71,7 @@ struct PickView: View {
         let picks = picks, usernames = usernames, vault = model.vault, project = project.id, environment = environment
         busy = true
         problem = ""
-        withApproval("copy \(picks.count == 1 ? "a password" : "\(picks.count) passwords") into \(self.project.name), \(environment)", {
+        model.service.unlock.approve("copy \(picks.count == 1 ? "a password" : "\(picks.count) passwords") into \(self.project.name), \(environment)", {
             try vault.copyLogins(picks, usernames: usernames, project: project, environment: environment, context: $0)
         }) { text in
             busy = false

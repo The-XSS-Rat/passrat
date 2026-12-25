@@ -39,6 +39,7 @@ struct ImportAskView: View {
     let ask: ImportAsk
     let vault: Vault
     let log: ActivityLog
+    let unlock: Unlock
     let close: () -> Void
     @State private var left: Set<Int> = []
     @State private var problem = ""
@@ -78,7 +79,7 @@ struct ImportAskView: View {
         let chosen = chosen, vault = vault, ask = ask
         busy = true
         problem = ""
-        withApproval("import \(chosen.count == 1 ? chosen[0].name : "\(chosen.count) secrets") into \(ask.project.name), \(ask.environment)", { _ in
+        unlock.approve("import \(chosen.count == 1 ? chosen[0].name : "\(chosen.count) secrets") into \(ask.project.name), \(ask.environment)", { _ in
             // One could have been added while this was open.
             guard Set(vault.secrets(project: ask.project.id, environment: ask.environment).map(\.name)).isDisjoint(with: chosen.map(\.name)) else { throw PassRatError.secretExists }
             try vault.saveSecrets(chosen.map { .init(name: $0.name, value: $0.value!) }, project: ask.project.id, environment: ask.environment)

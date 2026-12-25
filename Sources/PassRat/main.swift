@@ -91,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.alertWhile(.access) { [weak self] in self?.model.link == ask }
         }
         service.showImport = { [weak self] ask in
-            guard let self, self.show("import", "PassRat", secret: true, ImportAskView(ask: ask, vault: self.service.vault, log: self.service.log, close: self.closer("import"))) else { return false }
+            guard let self, self.show("import", "PassRat", secret: true, ImportAskView(ask: ask, vault: self.service.vault, log: self.service.log, unlock: self.service.unlock, close: self.closer("import"))) else { return false }
             self.alertWhileOpen("import")
             return true
         }
