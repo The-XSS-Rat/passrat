@@ -50,6 +50,13 @@ final class PasskeyTests: XCTestCase {
         try vault.deletePasskey(id: vault.passkeys[0].id); XCTAssertNil(vault.contents.passkeys)
     }
 
+    func testOnlyDomainsWithOneOwner() {
+        for (site, page) in [("example.com", "https://a.example.com"), ("bbc.co.uk", "https://www.bbc.co.uk"), ("me.github.io", "https://a.me.github.io"),
+                             ("me.github.io", "https://me.github.io"), ("localhost", "http://localhost:3000")] { XCTAssertTrue(WebAuthn.mayUse(site, page: page), "\(site) \(page)") }
+        for (site, page) in [("github.io", "https://me.github.io"), ("co.uk", "https://bbc.co.uk"), ("workers.dev", "https://a.b.workers.dev"), ("vercel.app", "https://a.vercel.app"),
+                             ("com", "https://example.com"), ("example.com", "https://notexample.com")] { XCTAssertFalse(WebAuthn.mayUse(site, page: page), "\(site) \(page)") }
+    }
+
     func testOwnMacsGetThemAndSerialKeysDont() throws {
         func mac(_ name: String) throws -> (vault: Vault, sharing: Sharing) {
             let vault = try open(name), sharing = Sharing(vault: vault, directory: root.appendingPathComponent(name), syncKey: P256.KeyAgreement.PrivateKey()) { _ in self.bucket }

@@ -2,3 +2,12 @@
 dist/
 .DS_Store
 xcuserdata/
+# Never in here: vaults, backups, sync files and keys.
+*.passrat-*
+vault*.json
+*.bin
+*.p12
+*.pem
+.env*
+.dev.vars*
+local.properties
