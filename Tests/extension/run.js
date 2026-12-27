@@ -56,6 +56,26 @@ setTimeout(() => { console.log('TIMEOUT'); process.exit(2); }, 120000).unref();
   await page.mouse.click(x, y); await rest(200); await page.mouse.click(x - 20, y + 68); await rest(1000); await shot('refused');
   ok('sends the second login when picked', asked().filter((a) => a.action === 'fill').pop()?.id === '2' && await val('u') === 'refuse');
 
+  // A click must not count when the page hid the key, covered it or moved it at the last moment.
+  const tricks = {
+    'a cover that lets clicks through': () => { const c = document.createElement('div'); c.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#fff;pointer-events:none'; document.documentElement.append(c); },
+    'an invisible key': (h) => h.style.setProperty('opacity', '0', 'important'),
+    'an invisible page': () => { document.documentElement.style.opacity = '0.01'; },
+    'a key that was moved': (h) => h.style.setProperty('translate', '-200px 0', 'important'),
+  };
+  for (const [name, trick] of Object.entries(tricks)) {
+    await open(site + '/login'); [x, y] = await button();
+    await page.evaluate(`{ const h = [...document.documentElement.children].find((e) => e.tagName === 'DIV'); (${trick})(h); }`); await rest(700);
+    if (name === 'a key that was moved') x -= 200;
+    await page.mouse.click(x, y); await rest(200); await page.mouse.click(x - 20, y + 36); await rest(700);
+    ok(`fills nothing with ${name}`, !asked().some((a) => a.action === 'fill') && await val('u') === '');
+  }
+  await open(site + '/login'); [x, y] = await button();
+  await page.mouse.click(x, y); await rest(200);
+  await page.evaluate(tricks['a cover that lets clicks through']); await rest(400);
+  await page.mouse.click(x - 20, y + 36); await rest(700);
+  ok('fills nothing when the list is covered', !asked().some((a) => a.action === 'fill'));
+
   await open(other + '/login'); ok('shows nothing on another site', !(await holder())?.shown && asked()[0]?.site === other);
   await open(other + '/framed'); ok('shows nothing for a framed login', !(await holder())?.shown && asked().length === 0);
   await open(site + '/signup'); ok('shows nothing on a sign-up form', !(await holder())?.shown);

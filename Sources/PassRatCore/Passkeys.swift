@@ -59,7 +59,15 @@ public enum WebAuthn {
     public static func mayUse(_ site: String, page: String) -> Bool {
         guard isSiteName(site), let origin = Origin.ofPage(page), let host = URL(string: origin)?.host() else { return false }
         if host == site { return !isAddress(host) }
-        return site.contains(".") && host.hasSuffix("." + site) && !isAddress(host)
+        return site.contains(".") && host.hasSuffix("." + site) && !isAddress(host) && hasOneOwner(site, host: host)
+    }
+    /// False for a domain under which anyone can get a name, such as co.uk or github.io. macOS keeps a list of those and
+    /// refuses a cookie for them. This store is only in memory and new each time.
+    private static func hasOneOwner(_ site: String, host: String) -> Bool {
+        guard let url = URL(string: "https://\(host)/"), let store = URLSessionConfiguration.ephemeral.httpCookieStorage else { return false }
+        store.cookieAcceptPolicy = .always
+        store.setCookies(HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": "a=1; Domain=\(site); Path=/"], for: url), for: url, mainDocumentURL: url)
+        return store.cookies?.contains { $0.domain == "." + site } == true
     }
     private static func isAddress(_ host: String) -> Bool { host.split(separator: ".").last.map { $0.allSatisfy(\.isNumber) } ?? true }
 

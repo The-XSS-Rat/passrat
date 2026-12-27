@@ -43,7 +43,9 @@
 
   // The key, its list and its messages sit in a closed box that the page's own scripts can't read.
   const holder = document.createElement('div');
-  holder.style.cssText = 'all:initial;position:fixed;z-index:2147483647;display:none';
+  // Important, so the page's own style rules can't change it.
+  const style = (values) => { for (const [name, value] of Object.entries(values)) holder.style.setProperty(name, value, 'important'); };
+  style({ all: 'initial', position: 'fixed', 'z-index': '2147483647', display: 'none' });
   const root = holder.attachShadow({ mode: 'closed' });
   root.innerHTML = `<style>
     button{font:13px system-ui;border:0;cursor:pointer;color:#222;background:#fff}
@@ -56,6 +58,19 @@
   const key = root.getElementById('key'), list = root.getElementById('list'), note = root.getElementById('note');
 
   let logins = null, passkeys = [], target = null, timer = 0, slow = 0;
+
+  // A click only counts on something the person could see. Chrome itself checks that nothing covers, fades or changes it.
+  const seen = new Map();
+  const eye = new IntersectionObserver((changes) => {
+    for (const { target: el, isVisible } of changes) { if (!isVisible) seen.delete(el); else if (!seen.has(el)) seen.set(el, performance.now()); }
+  }, { threshold: [0, 0.25, 0.5, 0.75, 1], trackVisibility: true, delay: 100 });
+  eye.observe(key); eye.observe(list);
+  let moved = 0;
+  const clear = (el, ms) => {
+    const now = performance.now(), box = holder.getBoundingClientRect();
+    return seen.has(el) && now - seen.get(el) >= ms && now - moved >= ms && Math.abs(box.left - parseFloat(holder.style.left)) < 1 && Math.abs(box.top - parseFloat(holder.style.top)) < 1;
+  };
+  const HIDDEN = 'The page moved or covered this, so nothing was filled. Click again.';
 
   function say(text) {
     note.textContent = text; note.hidden = !text; list.hidden = true;
@@ -82,19 +97,22 @@
     say(reply?.ok ? '' : 'Not signed in. Reload the page and try again.');
   }
 
+  const picked = (go) => { if (clear(list, 0)) go(); else say(HIDDEN); };
+
   key.addEventListener('click', (event) => {
     if (!event.isTrusted) return; // only a real click, never one made by the page
+    if (!clear(key, 400)) { say(HIDDEN); return; }
     if (logins.length === 1 && !passkeys.length) { fill(logins[0]); return; }
     const keys = passkeys.map((passkey) => {
       const row = document.createElement('button');
       row.textContent = `${passkey.username || 'No username'} (passkey)`;
-      row.addEventListener('click', (e) => { if (e.isTrusted) signIn(passkey); });
+      row.addEventListener('click', (e) => { if (e.isTrusted) picked(() => signIn(passkey)); });
       return row;
     });
     list.replaceChildren(...keys, ...logins.map((login) => {
       const row = document.createElement('button');
       row.textContent = (login.username || 'No username') + (login.version ? ` (${login.version})` : '');
-      row.addEventListener('click', (e) => { if (e.isTrusted) fill(login); });
+      row.addEventListener('click', (e) => { if (e.isTrusted) picked(() => fill(login)); });
       return row;
     }));
     note.hidden = true; list.hidden = !list.hidden;
@@ -102,11 +120,11 @@
   document.addEventListener('click', (event) => { if (event.target !== holder) list.hidden = true; }, true);
 
   function place() {
-    if (!target || !target.isConnected || !usable(target)) { holder.style.display = 'none'; return; }
+    if (!target || !target.isConnected || !usable(target)) { style({ display: 'none' }); return; }
     const box = target.getBoundingClientRect();
-    holder.style.display = 'block';
-    holder.style.left = `${box.right - 30}px`;
-    holder.style.top = `${box.top + (box.height - 24) / 2}px`;
+    const left = `${box.right - 30}px`, top = `${box.top + (box.height - 24) / 2}px`;
+    if (holder.style.left !== left || holder.style.top !== top) moved = performance.now();
+    style({ display: 'block', left, top });
   }
 
   let offered = null;
