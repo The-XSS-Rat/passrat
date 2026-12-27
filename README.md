@@ -253,3 +253,7 @@ The page-filling test needs an Electron binary, which uses the same browser engi
 ```bash
 ELECTRON=/path/to/Electron.app/Contents/MacOS/Electron Tests/electron/run.sh
 ```
+
+## Licence
+
+MIT, see `LICENSE`. An app you build yourself needs your own signing certificate and your own release key: the release key in `Sources/PassRatCore/ReleaseKey.swift` belongs to this project's releases, so change it in your copy.
