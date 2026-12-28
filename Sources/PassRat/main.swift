@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import PassRatCore
 import SwiftUI
 
@@ -39,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let installer = Installer(app: Bundle.main.bundleURL)
     private lazy var setup = SetupModel(installer)
     private var windows: [String: NSWindow] = [:]
+    private var watching: AnyCancellable?
     private var desk: QuestionDesk!
     private var phoneQuestions: PhoneQuestions?
     private let questionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -96,10 +98,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return true
         }
         service.askPasskey = { [weak self] in self?.askPasskey($0) ?? .cancel }
+        service.askSignUp = { [weak self] in self?.askSignUp($0) }
         service.askToRun = { [weak self] ask in self?.askToRun(ask) ?? .deny }
         desk = QuestionDesk(service.questions)
         service.questions.changed = { [weak self] in DispatchQueue.main.async { self?.desk.reload() }; self?.phoneQuestions?.changed() }
         model = AppModel(service)
+        // Personal details stay out of screenshots too.
+        watching = model.$section.sink { [weak self] in self?.windows["main"]?.sharingType = $0 == .registration ? .none : .readOnly }
         model.addLogin = { [weak self] in self?.addLogin() }
         model.addSecret = { [weak self] in self?.secretEntry($0, $1, $2, nil) }
         model.sendOnce = { [weak self] source in
@@ -147,6 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(questionItem)
         add(menu, "Open PassRat…", #selector(showMain))
         add(menu, "Add Login…", #selector(addLogin))
+        add(menu, "Registration Information…", #selector(showRegistration))
         add(menu, "Import…", #selector(showImport))
         menu.addItem(.separator())
         add(menu, "Allow Page Filling…", #selector(allowFilling))
@@ -212,11 +218,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func showQuestions() { desk.reload(); desk.show(asked: true) }
-    @objc private func lockNow() { service.unlock.close() }
+    @objc private func lockNow() { service.unlock.close(); service.registration.close() }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         let ends = service.unlock.isOpen ? service.unlock.ends : nil
-        lockItem.isHidden = ends == nil
+        lockItem.isHidden = ends == nil && !service.registration.isOpen
+        lockItem.title = "Lock Now"
         if let ends { lockItem.title = "Lock Now (open until \(ends.formatted(.dateTime.weekday(.wide).hour().minute())))" }
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         versionItem.title = updater?.waiting == true ? "Update ready. Installs when PassRat isn't in use." : "Version \(version)"
@@ -291,6 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if name == "run" { answerRun?(.deny) }
         if name == "phone" { sharing.phones?.stop() }
         if name == "passkey" { answerPasskey?(.cancel) }
+        if name == "signup" { answerSignUp?(nil) }
     }
 
     /// Alerts the phone when this still waits and nobody is using the Mac. `waiting` runs on the main thread.
@@ -327,8 +335,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.setActivationPolicy(.regular)
         show("main", "PassRat", secret: false, inFront: inFront,
              MainView(model: model, share: sharing, join: join, setup: setup, allowFilling: { [weak self] in self?.allowFilling() }))
+        windows["main"]?.sharingType = model.section == .registration ? .none : .readOnly
     }
     @objc private func showMain() { open(nil) }
+    @objc private func showRegistration() { open(.registration) }
     @objc private func showImport() { open(.importing) }
     @objc private func showSetup() { open(.setup) }
     /// One click: starts right away when iCloud Drive is on, also on a Mac that uses R2.
@@ -385,8 +395,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return DispatchQueue.main.sync { given ?? .cancel }
     }
 
+    private var answerSignUp: ((SignUpChoice?) -> Void)?
+
+    /// Called on the request's own thread. A new question closes the one before it. There is time to fill in the details first.
+    private func askSignUp(_ ask: SignUpAsk) -> SignUpChoice? {
+        let done = DispatchSemaphore(value: 0)
+        var given: SignUpChoice?, mine: ((SignUpChoice?) -> Void)?
+        DispatchQueue.main.async { [self] in
+            answerSignUp?(nil)
+            var answered = false
+            mine = { [self] answer in
+                guard !answered else { return }
+                answered = true
+                given = answer
+                answerSignUp = nil
+                windows["signup"]?.close()
+                // Back to the page, unless PassRat's own window is open.
+                if windows.isEmpty { NSApp.hide(nil) }
+                done.signal()
+            }
+            answerSignUp = mine
+            show("signup", "PassRat", secret: true, SignUpView(service: service, ask: ask, edit: { [weak self] in self?.open(.registration) }) { mine?($0) })
+        }
+        if done.wait(timeout: .now() + 600) == .timedOut { DispatchQueue.main.async { mine?(nil) }; done.wait() }
+        return DispatchQueue.main.sync { given }
+    }
+
     private func dropAllowancesWhenAway() {
-        let drop: (Notification) -> Void = { [weak self] _ in self?.service.allowances.drop() }
+        let drop: (Notification) -> Void = { [weak self] _ in self?.service.allowances.drop(); self?.service.registration.close() }
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main, using: drop)
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main, using: drop)

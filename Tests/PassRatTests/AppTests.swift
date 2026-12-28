@@ -125,6 +125,15 @@ final class AppTests: XCTestCase {
         try draw("Secret", SecretView(vault: service.vault, agent: "Claude", close: {}, project: project.id, environment: "dev", name: "NEW_KEY"))
         try draw("Entry", EntryView(vault: service.vault, fromClaude: true, close: {}, site: "https://mail.example", username: "rat"))
         try draw("EntryName", EntryView(vault: service.vault, fromClaude: false, close: {}, site: "", username: "", name: "Home Wi-Fi", noSite: true))
+        try draw("EntryLine", EntryView(vault: service.vault, fromClaude: false, close: {}, site: "me@example.com github.com", username: ""))
+        var info = Registration(); info[.email] = "rat@example.com"; info[.givenName] = "Test"; info[.familyName] = "Rat"
+        let asked: [Registration.Kind] = [.email, .givenName, .familyName, .phone]
+        for (name, kind) in [("Assign", SignUpAsk.Kind.assign), ("Create", .create), ("Register locked", .register)] {
+            try draw(name, SignUpView(service: service, ask: SignUpAsk(kind: kind, page: "https://mail.example", username: "rat@example.com", fields: asked, password: true), edit: {}) { _ in })
+        }
+        service.unlock.ask = { _, _ in true }; try service.vault.saveRegistration(info)
+        try draw("Register", SignUpView(service: service, ask: SignUpAsk(kind: .register, page: "https://new.example", username: "rat@example.com", fields: asked, password: true), edit: {}, answer: { _ in }, info: info))
+        try draw("RegistrationPage", RegistrationView(service: service, info: info), NSSize(width: 700, height: 600))
         try draw("Reveal", RevealView(title: "API_KEY from Backend, dev", value: "made-up-value", close: {}))
         try draw("MoveToR2", MoveToCloudView(model: share, app: model, close: {}))
         try draw("MoveOut", MoveFromCloudView(model: share, people: true, close: {}))
@@ -293,6 +302,43 @@ final class AppTests: XCTestCase {
         time += 60; bell.pause = { time += 1; self.service.questions.answer(note.id, "OK, I read it.") }
         XCTAssertEqual(tell().message, "The person answered in PassRat: OK, I read it."); XCTAssertEqual(rung, 2)
         XCTAssertTrue(service.handle(Request(action: "ask", name: "Which?", names: ["a", "b"], reason: "t")).message.contains("their phone gets an alert"))
+    }
+
+    func testSignUpOnlyForChromeAndOnlyWhatWasChosen() throws {
+        var shown: [SignUpAsk] = [], choice: SignUpChoice? = SignUpChoice(details: ["email": "rat@example.com", "phone": "not asked"])
+        service.askSignUp = { shown.append($0); return choice }
+        let ask = Request(action: "register", site: "https://new.example", username: "x\u{202E}y", from: "Chrome", fields: ["email", "city", "nonsense"])
+        // Claude, another agent, or something that only says it is Chrome gets nothing, and nobody is asked.
+        for action in ["register", "assign", "create"] { var r = ask; r.action = action; r.mark = "passrat-" + String(repeating: "a", count: 32); XCTAssertEqual(service.handle(r).code, "none") }
+        XCTAssertTrue(shown.isEmpty)
+        let reply = service.handle(ask, fromChrome: true)
+        XCTAssertTrue(reply.ok); XCTAssertEqual(reply.details, ["email": "rat@example.com"], "only what the form asked for")
+        XCTAssertEqual(shown.first?.fields, [.email, .city]); XCTAssertEqual(shown.first?.username, "xy"); XCTAssertEqual(shown.first?.password, false)
+        XCTAssertFalse(String(decoding: try Data(contentsOf: dir.appendingPathComponent("activity.json")), as: UTF8.self).contains("rat@example.com"))
+        choice = nil; XCTAssertEqual(service.handle(ask, fromChrome: true).code, "cancelled")
+        // A new password needs a marked box, and an address that a browser can really be on.
+        let count = shown.count
+        for (site, mark) in [("https://new.example", nil), ("https://new.example", "evil"), ("http://new.example", "passrat-" + String(repeating: "a", count: 32))] {
+            XCTAssertFalse(service.handle(Request(action: "create", site: site, from: "Chrome", mark: mark), fromChrome: true).ok)
+        }
+        XCTAssertEqual(shown.count, count); XCTAssertEqual(service.vault.list().count, 2)
+    }
+
+    func testRegistrationIsLockedByDefault() throws {
+        var asked = 0, yes = true, time: UInt64 = 1
+        service.unlock.now = { time }; service.unlock.ask = { _, _ in asked += 1; return yes }
+        var info = Registration(); info[.city] = "Testville"; try service.vault.saveRegistration(info)
+        // Something else was approved today. That doesn't open it.
+        _ = try service.unlock.with("a") { _ in 1 }; XCTAssertFalse(service.registration.isOpen)
+        yes = false; XCTAssertThrowsError(try service.registration.open()); XCTAssertFalse(service.registration.isOpen); XCTAssertEqual(asked, 2)
+        yes = true; XCTAssertEqual(try service.registration.open(), info); XCTAssertEqual(asked, 3)
+        _ = try service.registration.open(); XCTAssertEqual(asked, 3); XCTAssertTrue(service.registration.isOpen)
+        time += 3_600_000_000_000; XCTAssertFalse(service.registration.isOpen); _ = try service.registration.open(); XCTAssertEqual(asked, 4)
+        service.registration.close(); XCTAssertFalse(service.registration.isOpen); _ = try service.registration.open(); XCTAssertEqual(asked, 5)
+    }
+
+    func testGeneratedPasswords() {
+        for length in [12, 24] { let made = GenerateButton.make(length); XCTAssertEqual(made.count, length); XCTAssertTrue(made.contains(where: \.isNumber)) }
     }
 
     func testOneTouchLastsADay() throws {

@@ -14,9 +14,14 @@ struct Request: Codable {
     var claude: String?
     var pointers: [Pointer]?
     var passkey: PasskeyAsk?
+    /// For a sign-up form: the kinds of box on it, the class on the password boxes, and how long a password may be there.
+    var fields: [String]?; var mark: String?; var length: Int?
 }
 /// `message` is written for Claude. `code` is for the Chrome extension, which has its own wording for the person.
-struct Reply: Codable { var ok: Bool; var message: String; var logins: [Login]?; var code: String?; var passkeys: [Passkey]?; var passkey: PasskeyAnswer? }
+struct Reply: Codable { var ok: Bool; var message: String; var logins: [Login]?; var code: String?; var passkeys: [Passkey]?; var passkey: PasskeyAnswer?
+    /// What the person chose to fill in on a sign-up form. A password is never in here.
+    var username: String?; var details: [String: String]?
+}
 
 final class Service {
     let vault: Vault
@@ -36,10 +41,13 @@ final class Service {
     var bell: PhoneBell?
     /// Shows a site's question about a passkey and waits for the answer.
     var askPasskey: ((PasskeyQuestion) -> PasskeyChoice)?
-    private let filling = NSLock()
+    /// Shows what a page's sign-up form gets and waits for the answer.
+    var askSignUp: ((SignUpAsk) -> SignUpChoice?)?
+    let registration: RegistrationLock
+    let filling = NSLock()
     let asking = NSLock()
 
-    init(vault: Vault, book: AgentBook, log: ActivityLog, questions: QuestionBook = QuestionBook()) { self.questions = questions; self.vault = vault; self.book = book; self.log = log }
+    init(vault: Vault, book: AgentBook, log: ActivityLog, questions: QuestionBook = QuestionBook()) { self.questions = questions; self.vault = vault; self.book = book; self.log = log; registration = RegistrationLock(vault, unlock) }
 
     /// `fromChrome` is only true when Chrome itself started the helper that asks, not when something says it is Chrome.
     func handle(_ request: Request, fromChrome: Bool = false) -> Reply {
@@ -47,7 +55,7 @@ final class Service {
             return Reply(ok: false, message: "PassRat doesn't know this agent. It may have been removed. The person can add it again in PassRat, under Agents.")
         }
         if ["ask", "notify", "answer", "withdraw"].contains(request.action) { return handleQuestion(request, agent) }
-        let isLogin = ["match", "list", "add", "fill", "passkeyCreate", "passkeyGet"].contains(request.action)
+        let isLogin = ["match", "list", "add", "fill", "passkeyCreate", "passkeyGet", "assign", "create", "register"].contains(request.action)
         guard agent.logins || !isLogin else { return Reply(ok: false, message: "This agent may not use logins. The person can allow it in PassRat, under Agents.") }
         if !isLogin { return handleProjects(request, agent) }
         let reply = handleLogins(request, fromChrome: fromChrome)
@@ -66,6 +74,7 @@ final class Service {
             let passkeys = request.passkey.map { vault.passkeys(for: $0, page: site) }
             return Reply(ok: true, message: "", logins: logins, passkeys: passkeys)
         case "passkeyCreate", "passkeyGet": return passkey(request, fromChrome: fromChrome)
+        case "assign", "create", "register": return signUp(request, fromChrome: fromChrome)
         case "list":
             // Only once allowed: asking earlier would pop up a system question out of nowhere.
             if AXIsProcessTrusted() { for browser in Browser.allCases { if let pid = browser.pid { Filler.wake(pid: pid) } } }
@@ -131,7 +140,7 @@ final class Service {
         return explain(browser.filler.fill(pid: pid, site: opened.login.site, password: opened.password), login, browser)
     }
 
-    private func explain(_ outcome: FillOutcome, _ login: Login, _ browser: Browser) -> Reply {
+    func explain(_ outcome: FillOutcome, _ login: Login, _ browser: Browser) -> Reply {
         var reply = sentence(outcome, login, browser)
         reply.code = "\(outcome)"
         return reply

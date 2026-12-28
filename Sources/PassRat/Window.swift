@@ -3,11 +3,12 @@ import PassRatCore
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case logins = "Logins", projects = "Projects", agents = "Agents", links = "Links", people = "Devices", importing = "Import", activity = "Activity", storage = "Storage", setup = "Setup"
+    case logins = "Logins", registration = "Registration information", projects = "Projects", agents = "Agents", links = "Links", people = "Devices", importing = "Import", activity = "Activity", storage = "Storage", setup = "Setup"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .logins: return "person.badge.key"
+        case .registration: return "person.text.rectangle"
         case .projects: return "folder"
         case .agents: return "cpu"
         case .links: return "link"
@@ -117,12 +118,13 @@ struct MainView: View {
     var body: some View {
         NavigationSplitView {
             List(Section.allCases, selection: $model.section) { Label($0.rawValue, systemImage: $0.icon).tag($0) }
-                .navigationSplitViewColumnWidth(170)
+                .navigationSplitViewColumnWidth(200)
         } detail: {
             VStack(spacing: 0) {
                 Group {
                     switch model.section ?? .logins {
                     case .logins: LoginsView(model: model)
+                    case .registration: RegistrationView(service: model.service)
                     case .projects: ProjectsView(model: model)
                     case .agents: AgentsView(model: model)
                     case .links: LinksView(model: share, app: model)
@@ -169,10 +171,10 @@ struct GenerateButton: View {
     }
 
     /// Letters and digits without look-alikes, plus a few signs that most sites accept.
-    static func make() -> String {
+    static func make(_ length: Int = 24) -> String {
         let groups = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnopqrstuvwxyz", "23456789", "-_.!"].map(Array.init), all = groups.flatMap { $0 }
         while true {
-            let made = (0..<24).map { _ in all.randomElement()! }
+            let made = (0..<length).map { _ in all.randomElement()! }
             if groups.allSatisfy({ group in made.contains(where: group.contains) }) { return String(made) }
         }
     }

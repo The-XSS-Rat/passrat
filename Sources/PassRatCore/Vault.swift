@@ -138,6 +138,9 @@ public final class Vault {
         var passkeys: [SealedPasskey]?
         /// Made on this device for the one that shared with it, and not there yet, see `Changes.swift`.
         var changes: [Change]?
+        /// Left out when there is none, like the passkeys.
+        var registrations: [SealedRegistration]?
+        var allRegistrations: [SealedRegistration] { get { registrations ?? [] } set { registrations = newValue.isEmpty ? nil : newValue } }
         var allPasskeys: [SealedPasskey] { get { passkeys ?? [] } set { passkeys = newValue.isEmpty ? nil : newValue } }
 
         // What this device can use. Everything that is sent on, changed or deleted works with the own lists only.
@@ -158,6 +161,7 @@ public final class Vault {
             var keys = allPasskeys.filter { !gone.contains($0.id) }
             _ = Self.tidy(&keys, people, retired)
             allPasskeys = keys
+            allRegistrations = allRegistrations.filter { !gone.contains($0.id) }
             exposed.formUnion(Self.tidy(&logins, people, retired))
             exposed.formUnion(Self.tidy(&secrets, people, retired))
             exposed.formUnion(Self.tidy(&files, people, retired))
@@ -222,7 +226,7 @@ public final class Vault {
         let keyURL = directory.appendingPathComponent("key.bin")
         if !fm.fileExists(atPath: keyURL.path) {
             let file = try read(directory.appendingPathComponent("vault.json")).file
-            guard file.allLogins.isEmpty && file.allSecrets.isEmpty && file.allFiles.isEmpty && file.allPasskeys.isEmpty else { throw PassRatError.keyMissing }
+            guard file.allLogins.isEmpty && file.allSecrets.isEmpty && file.allFiles.isEmpty && file.allPasskeys.isEmpty && file.allRegistrations.isEmpty else { throw PassRatError.keyMissing }
             try writePrivate(EnclaveKey.create(), to: keyURL)
         }
         return try Vault(directory: directory, key: EnclaveKey(blob: Data(contentsOf: keyURL)))
@@ -322,9 +326,10 @@ public final class Vault {
         var home: Sharing.Home?; var at: Date?
         /// Only between the owner's own Macs.
         var passkeys: [SealedPasskey]?
+        var registrations: [SealedRegistration]?
     }
 
-    var shared: Shared { lock.withLock { Shared(logins: file.logins, retired: file.retired, projects: file.projects, secrets: file.secrets, people: file.people, exposed: file.exposed, files: file.files, passkeys: file.passkeys) } }
+    var shared: Shared { lock.withLock { Shared(logins: file.logins, retired: file.retired, projects: file.projects, secrets: file.secrets, people: file.people, exposed: file.exposed, files: file.files, passkeys: file.passkeys, registrations: file.registrations) } }
 
     /// The current contents, for the parts of the vault in other files.
     var contents: File { lock.withLock { file } }
@@ -344,7 +349,8 @@ public final class Vault {
             let start = lock.withLock { file }
             let logins = try openAll(start.logins, start.mac, except: done, context), secrets = try openAll(start.secrets, start.mac, except: done, context)
             let files = try openAll(start.files, start.mac, except: done, context), passkeys = try openAll(start.allPasskeys, start.mac, except: done, context)
-            if logins.isEmpty && secrets.isEmpty && files.isEmpty && passkeys.isEmpty && macs.allSatisfy(start.macs.contains) { return }
+            let registrations = try openAll(start.allRegistrations, start.mac, except: done, context)
+            if logins.isEmpty && secrets.isEmpty && files.isEmpty && passkeys.isEmpty && registrations.isEmpty && macs.allSatisfy(start.macs.contains) { return }
             try change { next in
                 next.macs.removeAll { old in macs.contains { $0.id == old.id } }
                 next.macs += macs
@@ -352,11 +358,13 @@ public final class Vault {
                 try Self.share(secrets, in: &next.secrets, with: macs)
                 try Self.share(files, in: &next.files, with: macs)
                 try Self.share(passkeys, in: &next.allPasskeys, with: macs)
+                try Self.share(registrations, in: &next.allRegistrations, with: macs)
             }
             done.formUnion(logins.keys)
             done.formUnion(secrets.keys)
             done.formUnion(files.keys)
             done.formUnion(passkeys.keys)
+            done.formUnion(registrations.keys)
         }
     }
 
@@ -391,6 +399,7 @@ public final class Vault {
             Self.join(other.secrets ?? [], into: &next.secrets)
             Self.join(other.files ?? [], into: &next.files)
             Self.join(other.passkeys ?? [], into: &next.allPasskeys)
+            Self.join(other.registrations ?? [], into: &next.allRegistrations)
             for project in other.projects ?? [] where project.isValid {
                 if let index = next.projects.firstIndex(where: { $0.id == project.id }) {
                     if project.isNewer(than: next.projects[index]) { next.projects[index] = project }
@@ -456,6 +465,8 @@ public final class Vault {
             let mac = next.mac
             next.allPasskeys.removeAll { $0.seals[mac] == nil }
             for index in next.allPasskeys.indices { next.allPasskeys[index].seals = next.allPasskeys[index].seals.filter { $0.key == mac } }
+            next.allRegistrations.removeAll { $0.seals[mac] == nil }
+            for index in next.allRegistrations.indices { next.allRegistrations[index].seals = next.allRegistrations[index].seals.filter { $0.key == mac } }
         }
     }
 

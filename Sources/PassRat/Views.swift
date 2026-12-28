@@ -28,24 +28,34 @@ struct EntryView: View {
     @State var noSite = false
     @State private var password = ""
     @State private var problem = ""
+    @FocusState private var focus: Field?
+    private enum Field { case site, username }
+
+    /// Both typed in one box, such as "me@example.com github.com".
+    private var line: (username: String, place: String)? {
+        guard !noSite else { return nil }
+        return Origin.line(site) ?? (site.isEmpty && username.contains("@") ? Origin.line(username) : nil)
+    }
+    private var user: String { line?.username ?? username }
 
     /// The address or name it is saved for, once that is usable.
-    private var origin: String? { noSite ? Origin.named(name) : Origin.normalize(site) }
+    private var origin: String? { line?.place ?? (noSite ? Origin.named(name) : Origin.normalize(site)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if fromClaude { Text("Claude asked for this login. Check that \(noSite ? "the name" : "the site") is right before you type.").font(.callout).fixedSize(horizontal: false, vertical: true) }
             Form {
                 Picker("For", selection: $noSite) { Text("A website").tag(false); Text("Something else").tag(true) }.pickerStyle(.segmented)
-                if noSite { TextField("Name", text: $name, prompt: Text("Home Wi-Fi")) } else { TextField("Site", text: $site, prompt: Text("https://example.com")) }
-                TextField("Username", text: $username, prompt: Text("name or email"))
+                if noSite { TextField("Name", text: $name, prompt: Text("Home Wi-Fi")) } else { TextField("Site", text: $site, prompt: Text("https://example.com, or: email example.com")).focused($focus, equals: .site) }
+                TextField("Username", text: $username, prompt: Text("name or email")).focused($focus, equals: .username)
                 SecureField("Password", text: $password)
                 GenerateButton { password = $0 }
-            }
+            }.onChange(of: focus) { split() }
+            if let line { Text("Username: **\(line.username)**").font(.callout) }
             if let origin {
-                Text(noSite ? "Never filled on a page. Use **Copy…** or **Show…** in PassRat." : "Will only ever be filled on **\(origin)**").font(.callout)
-                if !noSite, origin.contains("xn--") { Text("This address uses look-alike or foreign letters. Make sure it is the real site.").foregroundStyle(.red) }
-                if vault.list().contains(where: { $0.site == origin && $0.username == username.trimmingCharacters(in: .whitespaces) }) {
+                Text(origin.hasPrefix("name:") ? "Saved as **\(origin.dropFirst(5))**. Never filled on a page. Use **Copy…** or **Show…** in PassRat." : "Will only ever be filled on **\(origin)**").font(.callout)
+                if origin.contains("xn--") { Text("This address uses look-alike or foreign letters. Make sure it is the real site.").foregroundStyle(.red) }
+                if vault.list().contains(where: { $0.site == origin && $0.username == user.trimmingCharacters(in: .whitespaces) }) {
                     Text("This replaces the password you saved before.").foregroundStyle(.orange)
                 }
             } else if !(noSite ? name : site).isEmpty { Text((noSite ? PassRatError.badLoginName : .badSite).localizedDescription).foregroundStyle(.secondary) }
@@ -59,10 +69,18 @@ struct EntryView: View {
         .padding(20).frame(width: 440)
     }
 
+    /// Puts each half in its own box, once the person moves on.
+    private func split() {
+        guard let line else { return }
+        username = line.username
+        noSite = line.place.hasPrefix("name:")
+        if noSite { name = String(line.place.dropFirst(5)); site = "" } else { site = line.place }
+    }
+
     private func save() {
         do {
             guard let origin else { return }
-            try vault.save(site: origin, username: username, password: password)
+            try vault.save(site: origin, username: user, password: password)
             password = ""
             close()
         } catch { problem = error.localizedDescription }

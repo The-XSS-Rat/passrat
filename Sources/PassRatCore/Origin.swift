@@ -4,7 +4,7 @@ public enum PassRatError: Error, LocalizedError, Equatable {
     case badSite, badLoginName, badUsername, loginExists, tooManyChanges, emptyPassword, vaultDamaged(String), keyMissing, notFound
     case notReady, twoVersions, notPaired, notApproved, fromElsewhere, wasRemoved
     case shortPassphrase, wrongPassphrase, badBackup
-    case badProjectName, projectExists, badEnvironment, badSecretName, emptySecret, secretExists, secretNotFound, badPersonName, badFileName, fileTooLarge, fileNotHere, badPasskey
+    case badProjectName, projectExists, badEnvironment, badSecretName, emptySecret, secretExists, secretNotFound, badPersonName, badFileName, fileTooLarge, fileNotHere, badPasskey, badRegistration
 
     public var errorDescription: String? {
         switch self {
@@ -36,6 +36,7 @@ public enum PassRatError: Error, LocalizedError, Equatable {
         case .emptySecret: return "Type or paste a value first."
         case .secretExists: return "That name is already used here. Choose another name."
         case .secretNotFound: return "That secret is not in the vault."
+        case .badRegistration: return "Something in your registration information isn't filled in correctly."
         case .badPasskey: return "PassRat can't use this passkey here."
         case .badBackup: return "That is not a PassRat backup."
         }
@@ -58,6 +59,17 @@ public enum Origin {
         // The slash separates the parts of a scope.
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
         return !name.isEmpty && name.count <= 60 && Vault.isShowable(name) ? "name:" + name : nil
+    }
+
+    /// One line with a username and a site, such as "me@example.com github.com". A site without a dot becomes a name, because
+    /// PassRat never guesses an address. Nil when it isn't such a line.
+    public static func line(_ text: String) -> (username: String, place: String)? {
+        let parts = text.split(maxSplits: 1, whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count == 2, !parts[0].contains("://"), !parts[1].isEmpty else { return nil }
+        let isAddress = parts[1].contains(".") || parts[1].contains("://") || parts[1].hasPrefix("localhost")
+        // "github.com me" is most likely the wrong way round, so it isn't taken.
+        guard isAddress || parts[0].contains("@") else { return nil }
+        return (isAddress ? normalize(parts[1]) : named(parts[1])).map { (parts[0], $0) }
     }
 
     /// What a login may be saved for: an address or a name.

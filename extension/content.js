@@ -9,8 +9,12 @@
     notReady: 'Approve this Mac in PassRat on your other Mac first.',
     notFound: 'That login is no longer in PassRat.',
     severalFields: 'More than one password box is open for this site, so nothing was filled.',
-    embedded: 'This login box belongs to another website, so nothing was filled.',
+    embedded: 'This box belongs to another website, so nothing was filled.',
     noBrowser: 'PassRat only fills Google Chrome itself.',
+    exists: 'PassRat already has a login with this username here. Choose "Generate password and assign to…" instead.',
+    notSaved: 'PassRat couldn\'t save this, so nothing was filled.',
+    savedNotFilled: 'The new password is saved in PassRat, but the page didn\'t take it. Copy it from PassRat, under Logins.',
+    noField: 'Go to the step with the password box first.',
     refusedByPage: 'The page didn\'t take the password. Check the box and type it yourself.',
   };
   const send = (message) => chrome.runtime.sendMessage(message).catch(() => ({ ok: false, code: 'noHost' }));
@@ -41,6 +45,60 @@
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
+  // What a box on a sign-up form is for. The names on the right are those of Registration.Kind in the app.
+  const AUTO = { email: 'email', username: 'username', 'given-name': 'givenName', 'family-name': 'familyName', name: 'name', tel: 'phone', 'tel-national': 'phone', organization: 'organization',
+    'street-address': 'street', 'address-line1': 'street', 'postal-code': 'postalCode', 'address-level2': 'city', 'address-level1': 'region', country: 'country', 'country-name': 'country', bday: 'birthday' };
+  const WORDS = [['email', /e-?mail/], ['givenName', /first.?name|given.?name|fname|voornaam/], ['familyName', /last.?name|sur.?name|family.?name|lname|achternaam/], ['username', /user.?name|user.?id|nick.?name|handle|gebruikersnaam/],
+    ['organization', /company|organi[sz]ation|bedrijf/], ['phone', /phone|mobile|telefoon|\bgsm\b/], ['postalCode', /zip|post.?(al)?.?code/], ['country', /country/], ['city', /\bcity|town\b|gemeente/], ['region', /\bstate\b|province|region/],
+    ['street', /street|address.?(line)?.?1?\b|straat/], ['name', /full.?name|your.?name|^name\b/]];
+  function kindOf(el) {
+    if (el.tagName !== 'SELECT' && !['text', 'email', 'tel', 'date'].includes(el.type)) return null;
+    const auto = AUTO[el.autocomplete.split(/\s+/).filter((word) => word !== 'webauthn').pop()];
+    if (auto) return auto;
+    // Any other hint, such as one-time-code or cc-number, says that it is something else.
+    if (el.autocomplete && !['on', 'off'].includes(el.autocomplete)) return null;
+    if (el.type === 'email') return 'email';
+    const text = [el.name, el.id, el.placeholder, el.ariaLabel, ...[...(el.labels || [])].map((label) => label.textContent)].filter(Boolean).map((part) => part.trim().toLowerCase());
+    const kind = WORDS.find(([, word]) => text.some((part) => word.test(part)))?.[0];
+    if (el.type === 'date') return text.some((part) => /birth|\bdob\b|geboorte/.test(part)) ? 'birthday' : null;
+    return kind || (el.type === 'tel' && !/code|otp|pin/.test(text.join(' ')) ? 'phone' : null);
+  }
+  // A page can hide boxes to get more than the person sees. Those outside the page or see-through don't count.
+  const visible = (el) => {
+    const box = el.getBoundingClientRect();
+    return usable(el) && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && box.right + scrollX > 0 && box.bottom + scrollY > 0;
+  };
+  const boxes = (scope) => [...scope.querySelectorAll('input, select')].filter(visible).map((el) => ({ el, kind: kindOf(el) })).filter((box) => box.kind);
+  const isOld = (el) => el.autocomplete === 'current-password' || /current|old.?pass|huidig/i.test(`${el.name} ${el.id}`);
+  const secrets = (scope) => [...scope.querySelectorAll('input')].filter((el) => el.type === 'password' && visible(el));
+
+  /** The boxes for a new password: the one that was clicked and the ones after it, or else all but the one for the old password. */
+  function newBoxes(scope, clicked) {
+    const all = secrets(scope), at = all.indexOf(clicked);
+    if (at >= 0) return [clicked, ...all.slice(at + 1).filter((el) => !isOld(el))].slice(0, 2);
+    return all.filter((el, n) => !isOld(el) && !(all.length > 2 && n === 0)).slice(0, 2);
+  }
+
+  /** The sign-up form on this page, if it is clear that there is one. */
+  function signUp() {
+    for (const scope of new Set(inputs(document).filter((el) => el.type === 'password').map((el) => el.form || document))) {
+      const all = secrets(scope), rest = boxes(scope);
+      if (!all.length || !rest.length || all.some(isOld)) continue;
+      const send = [...scope.querySelectorAll('button:not([type=button]), input[type=submit]')].map((el) => el.textContent || el.value).join(' ');
+      const words = scope === document ? location.pathname : `${send} ${scope.getAttribute('action')} ${scope.id} ${location.pathname}`;
+      if (all.length === 2 || all.some((el) => el.autocomplete === 'new-password') || /sign.?up|regist|create.{0,12}account|\bjoin\b/i.test(words)) return { scope, all: [...rest.map((box) => box.el), ...all] };
+    }
+    return null;
+  }
+
+  function put(el, value) {
+    if (el.tagName !== 'SELECT') { type(el, value); return; }
+    const same = (text) => text.trim().toLowerCase() === value.toLowerCase(), option = [...el.options].find((o) => same(o.value) || same(o.text));
+    if (!option) return;
+    el.value = option.value;
+    for (const name of ['input', 'change']) el.dispatchEvent(new Event(name, { bubbles: true }));
+  }
+
   // The key, its list and its messages sit in a closed box that the page's own scripts can't read.
   const holder = document.createElement('div');
   // Important, so the page's own style rules can't change it.
@@ -57,7 +115,7 @@
   </style><button id="key" title="Fill with PassRat" aria-label="Fill with PassRat">🔑</button><div id="list" hidden></div><div id="note" role="status" hidden></div>`;
   const key = root.getElementById('key'), list = root.getElementById('list'), note = root.getElementById('note');
 
-  let logins = null, passkeys = [], target = null, timer = 0, slow = 0;
+  let logins = null, passkeys = [], target = null, timer = 0, slow = 0, signing = null, reached = false, pinned = null, last = null, clicked = null, corner = false;
 
   // A click only counts on something the person could see. Chrome itself checks that nothing covers, fades or changes it.
   const seen = new Map();
@@ -75,7 +133,9 @@
   function say(text) {
     note.textContent = text; note.hidden = !text; list.hidden = true;
     clearTimeout(timer);
-    if (text) timer = setTimeout(() => { note.hidden = true; }, 8000);
+    // Next to the box it is about, also where there is no key.
+    if (text && (pinned || !target)) { target = pinned; corner = !pinned; if (!holder.isConnected) document.documentElement.append(holder); place(); }
+    timer = setTimeout(() => { note.hidden = true; pinned = null; corner = false; look(); }, text ? 8000 : 0);
   }
 
   async function fill(login) {
@@ -97,12 +157,45 @@
     say(reply?.ok ? '' : 'Not signed in. Reload the page and try again.');
   }
 
+  /** Makes a password for this page, or fills in the person's details. PassRat's own window asks what it may do first. */
+  async function make(action, el) {
+    list.hidden = true;
+    const scope = el?.form || document, all = boxes(scope), secret = newBoxes(scope, el);
+    pinned = el?.isConnected ? el : null;
+    if (action !== 'register' && !secret.length) { say(TEXT.noField); return; }
+    if (!all.length && !secret.length) { say('There is nothing here that PassRat can fill in.'); return; }
+    // Shows the app which password boxes are meant. It fills those itself.
+    const mark = secret.length ? `passrat-${[...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join('')}` : undefined;
+    const lengths = secret.map((box) => box.maxLength).filter((n) => n > 0);
+    // A made-up name never goes in the box for an email address.
+    const where = (value) => (value.includes('@') && all.find((box) => box.kind === 'email') || all.find((box) => box.kind === 'username'))?.el;
+    const known = all.find((box) => box.kind === 'username' && box.el.value) || all.find((box) => box.kind === 'email' && box.el.value);
+    for (const box of secret) box.classList.add(mark);
+    say('Go on in PassRat\'s window.');
+    let reply;
+    try {
+      reply = await send({ action, username: known?.el.value, fields: [...new Set(all.map((box) => box.kind))], mark, length: lengths.length ? Math.min(...lengths) : undefined });
+    } finally { for (const box of secret) { box.classList.remove(mark); if (!box.className) box.removeAttribute('class'); } }
+    // Again, because the page had time to change what is visible.
+    for (const { el: box, kind } of all) {
+      const value = reply.details?.[kind];
+      if (value && (box.tagName === 'SELECT' || !box.value.trim()) && visible(box)) put(box, value);
+    }
+    const user = reply.username && where(reply.username);
+    if (user && visible(user) && user.value !== reply.username) put(user, reply.username);
+    if (!reply.ok && reply.code !== 'cancelled') { say(TEXT[reply.code] || 'Nothing was filled. Reload the page and try again.'); return; }
+    say(!reply.ok ? '' : !secret.length ? 'Filled in. Check it before you go on.' : action === 'assign' ? 'New password filled in and saved. Now save it on this site too.' : 'Filled in, and the login is saved in PassRat. Check it, then sign up.');
+    look(true);
+  }
+
   const picked = (go) => { if (clear(list, 0)) go(); else say(HIDDEN); };
 
   key.addEventListener('click', (event) => {
     if (!event.isTrusted) return; // only a real click, never one made by the page
     if (!clear(key, 400)) { say(HIDDEN); return; }
-    if (logins.length === 1 && !passkeys.length) { fill(logins[0]); return; }
+    if (signing && !logins?.length && !passkeys.length) { make('register', target); return; }
+    if (!logins?.length && !passkeys.length) return;
+    if (logins.length === 1 && !passkeys.length && !signing) { fill(logins[0]); return; }
     const keys = passkeys.map((passkey) => {
       const row = document.createElement('button');
       row.textContent = `${passkey.username || 'No username'} (passkey)`;
@@ -115,30 +208,44 @@
       row.addEventListener('click', (e) => { if (e.isTrusted) picked(() => fill(login)); });
       return row;
     }));
+    if (signing) {
+      const row = document.createElement('button');
+      row.textContent = 'Sign up with registration information…';
+      row.addEventListener('click', (e) => { if (e.isTrusted) picked(() => make('register', target)); });
+      list.append(row);
+    }
     note.hidden = true; list.hidden = !list.hidden;
   });
   document.addEventListener('click', (event) => { if (event.target !== holder) list.hidden = true; }, true);
 
   function place() {
+    if (corner) { style({ display: 'block', left: `${innerWidth - 40}px`, top: '10px' }); return; }
     if (!target || !target.isConnected || !usable(target)) { style({ display: 'none' }); return; }
     const box = target.getBoundingClientRect();
     const left = `${box.right - 30}px`, top = `${box.top + (box.height - 24) / 2}px`;
     if (holder.style.left !== left || holder.style.top !== top) moved = performance.now();
+    // Opens to the right where there is no room on the left.
+    for (const el of [list, note]) { el.style.right = box.right < 280 ? 'auto' : '0'; el.style.left = box.right < 280 ? '0' : 'auto'; }
     style({ display: 'block', left, top });
   }
 
   let offered = null;
   async function look(refresh) {
     const found = fields();
+    signing = signUp();
     target = found.password || found.username || null;
     const offer = globalThis.passrat?.offer ?? null;
     if (!offer) passkeys = [];
-    if (target && (refresh || !logins || offer !== offered)) {
+    if ((target || signing) && (refresh || !logins || offer !== offered)) {
       logins = logins || []; offered = offer;
       const reply = await send({ action: 'match', passkey: offer?.passkey });
+      reached = !!reply?.ok;
       if (reply?.ok) { logins = reply.logins || []; passkeys = globalThis.passrat?.offer === offer && reply.passkeys || []; }
     }
-    if (!logins?.length && !passkeys.length) target = null;
+    if (!reached) signing = null;
+    if (signing && (!target || !logins?.length && !passkeys.length)) target = signing.all.includes(last) ? last : signing.all[0];
+    else if (!logins?.length && !passkeys.length) target = null;
+    if (pinned) target = pinned;
     if (target && !holder.isConnected) document.documentElement.append(holder);
     place();
   }
@@ -150,7 +257,14 @@
   addEventListener('scroll', place, { capture: true, passive: true });
   addEventListener('resize', place, { passive: true });
   addEventListener('focus', () => look(true)); // picks up a login you just saved
-  chrome.runtime.onMessage.addListener((message, sender) => { if (sender.id === chrome.runtime.id && message.login) fill(message.login); });
+  chrome.runtime.onMessage.addListener((message, sender) => {
+    if (sender.id !== chrome.runtime.id) return;
+    if (message.login) fill(message.login);
+    if (message.framed) { pinned = null; say(TEXT.embedded); } else if (message.menu) make(message.menu, clicked);
+  });
+  // The box that Chrome's menu is about.
+  addEventListener('contextmenu', (event) => { if (event.isTrusted) clicked = event.composedPath()[0]; }, true);
+  addEventListener('focusin', (event) => { if (signing?.all.includes(event.target)) { last = event.target; look(); } }, true);
   if (globalThis.passrat) globalThis.passrat.look = () => look();
   look();
 })();

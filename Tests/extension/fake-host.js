@@ -11,6 +11,12 @@ process.stdin.on('data', (chunk) => {
   const only = process.env.HOST_SITE;
   let reply = { ok: true, message: '' };
   if (ask.action === 'match') reply.logins = ask.site === only ? logins.map((l) => ({ ...l, site: only })) : [];
+  if (['assign', 'create', 'register'].includes(ask.action)) {
+    const code = process.env.HOST_STEP && fs.readFileSync(process.env.HOST_STEP, 'utf8');
+    const info = { email: 'rat@example.com', username: 'rat', givenName: 'Test', familyName: 'Rat', name: 'Test Rat', phone: '+32 000 00 00', city: 'Testville', country: 'Belgium', birthday: '1990-12-31' };
+    reply = code ? { ok: false, message: '', code } : { ok: true, message: '', details: ask.action === 'register' ? Object.fromEntries((ask.fields || []).filter((f) => info[f]).map((f) => [f, info[f]])) : {} };
+    if (!code && ask.action !== 'assign' && ask.mark) reply.username = ask.username || (ask.action === 'register' ? info.email : 'made-up-name');
+  }
   if (ask.action === 'fill' && ask.id !== '1') reply = { ok: false, message: '', code: 'notApproved' };
   if (ask.action === 'match' && ask.passkey) reply.passkeys = ask.passkey.site === 'localhost' ? [{ id: 'k1', site: 'localhost', username: 'keyed' }] : [];
   if (ask.action.startsWith('passkey')) {

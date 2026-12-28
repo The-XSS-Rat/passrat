@@ -43,9 +43,27 @@ It uses the same vault as the app and Claude, on the Mac it runs on.
 
 One approval lasts 24 hours for what you do yourself: filling with the key in Chrome, **Copy…**, **Show…**, and adding things, also when Claude found the secrets to import. Choose **Lock Now** from the PassRat menu to end it sooner. It also ends when PassRat restarts, such as for an update. Until then, anyone or anything that can use this Mac as you can fill and copy your passwords, and so can Claude if you let it control Chrome or PassRat. PassRat still asks each time for a fill that Claude asks for itself, commands of agents, passkeys, access, devices, one-time links, files and backups.
 
-To add a login, click the PassRat icon in Chrome's toolbar and choose **Add a login for this site…**. Do these steps on each Mac and in each Chrome profile. After an update, restart Chrome.
+To add a login, click the PassRat icon in Chrome's toolbar and choose **Add a login for this site…**. In PassRat itself, **Add Login…** also takes both in one line, such as `me@example.com github.com`. A site name without a dot is saved as a name, which is never filled on a page. Do these steps on each Mac and in each Chrome profile. After an update, restart Chrome.
 
-The extension only learns which sites and usernames you saved for the page you're on. The app puts the password in the page itself, so the extension never has it. It doesn't fill sign-up forms, change-password forms or logins framed inside another site. It doesn't submit the form.
+The extension only learns which sites and usernames you saved for the page you're on. The app puts the password in the page itself, so the extension never has it. It doesn't fill anything framed inside another site, and it doesn't submit the form.
+
+### New passwords and sign-up forms
+
+Right-click a box on a page and choose **PassRat**:
+
+- **Generate password and assign to…** gives a login you already have a new password, and fills that in. The password it had stays under **Logins** as "Old password", with the site's name, until you do this again. If the site doesn't take the new one, you still have the old one there.
+- **Generate password and make a new username…** saves a new login for this site and fills in both. Type a username, or click **Make One** for a made-up one.
+- **Fill in registration information…** fills in a sign-up form with your details. If the form has a password box, it also makes a password and saves the account.
+
+On a sign-up form that PassRat recognises, the key in the box does the last one too.
+
+Type your details once under **Registration Information…** in the PassRat menu. They are locked until you unlock them with Touch ID, and lock again after an hour, with **Lock Now**, and when the Mac locks or sleeps.
+
+- PassRat's own window shows the site and exactly what the page gets first. Untick what you don't want to give. The extension gets only what is ticked, only for that page, and only for boxes you can see.
+- A generated password goes from the app straight into the page. It fills a second box to repeat the password too, but not the one for the current password.
+- PassRat saves a new password before it fills it in, so it can't get lost. If you don't finish signing up, delete the login.
+- Your details are encrypted like your passwords. They sync to your Macs that have the whole vault and are part of a backup. A device with a serial key doesn't get them, and no tool of Claude's connection can ask for them.
+- After an update from an older version, restart Chrome and reload the page, or the menu does nothing there.
 
 ### Passkeys
 

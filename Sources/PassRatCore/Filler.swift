@@ -25,19 +25,33 @@ public struct Filler {
     /// Looks without changing anything.
     public func check(pid: pid_t, site: String) -> FillOutcome { verdict(search(pid, site)) }
 
+    /// The same for a new password. `mark` is a class that the extension put on the boxes the person chose, because a sign-up
+    /// form often has a second box to repeat it, and a form to change a password also asks for the old one.
+    public func check(pid: pid_t, site: String, mark: String) -> FillOutcome { verdict(search(pid, site, mark), atMost: 2) }
+
+    public func fill(pid: pid_t, site: String, newPassword: String, mark: String) -> FillOutcome {
+        let found = search(pid, site, mark), state = verdict(found, atMost: 2)
+        guard state == .ready else { return state }
+        for field in found.fields { guard put(newPassword, in: field) else { return .refusedByPage } }
+        return .filled
+    }
+
     /// Looks again right before filling, so a page that changed during approval is refused.
     public func fill(pid: pid_t, site: String, password: String) -> FillOutcome {
         let found = search(pid, site)
         let state = verdict(found)
         guard state == .ready, let field = found.fields.first else { return state }
-        guard Self.set(field, kAXValueAttribute, password as CFString)
-        else { return .refusedByPage }
+        return put(password, in: field) ? .filled : .refusedByPage
+    }
+
+    private func put(_ password: String, in field: AXUIElement) -> Bool {
+        guard Self.set(field, kAXValueAttribute, password as CFString) else { return false }
         // The browser reports dots for a password box, so this checks length only.
         for _ in 0..<20 {
-            if (Self.value(field, kAXValueAttribute) as? String)?.utf16.count == password.utf16.count { return .filled }
+            if (Self.value(field, kAXValueAttribute) as? String)?.utf16.count == password.utf16.count { return true }
             usleep(50_000)
         }
-        return .refusedByPage
+        return false
     }
 
     /// Chromium builds its accessibility tree only when asked, and takes a few seconds the first time.
@@ -48,14 +62,14 @@ public struct Filler {
         if !set(app, "AXManualAccessibility", kCFBooleanTrue) { _ = set(app, "AXEnhancedUserInterface", kCFBooleanTrue) }
     }
 
-    private func verdict(_ found: Found) -> FillOutcome {
-        if found.fields.count == 1 { return .ready }
-        if found.fields.count > 1 { return .severalFields }
+    private func verdict(_ found: Found, atMost most: Int = 1) -> FillOutcome {
+        if (1...most).contains(found.fields.count) { return .ready }
+        if found.fields.count > most { return .severalFields }
         if found.embedded > 0 { return .embedded }
         return found.pages > 0 ? .noField : .noPage
     }
 
-    private func search(_ pid: pid_t, _ site: String) -> Found {
+    private func search(_ pid: pid_t, _ site: String, _ mark: String? = nil) -> Found {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 2)
         Self.wake(app)
@@ -64,7 +78,7 @@ public struct Filler {
             last = Found()
             var budget = 60_000
             let windows = Self.value(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-            for window in windows { walk(window, site, chain: [], &budget, &last) }
+            for window in windows { walk(window, site, mark, chain: [], &budget, &last) }
             if !last.fields.isEmpty || last.embedded > 0 { break }
             usleep(400_000)
         }
@@ -72,7 +86,7 @@ public struct Filler {
     }
 
     /// `chain` is the origin of every page around this element, outermost first.
-    private func walk(_ element: AXUIElement, _ site: String, chain: [String], _ budget: inout Int, _ found: inout Found) {
+    private func walk(_ element: AXUIElement, _ site: String, _ mark: String?, chain: [String], _ budget: inout Int, _ found: inout Found) {
         budget -= 1
         guard budget > 0, chain.count < 12 else { return }
         var chain = chain
@@ -85,11 +99,11 @@ public struct Filler {
             if origin == site { found.pages += 1 }
         } else if role == kAXTextFieldRole, chain.last == site,
                   Self.value(element, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole,
-                  Self.isUsable(element) {
+                  Self.isUsable(element), mark.map({ (Self.value(element, "AXDOMClassList") as? [String])?.contains($0) == true }) ?? true {
             if chain.allSatisfy({ $0 == site || shellOrigins.contains($0) }) { found.fields.append(element) } else { found.embedded += 1 }
         }
         for child in Self.value(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
-            walk(child, site, chain: chain, &budget, &found)
+            walk(child, site, mark, chain: chain, &budget, &found)
         }
     }
 

@@ -6,6 +6,11 @@ const PAGES = {
   '/login': '<form><input name=email type=email id=u><input type=password id=p></form>',
   '/step': '<input id=u name=username autocomplete=username><div id=next></div>',
   '/signup': '<form><input name=email type=email><input type=password autocomplete=new-password id=p></form>',
+  '/register': `<form id=f><input name=email type=email id=u><input name=first_name id=fn><label for=ln>Last name</label><input id=ln><input name=phone type=tel id=tel>
+    <select name=country id=c><option value="">Pick<option value=NL>Netherlands<option value=BE>Belgium</select><input name=bday type=date autocomplete=bday id=b><input name=q id=q>
+    <input name=city id=far style="position:absolute;left:-5000px"><div style="opacity:0"><input name=company id=ghost></div><input name=otp autocomplete=one-time-code id=otp>
+    <input type=password id=p class=big autocomplete=new-password><input type=password id=p2><button>Sign up</button></form>`,
+  '/change': '<form><input type=password name=current_password id=p0><input type=password name=new1 id=p><input type=password name=new2 id=p2><button>Save</button></form>',
   '/webauthn': '<input id=u name=username autocomplete="username webauthn">',
   '/none': '<p>nothing</p><input name=q>',
   '/framed': '<iframe src="http://localhost:PORT/login" width=500 height=300></iframe>',
@@ -31,13 +36,14 @@ setTimeout(() => { console.log('TIMEOUT'); process.exit(2); }, 120000).unref();
     executablePath: process.env.BROWSER, headless: false, viewport: { width: 900, height: 600 },
     args: ['--headless=new', `--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
     env: { ...process.env, HOST_LOG: log, HOST_SITE: site, HOST_STEP: step }, ignoreDefaultArgs: ['--disable-extensions'] });
-  let bad = 0;
+  let bad = 0; const say = (what) => fs.writeFileSync(step, what);
   const ok = (name, pass, extra = '') => { if (!pass) bad++; console.log(pass ? 'PASS' : 'FAIL', name, extra); };
   const page = await ctx.newPage(), rest = (ms) => page.waitForTimeout(ms);
   const asked = () => fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
   const open = async (url) => { fs.writeFileSync(log, ''); await page.goto(url); await rest(1200); };
   const holder = () => page.evaluate(() => { const h = [...document.documentElement.children].find((e) => e.tagName === 'DIV'); return h ? { shown: h.style.display === 'block', open: !!h.shadowRoot } : null; });
   const button = async (id = 'p') => { const b = await page.locator('#' + id).boundingBox(); return [b.x + b.width - 18, b.y + b.height / 2]; };
+  const side = (x) => x + 18 < 280 ? x + 20 : x - 20; // the list opens to the right near the left edge
   const val = (id) => page.locator('#' + id).inputValue();
   const shot = (name) => process.env.SHOTS && page.screenshot({ path: path.join(process.env.SHOTS, name + '.png') });
 
@@ -48,12 +54,12 @@ setTimeout(() => { console.log('TIMEOUT'); process.exit(2); }, 120000).unref();
   await rest(300); ok('ignores clicks made by the page', !asked().some((a) => a.action === 'fill') && await val('u') === '');
   let [x, y] = await button();
   await page.mouse.click(x, y); await rest(200); await shot('list');
-  await page.mouse.click(x - 20, y + 36); await rest(200); await shot('approve');
+  await page.mouse.click(side(x), y + 36); await rest(200); await shot('approve');
   await rest(900);
   const fill = asked().find((a) => a.action === 'fill');
   ok('fills the username and asks for the right login', await val('u') === 'approve' && fill?.id === '1' && fill?.site === site, JSON.stringify(fill));
   ok('tells the page the username changed', (await page.evaluate(() => window.ev)).includes('u'));
-  await page.mouse.click(x, y); await rest(200); await page.mouse.click(x - 20, y + 68); await rest(1000); await shot('refused');
+  await page.mouse.click(x, y); await rest(200); await page.mouse.click(side(x), y + 68); await rest(1000); await shot('refused');
   ok('sends the second login when picked', asked().filter((a) => a.action === 'fill').pop()?.id === '2' && await val('u') === 'refuse');
 
   // A click must not count when the page hid the key, covered it or moved it at the last moment.
@@ -67,26 +73,55 @@ setTimeout(() => { console.log('TIMEOUT'); process.exit(2); }, 120000).unref();
     await open(site + '/login'); [x, y] = await button();
     await page.evaluate(`{ const h = [...document.documentElement.children].find((e) => e.tagName === 'DIV'); (${trick})(h); }`); await rest(700);
     if (name === 'a key that was moved') x -= 200;
-    await page.mouse.click(x, y); await rest(200); await page.mouse.click(x - 20, y + 36); await rest(700);
+    await page.mouse.click(x, y); await rest(200); await page.mouse.click(side(x), y + 36); await rest(700);
     ok(`fills nothing with ${name}`, !asked().some((a) => a.action === 'fill') && await val('u') === '');
   }
   await open(site + '/login'); [x, y] = await button();
   await page.mouse.click(x, y); await rest(200);
   await page.evaluate(tricks['a cover that lets clicks through']); await rest(400);
-  await page.mouse.click(x - 20, y + 36); await rest(700);
+  await page.mouse.click(side(x), y + 36); await rest(700);
   ok('fills nothing when the list is covered', !asked().some((a) => a.action === 'fill'));
 
   await open(other + '/login'); ok('shows nothing on another site', !(await holder())?.shown && asked()[0]?.site === other);
   await open(other + '/framed'); ok('shows nothing for a framed login', !(await holder())?.shown && asked().length === 0);
-  await open(site + '/signup'); ok('shows nothing on a sign-up form', !(await holder())?.shown);
+  await open(site + '/signup'); ok('offers the details on a sign-up form', (await holder())?.shown);
   await open(site + '/none'); ok('does not contact the app without a login box', asked().length === 0);
   await open(site + '/strict'); ok('works on a page with a strict security policy', (await holder())?.shown);
   await open(site + '/step'); ok('shows the key on a username step', (await holder())?.shown);
-  [x, y] = await button('u'); await page.mouse.click(x, y); await rest(200); await page.mouse.click(x - 20, y + 36); await rest(400);
+  [x, y] = await button('u'); await page.mouse.click(x, y); await rest(200); await page.mouse.click(side(x), y + 36); await rest(400);
   ok('fills only the username there', await val('u') === 'approve' && !asked().some((a) => a.action === 'fill'));
   await page.evaluate(() => { document.getElementById('u').remove(); document.getElementById('next').innerHTML = '<input type=password id=p>'; }); await rest(900);
-  [x, y] = await button(); await page.mouse.click(x, y); await rest(200); await page.mouse.click(x - 20, y + 36); await rest(900);
+  [x, y] = await button(); await page.mouse.click(x, y); await rest(200); await page.mouse.click(side(x), y + 36); await rest(900);
   ok('follows to the password step', asked().some((a) => a.action === 'fill' && a.id === '1'));
+
+  // Sign-up forms and the right-click menu. The menu itself is Chrome's, so the test sends what a click in it sends.
+  const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+  ok('adds three items to the right-click menu', await worker.evaluate(async () => { for (const id of ['assign', 'create', 'register']) await chrome.contextMenus.update(id, { visible: true }); return true; }).catch((e) => { console.log(e.message); return false; }));
+  const pick = (menu, framed) => worker.evaluate(async ([menu, framed]) => { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); await chrome.tabs.sendMessage(tab.id, { menu, framed }, { frameId: 0 }); }, [menu, framed]);
+  const right = async (id) => { const b = await page.locator('#' + id).boundingBox(); await page.mouse.click(b.x + 8, b.y + b.height / 2, { button: 'right' }); await page.keyboard.press('Escape'); };
+  const did = (action) => asked().filter((a) => a.action === action);
+  await open(other + '/register');
+  ok('shows the key on a sign-up form without a saved login', (await holder())?.shown);
+  [x, y] = await button('u'); await page.mouse.click(x, y); await rest(700); await shot('register');
+  let sign_ = did('register')[0];
+  ok('asks the app with the kinds of box the person can see', sign_?.site === other && sign_.fields.sort().join() === 'birthday,country,email,familyName,givenName,phone' && /^passrat-[0-9a-f]{32}$/.test(sign_.mark), JSON.stringify(sign_));
+  ok('fills in the details', await val('u') === 'rat@example.com' && await val('fn') === 'Test' && await val('ln') === 'Rat' && await val('tel') === '+32 000 00 00' && await val('c') === 'BE' && await val('b') === '1990-12-31');
+  ok('leaves hidden and other boxes empty', await val('far') === '' && await val('ghost') === '' && await val('q') === '' && await val('otp') === '');
+  ok('takes its mark off the password boxes', await page.evaluate(() => document.getElementById('p').className === 'big' && !document.getElementById('p2').hasAttribute('class')));
+  await open(other + '/register'); [x, y] = await button('u');
+  await page.evaluate(tricks['a cover that lets clicks through']); await rest(500); await page.mouse.click(x, y); await rest(500);
+  ok('does not ask when the key on a sign-up form is covered', !did('register').length);
+  await open(other + '/register'); say('cancelled'); [x, y] = await button('u'); await page.mouse.click(x, y); await rest(600);
+  ok('fills nothing after Cancel', await val('u') === '' && await val('fn') === ''); say('');
+  const marked = () => page.evaluate(() => { window.got = []; new MutationObserver((c) => c.forEach((m) => { if (/passrat-/.test(m.target.className)) window.got.push(m.target.id); })).observe(document, { subtree: true, attributes: true, attributeFilter: ['class'] }); });
+  await open(other + '/change'); ok('shows no key on a form to change a password', !(await holder())?.shown);
+  await marked(); await right('p'); await pick('assign'); await rest(700); await shot('assign');
+  ok('gives both new boxes the password, not the old one', did('assign').length === 1 && (await page.evaluate(() => window.got)).join() === 'p,p2', JSON.stringify([did('assign'), await page.evaluate(() => window.got)]));
+  await open(other + '/register'); await page.locator('#u').fill('typed@example.com'); await right('p'); await pick('create'); await rest(700);
+  ok('makes a new login with what was typed', did('create')[0]?.username === 'typed@example.com' && await val('u') === 'typed@example.com' && await val('fn') === '');
+  await open(other + '/register'); await right('p'); await pick('create'); await rest(700); ok('puts no made-up name in the email box', did('create').length === 1 && await val('u') === '');
+  await open(other + '/step'); await right('u'); await pick('create'); await rest(500); ok('needs a password box for a new password', !did('create').length && (await holder())?.shown);
+  await pick('register', true); await rest(300); ok('does nothing in a framed page', !did('register').length);
 
   // Passkeys. Chrome's own answer is a virtual authenticator, so it is clear who answered.
   const cdp = await ctx.newCDPSession(page); await cdp.send('WebAuthn.enable');
@@ -104,7 +139,7 @@ setTimeout(() => { console.log('TIMEOUT'); process.exit(2); }, 120000).unref();
       return { id: c.id, real: c instanceof PublicKeyCredential && c.response instanceof AuthenticatorAssertionResponse, user: new TextDecoder().decode(c.response.userHandle), json: JSON.parse(JSON.stringify(c)) };
     } catch (e) { return { error: e.name }; }
   }, ids);
-  const say = (what) => fs.writeFileSync(step, what), OURS = Buffer.from('credential-1').toString('base64url');
+  const OURS = Buffer.from('credential-1').toString('base64url');
   await open(site + '/none');
   let made = await make(); const told = asked().find((a) => a.action === 'passkeyCreate');
   ok('saves a new passkey in PassRat', made.id === OURS && made.real && made.alg === -7 && made.props === true && made.client.challenge === 'AQL6' && made.json.response.attestationObject, JSON.stringify(made).slice(0, 200));
@@ -126,7 +161,7 @@ setTimeout(() => { console.log('TIMEOUT'); process.exit(2); }, 120000).unref();
   await rest(900);
   ok('offers passkeys in the login box, without asking anything yet', (await holder())?.shown && !asked().some((a) => a.action === 'passkeyGet') && await page.evaluate(() => window.done) === null);
   [x, y] = await button('u'); await page.mouse.click(x, y); await rest(200); await shot('passkey');
-  await page.mouse.click(x - 20, y + 36); await rest(900);
+  await page.mouse.click(side(x), y + 36); await rest(900);
   ok('signs in from the login box', await page.evaluate(() => window.done) === OURS && asked().find((a) => a.action === 'passkeyGet')?.id === 'k1', String(await page.evaluate(() => window.done)));
   await open(site + '/webauthn');
   await page.evaluate(() => { window.done = null; window.stop = new AbortController(); navigator.credentials.get({ mediation: 'conditional', signal: window.stop.signal, publicKey: { challenge: new Uint8Array([7]) } }).catch((e) => { window.done = e.name; }); });
