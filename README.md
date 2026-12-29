@@ -2,7 +2,7 @@
 
 A password and secrets manager for your own Macs, that Claude can use without seeing a password or key.
 
-- You type passwords into a secret entry box. Claude can open the box, but not read it.
+- You type passwords into a secret entry box. Claude can open the box, but not read it. In a window you open yourself, the eye next to the box shows what you type until the window closes. A window that Claude opens has no eye and asks for the password twice.
 - Claude can ask to fill a login. You approve each fill with Touch ID or your Mac password.
 - A password can also be for something without a website, such as Wi-Fi. That one is only copied or shown, never filled.
 - It fills Claude's built-in browser and Google Chrome.
