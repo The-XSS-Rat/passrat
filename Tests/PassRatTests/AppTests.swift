@@ -95,6 +95,15 @@ final class AppTests: XCTestCase {
         R2Keychain.delete(place); XCTAssertNil(R2Keychain.load(place))
     }
 
+    func testNewPasswordIsTypedTwiceForClaude() {
+        XCTAssertTrue(EntryView.ready("pw", again: "", fromClaude: false))
+        XCTAssertFalse(EntryView.ready("", again: "", fromClaude: false))
+        XCTAssertFalse(EntryView.ready("", again: "", fromClaude: true))
+        XCTAssertFalse(EntryView.ready("pw", again: "", fromClaude: true))
+        XCTAssertFalse(EntryView.ready("pw", again: "wp", fromClaude: true))
+        XCTAssertTrue(EntryView.ready("pw", again: "pw", fromClaude: true))
+    }
+
     /// GitHub with one repo and made-up names. Nothing leaves this Mac, and the Keychain isn't used.
     private final class Hub {
         var token: String?, names = ["API_KEY", "DB_URL", "MAIL_KEY", "STRIPE_KEY"], puts: [String] = [], approve = true, reasons: [String] = []
@@ -194,6 +203,8 @@ final class AppTests: XCTestCase {
         try draw("Entry", EntryView(vault: service.vault, fromClaude: true, close: {}, site: "https://mail.example", username: "rat"))
         try draw("EntryName", EntryView(vault: service.vault, fromClaude: false, close: {}, site: "", username: "", name: "Home Wi-Fi", noSite: true))
         try draw("EntryLine", EntryView(vault: service.vault, fromClaude: false, close: {}, site: "me@example.com github.com", username: ""))
+        try draw("EntryShown", EntryView(vault: service.vault, fromClaude: false, close: {}, site: "https://new.example", username: "rat", password: "made-up-value", shown: true))
+        try draw("EntryDiffers", EntryView(vault: service.vault, fromClaude: true, close: {}, site: "https://new.example", username: "rat", password: "made-up-value", again: "made-up-valeu"))
         var info = Registration(); info[.email] = "rat@example.com"; info[.givenName] = "Test"; info[.familyName] = "Rat"
         let asked: [Registration.Kind] = [.email, .givenName, .familyName, .phone]
         for (name, kind) in [("Assign", SignUpAsk.Kind.assign), ("Create", .create), ("Register locked", .register)] {

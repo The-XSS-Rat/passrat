@@ -26,7 +26,9 @@ struct EntryView: View {
     @State var username: String
     @State var name = ""
     @State var noSite = false
-    @State private var password = ""
+    @State var password = ""
+    @State var again = ""
+    @State var shown = false
     @State private var problem = ""
     @FocusState private var focus: Field?
     private enum Field { case site, username }
@@ -38,6 +40,9 @@ struct EntryView: View {
     }
     private var user: String { line?.username ?? username }
 
+    /// Claude may be able to read plain text on this Mac, so the window it opens asks for the password twice and has no eye.
+    static func ready(_ password: String, again: String, fromClaude: Bool) -> Bool { !password.isEmpty && (!fromClaude || password == again) }
+
     /// The address or name it is saved for, once that is usable.
     private var origin: String? { line?.place ?? (noSite ? Origin.named(name) : Origin.normalize(site)) }
 
@@ -48,9 +53,13 @@ struct EntryView: View {
                 Picker("For", selection: $noSite) { Text("A website").tag(false); Text("Something else").tag(true) }.pickerStyle(.segmented)
                 if noSite { TextField("Name", text: $name, prompt: Text("Home Wi-Fi")) } else { TextField("Site", text: $site, prompt: Text("https://example.com, or: email example.com")).focused($focus, equals: .site) }
                 TextField("Username", text: $username, prompt: Text("name or email")).focused($focus, equals: .username)
-                SecureField("Password", text: $password)
-                GenerateButton { password = $0 }
+                if fromClaude {
+                    SecureField("Password", text: $password)
+                    SecureField("Password again", text: $again)
+                } else { NewPasswordField(text: $password, shown: $shown) }
+                GenerateButton { password = $0; again = $0 }
             }.onChange(of: focus) { split() }
+            if fromClaude, !again.isEmpty, again != password { Text("The two passwords are not the same.").foregroundStyle(.red) }
             if let line { Text("Username: **\(line.username)**").font(.callout) }
             if let origin {
                 Text(origin.hasPrefix("name:") ? "Saved as **\(origin.dropFirst(5))**. Never filled on a page. Use **Copy…** or **Show…** in PassRat." : "Will only ever be filled on **\(origin)**").font(.callout)
@@ -63,7 +72,7 @@ struct EntryView: View {
             HStack {
                 Spacer()
                 Button("Cancel", action: close).keyboardShortcut(.cancelAction)
-                Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(origin == nil || password.isEmpty)
+                Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(origin == nil || !Self.ready(password, again: again, fromClaude: fromClaude))
             }
         }
         .padding(20).frame(width: 440)
@@ -81,9 +90,38 @@ struct EntryView: View {
         do {
             guard let origin else { return }
             try vault.save(site: origin, username: user, password: password)
-            password = ""
+            password = ""; again = ""
             close()
         } catch { problem = error.localizedDescription }
+    }
+}
+
+/// A box for a new password. It starts hidden, and the eye shows what is typed until the window closes.
+struct NewPasswordField: View {
+    @Binding var text: String
+    @Binding var shown: Bool
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        LabeledContent("Password") {
+            HStack {
+                Group {
+                    if shown { TextField("Password", text: $text).font(.body.monospaced()).autocorrectionDisabled() } else { SecureField("Password", text: $text) }
+                }.labelsHidden().focused($typing).onChange(of: typing) { if typing { settle() } }
+                Button { shown.toggle(); typing = false; DispatchQueue.main.async { typing = true } } label: { Image(systemName: shown ? "eye.slash" : "eye") }
+                    .buttonStyle(.borderless).help(shown ? "Hide password" : "Show password").accessibilityLabel(shown ? "Hide password" : "Show password")
+            }
+        }
+    }
+
+    /// Goes on typing at the end instead of over everything, and keeps macOS from changing quotes, dashes or words.
+    private func settle() {
+        DispatchQueue.main.async {
+            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+            editor.isAutomaticQuoteSubstitutionEnabled = false; editor.isAutomaticDashSubstitutionEnabled = false
+            editor.isAutomaticTextReplacementEnabled = false; editor.isAutomaticSpellingCorrectionEnabled = false
+            editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+        }
     }
 }
 
