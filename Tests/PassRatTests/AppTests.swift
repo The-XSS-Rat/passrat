@@ -60,7 +60,7 @@ final class AppTests: XCTestCase {
         _ = run(["true"]); XCTAssertEqual(asked, 3)
         service.allowances.drop(); _ = run(["true"]); XCTAssertEqual(asked, 4)
         // Taking access away works right away, also through the window's model.
-        let model = AppModel(service)
+        let model = AppModel(service, github: madeUpGitHub().model)
         try service.book.setGrant(agent: Agent.claude, project: project.id, environments: [])
         XCTAssertFalse(run(["true"]).ok); XCTAssertTrue(service.allowances.all.isEmpty); _ = model
         // Taken away while the approval is open.
@@ -95,10 +95,70 @@ final class AppTests: XCTestCase {
         R2Keychain.delete(place); XCTAssertNil(R2Keychain.load(place))
     }
 
+    /// GitHub with one repo and made-up names. Nothing leaves this Mac, and the Keychain isn't used.
+    private final class Hub {
+        var token: String?, names = ["API_KEY", "DB_URL", "MAIL_KEY", "STRIPE_KEY"], puts: [String] = [], approve = true, reasons: [String] = []
+        let key = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
+        func send(_ request: URLRequest) throws -> (status: Int, headers: [String: String], data: Data) {
+            guard request.value(forHTTPHeaderField: "Authorization") == "Bearer made_up_token_for_tests" else { return (401, [:], Data()) }
+            let path = request.url!.path
+            if request.httpMethod == "PUT" { puts.append(path); return (204, [:], Data()) }
+            let secrets = "{\"secrets\":[" + names.map { "{\"name\":\"\($0)\",\"updated_at\":\"t\"}" }.joined(separator: ",") + "]}"
+            let text = path == "/user/repos" ? "[{\"full_name\":\"rat/backend\",\"private\":true}]" : path.hasSuffix("/environments") ? "{\"environments\":[]}" : path.hasSuffix("public-key") ? "{\"key_id\":\"1\",\"key\":\"\(key)\"}" : secrets
+            return (200, [:], Data(text.utf8))
+        }
+    }
+    private func madeUpGitHub(_ token: String? = nil) -> (model: GitHubModel, hub: Hub) {
+        let hub = Hub()
+        hub.token = token
+        let outside = GitHubModel.Outside(load: { hub.token }, save: { hub.token = $0 }, delete: { hub.token = nil }, send: hub.send) { reason, work, done in
+            hub.reasons.append(reason)
+            guard hub.approve else { done(PassRatError.notApproved.localizedDescription); return }
+            do { try work(LAContext()); done(nil) } catch { done(error.localizedDescription) }
+        }
+        return (GitHubModel(service, directory: dir, outside: outside), hub)
+    }
+    private func wait(_ what: () -> Bool) { let end = Date().addingTimeInterval(10); while !what() && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }; XCTAssertTrue(what()) }
+
+    func testGitHubBothWays() throws {
+        let (model, hub) = madeUpGitHub()
+        XCTAssertFalse(model.connected); model.connect("made_up_token_but_wrong") { _ in }; wait { !model.busy }; XCTAssertNil(hub.token); XCTAssertTrue(model.note.contains("doesn't accept"))
+        model.lookIfDue(); XCTAssertFalse(model.busy)
+        model.connect(" made_up_token_for_tests\n") { _ in }; wait { model.connected }; XCTAssertEqual(hub.token, "made_up_token_for_tests")
+        // Names it already has are recognised, the rest is added without a value.
+        model.check(); wait { model.look != nil }
+        let find = try XCTUnwrap(model.look?.finds.first); XCTAssertEqual(model.targets[find.place], .init(project: project.id, name: "Backend", environment: "prod"))
+        XCTAssertEqual(model.matches(find).map(\.state), [.filled, .elsewhere("Backend, dev"), .missing, .missing]); XCTAssertEqual(model.toAdd, 2)
+        XCTAssertTrue(service.vault.wanted().isEmpty, "only after a click")
+        model.addEmpty(); XCTAssertEqual(service.vault.wanted().map(\.name), ["MAIL_KEY", "STRIPE_KEY"]); XCTAssertEqual(model.toAdd, 0); XCTAssertTrue(hub.puts.isEmpty)
+        // An agent sees that they are empty and can't use them.
+        try service.book.setGrant(agent: Agent.claude, project: project.id, environments: ["prod"])
+        XCTAssertTrue(service.handle(Request(action: "secrets", project: "Backend", environment: "prod")).message.contains("MAIL_KEY (no value yet"))
+        XCTAssertFalse(service.handle(Request(action: "run", project: "Backend", environment: "prod", names: ["MAIL_KEY"], command: ["true"], folder: dir.path, path: "/usr/bin")).ok)
+        // Once a day, and only told about what is new. No names, because an open message can also be read on the phone.
+        model.lookIfDue(); XCTAssertFalse(model.busy)
+        hub.names.append("LATER_KEY")
+        var file = String(decoding: try Data(contentsOf: dir.appendingPathComponent("github.json")), as: UTF8.self)
+        file = file.replacingOccurrences(of: "\"checked\":[0-9.]+", with: "\"checked\":1", options: .regularExpression); try Data(file.utf8).write(to: dir.appendingPathComponent("github.json"))
+        let later = madeUpGitHub("made_up_token_for_tests"); later.hub.names = hub.names
+        later.model.lookIfDue(); wait { !later.model.busy }
+        XCTAssertEqual(service.questions.all.map(\.text), ["1 new secret name on GitHub isn't in PassRat yet. 2 entries are still empty. Open PassRat and choose GitHub to see which."])
+        later.model.lookIfDue(); XCTAssertFalse(later.model.busy)
+
+        let place = GitHubPlace(repo: "rat/backend"), secrets = service.vault.secrets(project: project.id, environment: "prod")
+        var rows: [GitHubRow] = []; model.rows(for: project, "prod", in: place) { rows = $0 }; wait { !rows.isEmpty }
+        XCTAssertEqual(rows.map(\.state), [.other]); XCTAssertEqual(rows.map(\.secret.name), ["API_KEY"], "empty ones are never offered")
+        hub.approve = false; model.push(secrets, of: project, "prod", to: place) { _ in }; XCTAssertTrue(hub.puts.isEmpty); XCTAssertTrue(model.note.hasPrefix("Not approved"))
+        hub.approve = true; model.push(secrets, of: project, "prod", to: place) { _ in }; XCTAssertEqual(hub.puts, ["/repos/rat/backend/actions/secrets/API_KEY"])
+        XCTAssertEqual(hub.reasons.last, "send 1 secret from Backend, prod, to rat/backend on GitHub")
+        XCTAssertTrue(service.log.all.last?.what.contains("API_KEY") == true); XCTAssertFalse(String(decoding: try Data(contentsOf: dir.appendingPathComponent("activity.json")), as: UTF8.self).contains("made-up-prod"))
+        model.disconnect(); XCTAssertNil(hub.token); XCTAssertTrue(model.book.links.isEmpty)
+    }
+
     /// Draws every page. With PASSRAT_PICTURES=folder the pictures are kept, to look at.
     func testPagesDraw() throws {
         _ = NSApplication.shared
-        let model = AppModel(service), share = ShareModel(Sharing(vault: service.vault, directory: dir, syncKey: P256.KeyAgreement.PrivateKey()))
+        let model = AppModel(service, github: madeUpGitHub().model), share = ShareModel(Sharing(vault: service.vault, directory: dir, syncKey: P256.KeyAgreement.PrivateKey()))
         let join = JoinModel(Member(directory: dir, vault: service.vault, syncKey: P256.KeyAgreement.PrivateKey(), tokens: MemberKeychain(), files: true) { _ in fatalError("not joined") })
         let setup = SetupModel(Installer(app: dir.appendingPathComponent("PassRat.app"), home: dir))
         try service.book.setGrant(agent: Agent.claude, project: project.id, environments: ["dev"])
@@ -123,6 +183,14 @@ final class AppTests: XCTestCase {
         _ = service.handle(Request(action: "notify", site: "https://claude.ai/code/session_1", name: "The release is ready. Please approve Touch ID on this Mac.", reason: "Release the new version"))
         questions.load(); try draw("Message", QuestionView(desk: questions))
         try draw("Secret", SecretView(vault: service.vault, agent: "Claude", close: {}, project: project.id, environment: "dev", name: "NEW_KEY"))
+        let hub = madeUpGitHub("made_up_token_for_tests").model, hubApp = AppModel(service, github: hub)
+        hub.check(); wait { hub.look != nil }
+        try draw("GitHub found", GitHubView(model: hub, app: hubApp), NSSize(width: 700, height: 600))
+        hub.addEmpty(); hubApp.reload(); hubApp.section = .github
+        try draw("GitHub empty", MainView(model: hubApp, share: share, join: join, setup: setup, allowFilling: {}), NSSize(width: 900, height: 600))
+        try draw("Project with empty ones", ProjectView(model: hubApp, project: service.vault.project(id: project.id)!, edit: {}, environment: "prod"), NSSize(width: 700, height: 400))
+        let there = GitHubBook.rows(service.vault.secrets(project: project.id, environment: "dev"), on: [GitHubSecret(name: "DB_URL", updated: "t")], link: nil)
+        try draw("Sync to GitHub", GitHubPushView(model: hub, project: project, environment: "dev", openGitHub: {}, close: {}, repo: "rat/backend", rows: there, picked: Set(there.map(\.id))))
         try draw("Entry", EntryView(vault: service.vault, fromClaude: true, close: {}, site: "https://mail.example", username: "rat"))
         try draw("EntryName", EntryView(vault: service.vault, fromClaude: false, close: {}, site: "", username: "", name: "Home Wi-Fi", noSite: true))
         try draw("EntryLine", EntryView(vault: service.vault, fromClaude: false, close: {}, site: "me@example.com github.com", username: ""))

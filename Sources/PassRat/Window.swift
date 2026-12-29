@@ -3,13 +3,14 @@ import PassRatCore
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case logins = "Logins", registration = "Registration information", projects = "Projects", agents = "Agents", links = "Links", people = "Devices", importing = "Import", activity = "Activity", storage = "Storage", setup = "Setup"
+    case logins = "Logins", registration = "Registration information", projects = "Projects", github = "GitHub", agents = "Agents", links = "Links", people = "Devices", importing = "Import", activity = "Activity", storage = "Storage", setup = "Setup"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .logins: return "person.badge.key"
         case .registration: return "person.text.rectangle"
         case .projects: return "folder"
+        case .github: return "arrow.triangle.2.circlepath"
         case .agents: return "cpu"
         case .links: return "link"
         case .people: return "laptopcomputer.and.iphone"
@@ -39,6 +40,7 @@ final class AppModel: ObservableObject {
 
     let service: Service
     var vault: Vault { service.vault }
+    let github: GitHubModel
     var addLogin: () -> Void = {}
     var newSerial: () -> Void = {}
     var newPhone: () -> Void = {}
@@ -47,8 +49,8 @@ final class AppModel: ObservableObject {
     /// Shows a value in its own window, which stays out of screenshots.
     var reveal: (_ title: String, _ value: String) -> Void = { _, _ in }
 
-    init(_ service: Service) {
-        self.service = service
+    init(_ service: Service, github: GitHubModel) {
+        self.service = service; self.github = github
         let later = { [weak self] in DispatchQueue.main.async { self?.reload() } }
         service.book.changed = { [weak self] in
             guard let self else { return }
@@ -126,6 +128,7 @@ struct MainView: View {
                     case .logins: LoginsView(model: model)
                     case .registration: RegistrationView(service: model.service)
                     case .projects: ProjectsView(model: model)
+                    case .github: GitHubView(model: model.github, app: model)
                     case .agents: AgentsView(model: model)
                     case .links: LinksView(model: share, app: model)
                     case .people: PeopleView(model: share, join: join, app: model)
@@ -318,17 +321,18 @@ struct ProjectView: View {
     @ObservedObject var model: AppModel
     let project: Project
     let edit: () -> Void
-    @State private var environment = ""
+    @State var environment = ""
     @State private var search = ""
     @State private var doomed: Secret?
     @State private var deleting = false
     @State private var picking = false
+    @State private var syncing = false
     @State var showFiles = false
 
     private var current: String { project.environments.contains(environment) ? environment : project.environments.first ?? "" }
 
     var body: some View {
-        let all = model.vault.secrets(project: project.id, environment: current)
+        let all = model.vault.secrets(project: project.id, environment: current), empty = model.vault.wanted(project: project.id).filter { $0.environment == current }
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -345,13 +349,16 @@ struct ProjectView: View {
                     TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 180)
                     Spacer()
                     if !project.received {
+                        Button("Sync to GitHub…") { syncing = true }.disabled(all.isEmpty)
                         Button("From Logins…") { picking = true }.disabled(model.logins.isEmpty || current.isEmpty)
                         Button("Add Secret…") { model.addSecret(project.id, current, "") }
                     }
                 } }
             }.padding(12)
-            if showFiles { FilesView(model: model, project: project) } else if all.isEmpty { Empty(title: "No secrets in \(current)", text: project.received ? "Nothing here is shared with this Mac." : "Add one, pick from your logins, or import a file.", icon: "key") } else {
-                List(all.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { secret in
+            if showFiles { FilesView(model: model, project: project) } else if all.isEmpty && empty.isEmpty { Empty(title: "No secrets in \(current)", text: project.received ? "Nothing here is shared with this Mac." : "Add one, pick from your logins, or import a file.", icon: "key") } else {
+                List {
+                    ForEach(empty.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { EmptyRow(app: model, item: $0).padding(.vertical, 2) }
+                    ForEach(all.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { secret in
                     HStack {
                         VStack(alignment: .leading) {
                             Text(secret.name).font(.body.monospaced())
@@ -372,9 +379,11 @@ struct ProjectView: View {
                             Button("Delete…") { doomed = secret }
                         }
                     }.padding(.vertical, 2)
+                    }
                 }
             }
         }
+        .sheet(isPresented: $syncing) { GitHubPushView(model: model.github, project: project, environment: current, openGitHub: { model.section = .github }, close: { syncing = false }) }
         .sheet(isPresented: $picking) { PickView(model: model, project: project, environment: current) { picking = false } }
         .alert("Delete this secret?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } }), presenting: doomed) { secret in
             Button("Delete", role: .destructive) { model.attempt { try model.vault.deleteSecret(id: secret.id) } }

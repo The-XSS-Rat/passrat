@@ -63,6 +63,17 @@ struct SealedSecret: Sealed {
     func isSame(as other: SealedSecret) -> Bool { project == other.project && environment == other.environment && name == other.name }
 }
 
+extension Vault.File {
+    /// Adds the environment to the project when it isn't there yet.
+    mutating func include(_ environment: String, in project: String) throws {
+        guard let index = projects.firstIndex(where: { $0.id == project }) else { throw PassRatError.notFound }
+        guard !projects[index].environments.contains(environment) else { return }
+        projects[index].environments.append(environment)
+        projects[index].changedAt = max(Date(), projects[index].changedAt.addingTimeInterval(0.001))
+        projects[index].changedOn = mac
+    }
+}
+
 extension Vault {
     public var projects: [Project] {
         let file = contents
@@ -112,6 +123,7 @@ extension Vault {
             let before = next.projects.first { $0.id == id }?.changedAt ?? .distantPast
             next.projects.removeAll { $0.id == id }
             next.projects.append(Project(id: id, name: name, environments: environments, changedAt: max(Date(), before.addingTimeInterval(0.001)), changedOn: next.mac))
+            next.retireWanted { $0.project == id && !environments.contains($0.environment) }
         }
     }
 
@@ -138,14 +150,10 @@ extension Vault {
         guard items.allSatisfy({ !$0.value.isEmpty }) else { throw PassRatError.emptySecret }
         try refuseReceived(project)
         try change { next in
-            guard let index = next.projects.firstIndex(where: { $0.id == project }) else { throw PassRatError.notFound }
-            if !next.projects[index].environments.contains(environment) {
-                next.projects[index].environments.append(environment)
-                next.projects[index].changedAt = max(Date(), next.projects[index].changedAt.addingTimeInterval(0.001))
-                next.projects[index].changedOn = next.mac
-            }
+            try next.include(environment, in: project)
             try add(items.map { (SealedSecret(id: UUID().uuidString.lowercased(), project: project, environment: environment, name: $0.name, savedOn: name, savedAt: Date(), seals: [:]), $0.value) },
                     to: &next, \.secrets)
+            next.retireWanted { item in items.contains { item.isFor(project, environment, $0.name) } }
         }
     }
 

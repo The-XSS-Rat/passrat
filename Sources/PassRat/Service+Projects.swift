@@ -84,7 +84,8 @@ extension Service {
         case "secrets":
             let secrets = vault.secrets(project: project.id, environment: environment)
             let lines = secrets.map { "- \($0.name)\($0.twoVersions ? " (two values exist, the person has to choose one in PassRat)" : $0.ready ? "" : " (waiting for approval on another Mac)")" }
-            return Reply(ok: true, message: secrets.isEmpty ? "No secrets in \(project.name), \(environment) yet." : "\(project.name), \(environment):\n" + Array(Set(lines)).sorted().joined(separator: "\n"))
+            let empty = vault.wanted(project: project.id).filter { $0.environment == environment }.map { "- \($0.name) (no value yet, the person has to add it)" }
+            return Reply(ok: true, message: secrets.isEmpty && empty.isEmpty ? "No secrets in \(project.name), \(environment) yet." : "\(project.name), \(environment):\n" + (Array(Set(lines)).sorted() + empty).joined(separator: "\n"))
         case "secret":
             guard let name = request.name, Secret.isName(name) else { return Reply(ok: false, message: PassRatError.badSecretName.localizedDescription) }
             let shown = DispatchQueue.main.sync { showSecretBox?(project, environment, name, agent.name) ?? false }

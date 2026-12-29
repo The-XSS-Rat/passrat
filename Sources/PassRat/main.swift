@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let questionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private lazy var updater = Updater(app: Bundle.main.bundleURL)
     private let lockItem = NSMenuItem(title: "Lock Now", action: nil, keyEquivalent: "")
+    private let emptyItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let versionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     /// Requests from Claude or Chrome that are being handled, such as a fill that waits for Touch ID.
     private let requests = Counter()
@@ -102,7 +103,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         service.askToRun = { [weak self] ask in self?.askToRun(ask) ?? .deny }
         desk = QuestionDesk(service.questions)
         service.questions.changed = { [weak self] in DispatchQueue.main.async { self?.desk.reload() }; self?.phoneQuestions?.changed() }
-        model = AppModel(service)
+        model = AppModel(service, github: GitHubModel(service, directory: Socket.folder))
+        model.github.start()
         // Personal details stay out of screenshots too.
         watching = model.$section.sink { [weak self] in self?.windows["main"]?.sharingType = $0 == .registration ? .none : .readOnly }
         model.addLogin = { [weak self] in self?.addLogin() }
@@ -154,6 +156,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         add(menu, "Add Login…", #selector(addLogin))
         add(menu, "Registration Information…", #selector(showRegistration))
         add(menu, "Import…", #selector(showImport))
+        emptyItem.target = self; emptyItem.action = #selector(showGitHub)
+        menu.addItem(emptyItem)
         menu.addItem(.separator())
         add(menu, "Allow Page Filling…", #selector(allowFilling))
         add(menu, "Setup…", #selector(showSetup))
@@ -223,6 +227,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func menuNeedsUpdate(_ menu: NSMenu) {
         let ends = service.unlock.isOpen ? service.unlock.ends : nil
         lockItem.isHidden = ends == nil && !service.registration.isOpen
+        let empty = service.vault.wanted().count
+        emptyItem.isHidden = empty == 0
+        emptyItem.title = "Fill In \(empty) Empty \(empty == 1 ? "Secret" : "Secrets")…"
         lockItem.title = "Lock Now"
         if let ends { lockItem.title = "Lock Now (open until \(ends.formatted(.dateTime.weekday(.wide).hour().minute())))" }
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
@@ -339,6 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     @objc private func showMain() { open(nil) }
     @objc private func showRegistration() { open(.registration) }
+    @objc private func showGitHub() { open(.github) }
     @objc private func showImport() { open(.importing) }
     @objc private func showSetup() { open(.setup) }
     /// One click: starts right away when iCloud Drive is on, also on a Mac that uses R2.
