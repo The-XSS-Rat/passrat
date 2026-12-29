@@ -7,6 +7,7 @@ A password and secrets manager for your own Macs, that Claude can use without se
 - A password can also be for something without a website, such as Wi-Fi. That one is only copied or shown, never filled.
 - It fills Claude's built-in browser and Google Chrome.
 - Projects keep API keys and other secrets, apart for each environment. Agents use them in commands you approve.
+- A project's secrets can go to a GitHub repo, and PassRat can look which secrets your repos have that are missing here.
 - Projects also hold files. One-time links send a secret or file to someone once.
 - Someone else's PC can get only the projects or items you share with it.
 - The vault can stay on this Mac, be shared through iCloud Drive, or live in your own Cloudflare R2 bucket.
@@ -121,6 +122,24 @@ Open PassRat from its menu and choose **Projects**. Each project has environment
 **From Logins…** copies saved logins into the project, as secrets. It is a copy: change it there too when the password changes. Agents and people who may use the project can use the copy.
 
 A project's **Files** tab holds files up to 45 MB, encrypted like everything else. **Save As…** makes an open copy again after Touch ID. Agents can't use files.
+
+### GitHub
+
+Under **GitHub**, make a token with the link there, choose the repos it may use, and paste it in PassRat. It needs Secrets and Environments, read and write, and Actions, read. It stays in this Mac's Keychain. A token is for one owner, so repos of an organization need one made for that organization.
+
+**To GitHub:** in a project, choose the environment and **Sync to GitHub…**. Choose a repo, and the whole repo or one of its environments. PassRat shows which secrets are new, changed here, or already on GitHub. Tick what to send and approve with Touch ID, each time.
+
+- A secret that is on GitHub already is only replaced when you tick it, unless PassRat sent the one that is there. GitHub can't give the old value back.
+- Each value is encrypted on this Mac for that repo or environment. Everyone who can change its workflows can use it.
+- Nothing is deleted on GitHub. GitHub doesn't take names with dots or dashes, names that start with `GITHUB_`, or values over 48 KB.
+
+**From GitHub:** **Check My Repos** goes through the repos and their environments and compares the names of their Actions secrets with yours. GitHub never gives the values, so PassRat can't copy those. Choose where the missing ones belong and click **Add Empty Entries**. They then show as empty in the project until you add the value.
+
+- A name that is only in another project or environment is pointed out, but not ticked, because it can be another value.
+- After the first time, PassRat checks once a day while it runs and tells you when there are new names. It adds nothing by itself. The message has numbers only.
+- Empty entries sync to your Macs that have the whole vault. A device with a serial key doesn't get them, and they aren't in a backup. Agents see that they are empty.
+- Secrets of a whole organization, Dependabot and Codespaces aren't included. Archived repos and repos you can't change are skipped.
+- No tool of Claude's connection can start a sync or read the token.
 
 ## Agents
 
