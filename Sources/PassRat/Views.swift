@@ -100,16 +100,27 @@ struct EntryView: View {
 struct NewPasswordField: View {
     @Binding var text: String
     @Binding var shown: Bool
+    @FocusState private var typing: Bool
 
     var body: some View {
         LabeledContent("Password") {
             HStack {
                 Group {
                     if shown { TextField("Password", text: $text).font(.body.monospaced()).autocorrectionDisabled() } else { SecureField("Password", text: $text) }
-                }.labelsHidden()
-                Button { shown.toggle() } label: { Image(systemName: shown ? "eye.slash" : "eye") }
+                }.labelsHidden().focused($typing).onChange(of: typing) { if typing { settle() } }
+                Button { shown.toggle(); typing = false; DispatchQueue.main.async { typing = true } } label: { Image(systemName: shown ? "eye.slash" : "eye") }
                     .buttonStyle(.borderless).help(shown ? "Hide password" : "Show password").accessibilityLabel(shown ? "Hide password" : "Show password")
             }
+        }
+    }
+
+    /// Goes on typing at the end instead of over everything, and keeps macOS from changing quotes, dashes or words.
+    private func settle() {
+        DispatchQueue.main.async {
+            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+            editor.isAutomaticQuoteSubstitutionEnabled = false; editor.isAutomaticDashSubstitutionEnabled = false
+            editor.isAutomaticTextReplacementEnabled = false; editor.isAutomaticSpellingCorrectionEnabled = false
+            editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
         }
     }
 }
