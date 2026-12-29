@@ -140,6 +140,8 @@ public final class Vault {
         var changes: [Change]?
         /// Left out when there is none, like the passkeys.
         var registrations: [SealedRegistration]?
+        /// Names without a value, see `Wanted.swift`. Left out when there are none.
+        var wanted: [Wanted]?
         var allRegistrations: [SealedRegistration] { get { registrations ?? [] } set { registrations = newValue.isEmpty ? nil : newValue } }
         var allPasskeys: [SealedPasskey] { get { passkeys ?? [] } set { passkeys = newValue.isEmpty ? nil : newValue } }
 
@@ -162,6 +164,7 @@ public final class Vault {
             _ = Self.tidy(&keys, people, retired)
             allPasskeys = keys
             allRegistrations = allRegistrations.filter { !gone.contains($0.id) }
+            allWanted = allWanted.filter { !gone.contains($0.id) && !gone.contains($0.project) }
             exposed.formUnion(Self.tidy(&logins, people, retired))
             exposed.formUnion(Self.tidy(&secrets, people, retired))
             exposed.formUnion(Self.tidy(&files, people, retired))
@@ -327,9 +330,10 @@ public final class Vault {
         /// Only between the owner's own Macs.
         var passkeys: [SealedPasskey]?
         var registrations: [SealedRegistration]?
+        var wanted: [Wanted]?
     }
 
-    var shared: Shared { lock.withLock { Shared(logins: file.logins, retired: file.retired, projects: file.projects, secrets: file.secrets, people: file.people, exposed: file.exposed, files: file.files, passkeys: file.passkeys, registrations: file.registrations) } }
+    var shared: Shared { lock.withLock { Shared(logins: file.logins, retired: file.retired, projects: file.projects, secrets: file.secrets, people: file.people, exposed: file.exposed, files: file.files, passkeys: file.passkeys, registrations: file.registrations, wanted: file.wanted) } }
 
     /// The current contents, for the parts of the vault in other files.
     var contents: File { lock.withLock { file } }
@@ -400,6 +404,7 @@ public final class Vault {
             Self.join(other.files ?? [], into: &next.files)
             Self.join(other.passkeys ?? [], into: &next.allPasskeys)
             Self.join(other.registrations ?? [], into: &next.allRegistrations)
+            for item in other.wanted ?? [] where item.isValid && !next.allWanted.contains(where: { $0.id == item.id }) { next.allWanted.append(item) }
             for project in other.projects ?? [] where project.isValid {
                 if let index = next.projects.firstIndex(where: { $0.id == project.id }) {
                     if project.isNewer(than: next.projects[index]) { next.projects[index] = project }
