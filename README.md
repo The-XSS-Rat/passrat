@@ -96,11 +96,11 @@ The first sync joins both vaults and keeps every login. If the two Macs hold dif
 
 `ios/` has PassRat for iPhone, version 0.4.0. The phone joins with a serial key made on the Mac and gets only the logins and projects you choose. It copies or shows them after Face ID. It doesn't show files.
 
-Install it from Xcode on the Mac. A free Apple account is enough:
+Install it from Xcode on the Mac. A paid Apple developer account keeps it working for a year, a free Apple account for 7 days:
 
 1. In Xcode, open **Settings > Accounts** and sign in with your Apple Account.
 2. Connect the iPhone with a cable, unlock it and choose **Trust**.
-3. Open `ios/PassRat.xcodeproj` and choose your iPhone at the top. Click PassRat in the list on the left, then **Signing & Capabilities**, and choose your own name with "(Personal Team)" as the team.
+3. Open `ios/PassRat.xcodeproj` and choose your iPhone at the top. Click PassRat in the list on the left, then **Signing & Capabilities**, and choose your team. "(Personal Team)" is the free account. An app ID belongs to one team, so with another account than ours also change the **Bundle Identifier** to one of your own.
 4. Click **Run**. If the iPhone asks for it, turn on **Developer Mode** in Settings > Privacy & Security and restart it. If it doesn't trust the app yet, allow your account in Settings > General > VPN & Device Management.
 5. In PassRat on the Mac, open **Devices** and click **New Serial Key…**. Choose what the iPhone may use.
 6. In PassRat on the iPhone, tap **Scan QR Code** and point it at the code next to the serial key on the Mac. Or paste the serial key and tap **Join**. Click **Allow…** on the Mac when both show the same number.
@@ -110,7 +110,7 @@ Install it from Xcode on the Mac. A free Apple account is enough:
 - The Mac takes changes without asking you there; the phone asks for Face ID first. Before one replaces or deletes something, the Mac keeps an encrypted copy of the vault next to it, `vault-before-phone-….json`: the last 20, and all from the last 30 days.
 - What you save on the phone isn't open to other people you share it with until you approve it on the Mac, under **Devices**, **Edit…**.
 - If you change the same login on the phone and the Mac before they synced, both passwords stay, and you choose one.
-- With a free account the app stops opening after 7 days. Connect the iPhone and click **Run** again. What was on it stays, so don't delete the app first. AutoFill in Safari and other apps isn't allowed with a free account.
+- With a free account the app stops opening after 7 days. Connect the iPhone and click **Run** again. What was on it stays, so don't delete the app first. Going from a free to a paid account means a new app ID: the new app sits next to the old one and has to join with a new serial key. Delete the old app after that. AutoFill in Safari and other apps isn't allowed with a free account.
 - It fetches changes while the app is open. PassRat on the Mac has to be open to send them.
 - If you lose the iPhone, click **Remove…** next to it under **Devices** on the Mac. It gets nothing new, and deletes everything the next time PassRat opens there with internet. A phone that stays offline keeps what it has, behind Face ID or its passcode, so change those passwords too.
 - The simulator can't make a key that asks for Face ID, so there the app asks for it, but the chip doesn't enforce it. On a real iPhone the chip does.
