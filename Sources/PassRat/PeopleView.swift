@@ -148,7 +148,7 @@ struct EditPersonView: View {
                 Button("Cancel", action: close).keyboardShortcut(.cancelAction)
                 Button("Save…") { model.edit(person, name: name, shared: shared, edits: edits) { if $0 { app.reload(); close() } } }.keyboardShortcut(.defaultAction).disabled(name.isEmpty)
             }
-        }.padding(20).frame(width: 460).disabled(model.busy).onAppear { name = person.name; shared = person.shared; edits = person.mayEdit; model.note = "" }
+        }.padding(20).roomy().disabled(model.busy).onAppear { name = person.name; shared = person.shared; edits = person.mayEdit; model.note = "" }
     }
 }
 
@@ -202,6 +202,6 @@ struct NewSerialView: View {
                     }.keyboardShortcut(.defaultAction)
                 }
             }
-        }.padding(20).frame(width: 480).disabled(model.busy).onAppear { model.note = "" }
+        }.padding(20).roomy().disabled(model.busy).onAppear { model.note = "" }
     }
 }

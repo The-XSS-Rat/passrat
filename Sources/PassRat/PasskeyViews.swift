@@ -69,7 +69,7 @@ struct PasskeyView: View {
                 if question.kind != .already { Button("Cancel") { answer(.cancel) }.keyboardShortcut(.cancelAction) }
                 Button(question.kind == .already ? "OK" : question.kind == .save ? "Save…" : "Sign In…") { answer(.yes(question.kind == .use ? chosen : nil)) }.keyboardShortcut(.defaultAction)
             }
-        }.padding(20).frame(width: 440).onAppear { chosen = question.choices.first?.id ?? "" }
+        }.padding(20).roomy().onAppear { chosen = question.choices.first?.id ?? "" }
     }
 
     private var title: String {

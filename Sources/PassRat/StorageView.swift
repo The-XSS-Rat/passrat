@@ -157,7 +157,7 @@ private struct ChooseView: View {
             words("What you turn off stays on this Mac and gets no more changes from your other Mac's copy. A copy your other Mac already has stays there.")
             Choice(app: app, leaveOut: $leaveOut)
             HStack { Spacer(); Button("Cancel", action: close).keyboardShortcut(.cancelAction); Button("Save") { model.setLeaveOut(leaveOut); close() }.keyboardShortcut(.defaultAction) }
-        }.padding(20).frame(width: 440).onAppear { leaveOut = model.state.leaveOut }
+        }.padding(20).roomy().onAppear { leaveOut = model.state.leaveOut }
     }
 }
 
@@ -207,7 +207,7 @@ struct MoveToCloudView: View {
                     model.moveToCloud(place!, R2Key(id: id, secret: secret), leaveOut: leaveOut, tidy: tidy) { if $0 { secret = ""; close() } }
                 }.keyboardShortcut(.defaultAction).disabled(place == nil || id.isEmpty || secret.isEmpty)
             }
-        }.padding(20).frame(width: 520).disabled(model.busy).onAppear { leaveOut = model.state.leaveOut; model.note = "" }
+        }.padding(20).roomy().disabled(model.busy).onAppear { leaveOut = model.state.leaveOut; model.note = "" }
     }
 }
 
@@ -235,7 +235,7 @@ struct MoveFromCloudView: View {
                 Button("Cancel", action: close).keyboardShortcut(.cancelAction)
                 Button("Move") { model.moveFromCloud(to: toCloudDrive ? ShareModel.usual : nil, tidy: tidy) { if $0 { close() } } }.keyboardShortcut(.defaultAction)
             }
-        }.padding(20).frame(width: 440).disabled(model.busy).onAppear { model.note = "" }
+        }.padding(20).roomy().disabled(model.busy).onAppear { model.note = "" }
     }
 }
 
@@ -255,6 +255,6 @@ private struct ReplaceKeyView: View {
                 Button("Cancel", action: close).keyboardShortcut(.cancelAction)
                 Button("Save") { model.replaceKey(R2Key(id: id, secret: secret)) { if $0 { close() } } }.keyboardShortcut(.defaultAction).disabled(id.isEmpty || secret.isEmpty)
             }
-        }.padding(20).frame(width: 440).disabled(model.busy).onAppear { model.note = "" }
+        }.padding(20).roomy().disabled(model.busy).onAppear { model.note = "" }
     }
 }

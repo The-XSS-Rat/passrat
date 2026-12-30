@@ -120,7 +120,7 @@ struct SendOnceView: View {
                     }.keyboardShortcut(.defaultAction)
                 }
             }
-        }.padding(20).frame(width: 460).disabled(model.busy).onAppear { model.note = "" }
+        }.padding(20).roomy().disabled(model.busy).onAppear { model.note = "" }
     }
 
     private var empty: Bool { if case .typed = source { return text.isEmpty }; return false }

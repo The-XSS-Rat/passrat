@@ -197,7 +197,7 @@ struct GitHubPushView: View {
                 else { Button("Connect…") { close(); openGitHub() }.keyboardShortcut(.defaultAction) }
             }
         }
-        .padding(20).frame(width: 540)
+        .padding(20).roomy()
         .onAppear(perform: start)
         .onChange(of: model.repos) { if repo.isEmpty { start() } }
     }
