@@ -47,7 +47,11 @@ class AppCase: XCTestCase {
     var askedByChrome = false
     var opened: [URL] = [], mayFill = false, browserPID: pid_t?
 
+    /// The real steps that only look at this Mac or do nothing to it, kept before the first test replaces them.
+    static let real = (cloudDrive: Surroundings.cloudDrive, pid: Surroundings.pid, filler: Surroundings.filler, isChrome: Surroundings.isChrome, wake: Surroundings.wake, copies: Surroundings.copies,
+                       trash: Surroundings.trash, appear: Surroundings.appear, float: Surroundings.float, mayFill: Surroundings.mayFill)
     override func setUpWithError() throws {
+        _ = Self.real
         dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         Surroundings.approve = { [unowned self] _, reason, done in asked.append(reason); done(approves) }

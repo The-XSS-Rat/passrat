@@ -178,6 +178,38 @@ final class MenuAppTests: AppCase {
         XCTAssertEqual(try send("register", form) { wait { self.shown("signup") != nil && self.shown("signup") !== one }; try stage("signup").press("Cancel") }.code, "cancelled"); wait { first != nil }; XCTAssertEqual(first?.code, "cancelled")
     }
 
+    func testDetailsCanBeChangedFromTheForm() throws {
+        askedByChrome = true; start()
+        XCTAssertEqual(try send("register", form) { let form = try stage("signup"); form.press("Unlock…"); XCTAssertTrue(form.wait { form.has("There is no registration information yet.") }); form.press("Fill It In…"); wait { self.delegate.model.section == .registration }; try stage("signup").press("Cancel") }.code, "cancelled")
+    }
+
+    func testLockNow() throws {
+        browserPID = 42; mayFill = true; start(); let menu = try XCTUnwrap(statusItem.menu), id = try XCTUnwrap(vault.list().first { $0.site == "https://mail.example" }?.id)
+        // Something approved in the window opens the vault for the day.
+        delegate.model.copy("made up") { [vault] in try vault!.openPassword(id: id, context: $0).password }; wait { self.asked.count == 1 && Surroundings.board.string(forType: .string) == "pw-1" }
+        delegate.menuNeedsUpdate(menu); XCTAssertTrue(try entry("Lock Now").title.contains("open until")); XCTAssertFalse(try entry("Lock Now").isHidden)
+        try choose("Lock Now"); delegate.menuNeedsUpdate(menu); XCTAssertTrue(try entry("Lock Now").isHidden)
+    }
+
+    func testQuestionsReachThePhones() throws {
+        try moveToCloud(); try addPhone(); start()
+        XCTAssertEqual(send("ask") { $0.name = "Which colour?"; $0.names = ["Red", "Blue"]; $0.reason = "Paint" }?.ok, true)
+        // The answer to a message only comes once the phone was alerted or someone is at the Mac.
+        DispatchQueue.global().async { _ = Socket.ask(Request(action: "notify", name: "Look", reason: "Paint")) }
+        wait { self.bucket.files.keys.contains { $0.hasPrefix("ask-") } }
+        let phones = try XCTUnwrap(delegate.sharing.phones); phones.remove(try XCTUnwrap(phones.all.first)); wait { phones.all.isEmpty }
+        try choose("Open PassRat…"); delegate.model.addCodes(); XCTAssertNotNil(shown("codes")); XCTAssertEqual(shown("codes")?.sharingType, NSWindow.SharingType.none); shown("codes")?.close()
+    }
+
+    /// What PassRat really asks this Mac, as far as that shows and changes nothing.
+    func testTheRealSurroundings() throws {
+        let real = Self.real; XCTAssertEqual(real.cloudDrive().map { $0.lastPathComponent == "com~apple~CloudDocs" } ?? true, true); XCTAssertFalse(real.isChrome(getpid())); _ = real.mayFill(); _ = real.copies()
+        for browser in Browser.allCases { _ = real.pid(browser); XCTAssertEqual(real.filler(browser).shellOrigins, browser.filler.shellOrigins) }
+        real.wake(999_999); real.trash(dir.appendingPathComponent("nothing")); XCTAssertTrue(FileManager.default.fileExists(atPath: dir.path))
+        let window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 10, height: 10), styleMask: .borderless, backing: .buffered, defer: false); window.isReleasedWhenClosed = false; window.alphaValue = 0
+        real.appear(window, false); XCTAssertTrue(window.isVisible); window.orderOut(nil); real.appear(window, true); XCTAssertTrue(window.isVisible); window.orderOut(nil); real.float(window); XCTAssertTrue(window.isVisible); window.close()
+    }
+
     // MARK: Windows of the main window
 
     func testWindowsFromTheMainWindow() throws {
