@@ -142,6 +142,9 @@ public final class Vault {
         var registrations: [SealedRegistration]?
         /// Names without a value, see `Wanted.swift`. Left out when there are none.
         var wanted: [Wanted]?
+        /// Accounts from an authenticator app. Left out when there are none.
+        var codes: [SealedCode]?
+        var allCodes: [SealedCode] { get { codes ?? [] } set { codes = newValue.isEmpty ? nil : newValue } }
         var allRegistrations: [SealedRegistration] { get { registrations ?? [] } set { registrations = newValue.isEmpty ? nil : newValue } }
         var allPasskeys: [SealedPasskey] { get { passkeys ?? [] } set { passkeys = newValue.isEmpty ? nil : newValue } }
 
@@ -164,6 +167,7 @@ public final class Vault {
             _ = Self.tidy(&keys, people, retired)
             allPasskeys = keys
             allRegistrations = allRegistrations.filter { !gone.contains($0.id) }
+            allCodes = allCodes.filter { !gone.contains($0.id) }
             allWanted = allWanted.filter { !gone.contains($0.id) && !gone.contains($0.project) }
             exposed.formUnion(Self.tidy(&logins, people, retired))
             exposed.formUnion(Self.tidy(&secrets, people, retired))
@@ -229,7 +233,7 @@ public final class Vault {
         let keyURL = directory.appendingPathComponent("key.bin")
         if !fm.fileExists(atPath: keyURL.path) {
             let file = try read(directory.appendingPathComponent("vault.json")).file
-            guard file.allLogins.isEmpty && file.allSecrets.isEmpty && file.allFiles.isEmpty && file.allPasskeys.isEmpty && file.allRegistrations.isEmpty else { throw PassRatError.keyMissing }
+            guard file.allLogins.isEmpty && file.allSecrets.isEmpty && file.allFiles.isEmpty && file.allPasskeys.isEmpty && file.allRegistrations.isEmpty && file.allCodes.isEmpty else { throw PassRatError.keyMissing }
             try writePrivate(EnclaveKey.create(), to: keyURL)
         }
         return try Vault(directory: directory, key: EnclaveKey(blob: Data(contentsOf: keyURL)))
@@ -331,9 +335,10 @@ public final class Vault {
         var passkeys: [SealedPasskey]?
         var registrations: [SealedRegistration]?
         var wanted: [Wanted]?
+        var codes: [SealedCode]?
     }
 
-    var shared: Shared { lock.withLock { Shared(logins: file.logins, retired: file.retired, projects: file.projects, secrets: file.secrets, people: file.people, exposed: file.exposed, files: file.files, passkeys: file.passkeys, registrations: file.registrations, wanted: file.wanted) } }
+    var shared: Shared { lock.withLock { Shared(logins: file.logins, retired: file.retired, projects: file.projects, secrets: file.secrets, people: file.people, exposed: file.exposed, files: file.files, passkeys: file.passkeys, registrations: file.registrations, wanted: file.wanted, codes: file.codes) } }
 
     /// The current contents, for the parts of the vault in other files.
     var contents: File { lock.withLock { file } }
@@ -353,8 +358,8 @@ public final class Vault {
             let start = lock.withLock { file }
             let logins = try openAll(start.logins, start.mac, except: done, context), secrets = try openAll(start.secrets, start.mac, except: done, context)
             let files = try openAll(start.files, start.mac, except: done, context), passkeys = try openAll(start.allPasskeys, start.mac, except: done, context)
-            let registrations = try openAll(start.allRegistrations, start.mac, except: done, context)
-            if logins.isEmpty && secrets.isEmpty && files.isEmpty && passkeys.isEmpty && registrations.isEmpty && macs.allSatisfy(start.macs.contains) { return }
+            let registrations = try openAll(start.allRegistrations, start.mac, except: done, context), codes = try openAll(start.allCodes, start.mac, except: done, context)
+            if logins.isEmpty && secrets.isEmpty && files.isEmpty && passkeys.isEmpty && registrations.isEmpty && codes.isEmpty && macs.allSatisfy(start.macs.contains) { return }
             try change { next in
                 next.macs.removeAll { old in macs.contains { $0.id == old.id } }
                 next.macs += macs
@@ -363,12 +368,14 @@ public final class Vault {
                 try Self.share(files, in: &next.files, with: macs)
                 try Self.share(passkeys, in: &next.allPasskeys, with: macs)
                 try Self.share(registrations, in: &next.allRegistrations, with: macs)
+                try Self.share(codes, in: &next.allCodes, with: macs)
             }
             done.formUnion(logins.keys)
             done.formUnion(secrets.keys)
             done.formUnion(files.keys)
             done.formUnion(passkeys.keys)
             done.formUnion(registrations.keys)
+            done.formUnion(codes.keys)
         }
     }
 
@@ -404,6 +411,7 @@ public final class Vault {
             Self.join(other.files ?? [], into: &next.files)
             Self.join(other.passkeys ?? [], into: &next.allPasskeys)
             Self.join(other.registrations ?? [], into: &next.allRegistrations)
+            Self.join(other.codes ?? [], into: &next.allCodes)
             for item in other.wanted ?? [] where item.isValid && !next.allWanted.contains(where: { $0.id == item.id }) { next.allWanted.append(item) }
             for project in other.projects ?? [] where project.isValid {
                 if let index = next.projects.firstIndex(where: { $0.id == project.id }) {
@@ -472,6 +480,8 @@ public final class Vault {
             for index in next.allPasskeys.indices { next.allPasskeys[index].seals = next.allPasskeys[index].seals.filter { $0.key == mac } }
             next.allRegistrations.removeAll { $0.seals[mac] == nil }
             for index in next.allRegistrations.indices { next.allRegistrations[index].seals = next.allRegistrations[index].seals.filter { $0.key == mac } }
+            next.allCodes.removeAll { $0.seals[mac] == nil }
+            for index in next.allCodes.indices { next.allCodes[index].seals = next.allCodes[index].seals.filter { $0.key == mac } }
         }
     }
 
