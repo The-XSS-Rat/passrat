@@ -55,6 +55,8 @@ final class ConnectionTests: AppCase {
         let reply = Socket.ask(Request(action: "list")); usleep(150_000)
         XCTAssertEqual(setrlimit(RLIMIT_NOFILE, &old), 0); XCTAssertEqual(status, 0); XCTAssertNil(reply)
         XCTAssertEqual(Socket.ask(Request(action: "list"))?.message, "still here")
+        let folder = Socket.folder; Socket.folder = folder.appendingPathComponent(String(repeating: "x", count: 120)); defer { Socket.folder = folder }
+        XCTAssertNil(Socket.ask(Request(action: "list"))); XCTAssertFalse(Socket.serve { _, _ in Reply(ok: true, message: "") }, "the address is too long")
     }
 
     func testPassRatIsStartedWhenItIsNotRunning() throws {
