@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import LocalAuthentication
 import PassRatCore
 
@@ -21,6 +22,13 @@ enum Surroundings {
     static var cloudDrive: () -> URL? = {
         let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
         return FileManager.default.ubiquityIdentityToken != nil || FileManager.default.fileExists(atPath: folder.path) ? folder : nil
+    }
+    static var camera: () -> AVCaptureDevice? = { AVCaptureDevice.default(for: .video) }
+    /// Asks the person the first time. Nothing means there is no camera to use.
+    static var mayUseCamera: () async -> Bool? = {
+        // macOS ends an app that asks for the camera without saying why in its Info.plist, such as one started by `swift run`.
+        guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil, camera() != nil else { return nil }
+        return await AVCaptureDevice.requestAccess(for: .video)
     }
     static var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     static var show: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }

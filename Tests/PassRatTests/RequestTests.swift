@@ -78,6 +78,12 @@ final class RequestTests: AppCase {
         try vault.change { $0.logins[0].seals = [:] }; XCTAssertEqual(fill(id: id).code, "notReady"); XCTAssertEqual(page.filled, [])
     }
 
+    func testTouchIDStaysOpenTooLong() throws {
+        canFill(); page.show(page.page(site, page.box())); service.patience = (0.05, 0.05); SoftKey.pause = 0.2
+        service.bell = PhoneBell(hasPhones: { true }, ring: { _ in nil }); _ = fill(); try allow(); service.askToRun = { _ in .once }; _ = run(["ls"])
+        XCTAssertEqual(service.handleLogins(Request(action: "made up"), fromChrome: false).message, "Unknown request.")
+    }
+
     func testLoginsForAPage() throws {
         var woken: [pid_t] = []; Surroundings.wake = { woken.append($0) }
         XCTAssertEqual(ask("match") { $0.site = "x y" }.code, "badSite")

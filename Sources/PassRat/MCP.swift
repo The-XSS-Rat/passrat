@@ -36,7 +36,7 @@ enum MCP {
         let single: [String: [String: Any]] = fields.mapValues { ["type": $0.hasPrefix("Seconds") ? "integer" : "string", "description": $0] }
         let many: [String: [String: Any]] = lists.mapValues { ["type": "array", "items": ["type": "string"], "description": $0] }
         return ["name": name, "description": text, "annotations": ["readOnlyHint": readOnly, "destructiveHint": destructive],
-                "inputSchema": ["type": "object", "required": required, "additionalProperties": false, "properties": single.merging(many) { $1 }]]
+                "inputSchema": ["type": "object", "required": required, "additionalProperties": false, "properties": single.and(many)]]
     }
     private static let place = ["project": "Name of the project", "environment": "Such as dev, staging or prod"]
 
@@ -51,11 +51,11 @@ enum MCP {
              ["claude_project_id": "id of the Claude project you work in", "claude_project_name": "Its name", "project": "Name of the PassRat project, if they said which"], ["claude_project_id", "claude_project_name"], readOnly: false),
         tool("list_secrets", "List the names of a project's secrets in one environment. Values are never included.", place, ["project", "environment"], readOnly: true),
         tool("run_command", "Run one program on the person's Mac with a project's secrets as environment variables. The person sees the exact command and approves it first. Values are taken out of the output. There is no shell: for pipes or $VARIABLES use command [\"sh\", \"-c\", \"...\"].",
-             place.merging(["folder": "Full path of the folder to run in. The current folder when left out", "seconds": "Seconds it may take, 120 when left out and 600 at most"]) { $1 },
+             place.and(["folder": "Full path of the folder to run in. The current folder when left out", "seconds": "Seconds it may take, 120 when left out and 600 at most"]),
              lists: ["command": "The program and its arguments, each as its own item", "secrets": "Names of the secrets it needs. Ask only for those"],
              ["project", "environment", "command", "secrets"], readOnly: false, destructive: true),
         tool("request_secret", "Open a secret entry box on the person's Mac so they can add or replace a secret. Never put a value in these fields.",
-             place.merging(["name": "Name of the secret, such as STRIPE_API_KEY"]) { $1 }, ["project", "environment", "name"], readOnly: false),
+             place.and(["name": "Name of the secret, such as STRIPE_API_KEY"]), ["project", "environment", "name"], readOnly: false),
         ["name": "import_secrets", "description": "Bring secrets that are already in files on the person's Mac into a project. Say where each one is, never its value. PassRat reads the files itself, shows the person the list and saves after they approve. It never replaces a secret and doesn't change the files. Don't open or print the values to find them.",
          "annotations": ["readOnlyHint": false, "destructiveHint": false],
          "inputSchema": ["type": "object", "required": ["project", "environment", "secrets"], "additionalProperties": false, "properties": [
@@ -67,7 +67,7 @@ enum MCP {
                 "after": ["type": "string", "description": "Only if other text comes first: the text right before the value, such as Bearer. The value ends at a space, a quote or <"],
             ] as [String: Any]] as [String: Any]] as [String: Any],
          ] as [String: Any]] as [String: Any]],
-        tool("request_access", "Ask the person for access to a project. They decide in PassRat.", place.merging(["reason": "What you need it for, in one sentence"]) { $1 }, ["project", "environment"], readOnly: false),
+        tool("request_access", "Ask the person for access to a project. They decide in PassRat.", place.and(["reason": "What you need it for, in one sentence"]), ["project", "environment"], readOnly: false),
         tool("ask_person", "Show the person a question on top of their other windows on this Mac. They click an option or type an answer. Returns at once with a question id and a command that waits for the answer.",
              ["question": "The question, at most 500 characters. It must make sense by itself", "thread": "Title of the thread or task you work in, so they know who asks",
               "link": "Address of this thread or session, if you know it: claude://claude.ai/epitaxy/local_..., https://claude.ai/code/session_..., https://claude.ai/code/project/chan_...?thread=cmsg_... or https://claude.ai/chat/..."],
@@ -131,7 +131,9 @@ enum MCP {
     }
 
     /// Asks the running app, and starts it first when needed.
-    static func send(_ request: Request, tries: Int = 25, open: () -> Void = { launch() }) -> Reply {
+    static func send(_ request: Request) -> Reply { send(request, tries: 25) { launch() } }
+
+    static func send(_ request: Request, tries: Int, open: () -> Void) -> Reply {
         var request = request
         if request.from == nil { request.token = ProcessInfo.processInfo.environment["PASSRAT_AGENT"] }
         if let reply = Socket.ask(request) { return reply }
@@ -151,4 +153,9 @@ enum MCP {
         open.standardError = FileHandle.nullDevice
         try? open.run()
     }
+}
+
+private extension Dictionary {
+    /// These and some more, under other names.
+    func and(_ more: Self) -> Self { Self(uniqueKeysWithValues: Array(self) + Array(more)) }
 }

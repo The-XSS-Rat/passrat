@@ -19,17 +19,21 @@ enum Browser: String, CaseIterable {
     /// Whether this browser started that process, and the process is PassRat itself. Any program can say it is Chrome's
     /// helper, and helpers of other extensions run under Chrome too.
     func started(_ pid: pid_t) -> Bool {
-        var info = proc_bsdinfo(), code: SecCode?
+        var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, isGenuine(pid_t(info.pbi_ppid)), let own = Update.ownRequirement() else { return false }
-        return SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) == errSecSuccess && SecCodeCheckValidity(code!, [], own) == errSecSuccess
+        return Self.fits(pid, own)
     }
 
     private func isGenuine(_ pid: pid_t) -> Bool {
-        var code: SecCode?, requirement: SecRequirement?
+        var requirement: SecRequirement?
         let rule = "anchor apple generic and identifier \"\(bundleID)\" and certificate leaf[subject.OU] = \"\(team)\""
-        return SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) == errSecSuccess
-            && SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess
-            && SecCodeCheckValidity(code!, [], requirement) == errSecSuccess
+        return SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess && Self.fits(pid, requirement!)
+    }
+
+    /// Whether the signature of a running process is right.
+    static func fits(_ pid: pid_t, _ requirement: SecRequirement) -> Bool {
+        var code: SecCode?
+        return SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) == errSecSuccess && SecCodeCheckValidity(code!, [], requirement) == errSecSuccess
     }
 }

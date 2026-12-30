@@ -8,7 +8,10 @@ import XCTest
 struct SoftKey: VaultKey {
     let key = P256.KeyAgreement.PrivateKey()
     var publicKey: P256.KeyAgreement.PublicKey { key.publicKey }
+    /// How long the person takes to put a finger on Touch ID.
+    static var pause: TimeInterval = 0
     func open(encapsulatedKey: Data, ciphertext: Data, binding: Data, context: LAContext) throws -> Data {
+        if Self.pause > 0 { Thread.sleep(forTimeInterval: Self.pause) }
         var r = try HPKE.Recipient(privateKey: key, ciphersuite: Scheme.suite, info: Scheme.info, encapsulatedKey: encapsulatedKey)
         return try r.open(ciphertext, authenticating: binding)
     }
@@ -45,11 +48,13 @@ class AppCase: XCTestCase {
     var cloudDrive: URL?
     /// Whether requests over the socket count as Chrome's.
     var askedByChrome = false
+    /// Whether the camera may be used. Nothing is no camera.
+    var camera: Bool?
     var opened: [URL] = [], mayFill = false, browserPID: pid_t?
 
     /// The real steps that only look at this Mac or do nothing to it, kept before the first test replaces them.
     static let real = (cloudDrive: Surroundings.cloudDrive, pid: Surroundings.pid, filler: Surroundings.filler, isChrome: Surroundings.isChrome, wake: Surroundings.wake, copies: Surroundings.copies,
-                       trash: Surroundings.trash, appear: Surroundings.appear, float: Surroundings.float, mayFill: Surroundings.mayFill)
+                       trash: Surroundings.trash, appear: Surroundings.appear, float: Surroundings.float, mayFill: Surroundings.mayFill, camera: Surroundings.camera, mayUseCamera: Surroundings.mayUseCamera)
     override func setUpWithError() throws {
         _ = Self.real
         dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -59,6 +64,8 @@ class AppCase: XCTestCase {
         Surroundings.pick = { [unowned self] _ in picks }
         Surroundings.confirm = { [unowned self] in alerts.append($0.messageText); return confirms }
         Surroundings.cloudDrive = { [unowned self] in cloudDrive }
+        Surroundings.camera = { nil }
+        Surroundings.mayUseCamera = { [unowned self] in camera }
         Surroundings.open = { [unowned self] in opened.append($0) }
         Surroundings.show = { [unowned self] in opened.append($0) }
         Surroundings.mayFill = { [unowned self] in mayFill }
@@ -97,6 +104,7 @@ class AppCase: XCTestCase {
         share = ShareModel(sharing)
     }
     override func tearDown() {
+        SoftKey.pause = 0
         if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
         try? FileManager.default.removeItem(at: Socket.folder)
         Surroundings.settings.removePersistentDomain(forName: "PassRatTests.\(dir.lastPathComponent)")

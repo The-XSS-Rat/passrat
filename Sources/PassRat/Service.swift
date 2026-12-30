@@ -40,6 +40,8 @@ final class Service {
     /// Alerts the person's phone. Nothing when no phone can be alerted.
     var bell: PhoneBell?
     /// Shows a site's question about a passkey and waits for the answer.
+    /// How long Touch ID stays open for a fill, and for a command that was allowed.
+    var patience: (fill: TimeInterval, run: TimeInterval) = (120, 60)
     var askPasskey: ((PasskeyQuestion) -> PasskeyChoice)?
     /// Shows what a page's sign-up form gets and waits for the answer.
     var askSignUp: ((SignUpAsk) -> SignUpChoice?)?
@@ -65,7 +67,7 @@ final class Service {
         return reply
     }
 
-    private func handleLogins(_ request: Request, fromChrome: Bool) -> Reply {
+    func handleLogins(_ request: Request, fromChrome: Bool) -> Reply {
         switch request.action {
         case "match": // the Chrome extension, for the page the person is on
             guard let site = Origin.normalize(request.site ?? "") else { return Reply(ok: false, message: PassRatError.badSite.localizedDescription, code: "badSite") }
@@ -125,7 +127,7 @@ final class Service {
             let context = LAContext()
             context.localizedReason = reason
             let timeout = DispatchWorkItem { context.invalidate() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 120, execute: timeout)
+            DispatchQueue.global().asyncAfter(deadline: .now() + patience.fill, execute: timeout)
             defer { timeout.cancel(); context.invalidate() }
             let asking = Counter()
             return try asking.during {

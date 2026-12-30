@@ -9,7 +9,7 @@ enum ChromeHost {
 
     private struct Ask: Decodable { var action: String; var site: String; var id: String?; var username: String?; var passkey: PasskeyAsk?; var fields: [String]?; var mark: String?; var length: Int? }
 
-    static func run(caller: String, input: FileHandle = .standardInput, output: FileHandle = .standardOutput, send: (Request) -> Reply = { MCP.send($0) }) {
+    static func run(caller: String, input: FileHandle = .standardInput, output: FileHandle = .standardOutput, send: (Request) -> Reply = MCP.send) {
         guard caller == extensionOrigin else { return }
         while let data = read(input) {
             guard let ask = try? JSONDecoder().decode(Ask.self, from: data) else { return }

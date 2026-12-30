@@ -40,8 +40,8 @@ enum Socket {
                     setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, 4)
                     guard getpeereid(client, &user, &group) == 0, user == getuid(), let line = readLine(client) else { return }
                     var pid = pid_t(), size = socklen_t(MemoryLayout<pid_t>.size)
-                    if getsockopt(client, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) != 0 { pid = 0 }
-                    let reply = (try? JSONDecoder().decode(Request.self, from: line)).map { handle($0, pid) } ?? Reply(ok: false, message: "Bad request.")
+                    let known = getsockopt(client, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0
+                    let reply = (try? JSONDecoder().decode(Request.self, from: line)).map { handle($0, known ? pid : 0) } ?? Reply(ok: false, message: "Bad request.")
                     send(client, reply)
                 }
             }

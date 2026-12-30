@@ -101,7 +101,7 @@ final class MenuAppTests: AppCase {
 
     func testAsksForPageFillingAgainWhenItWasLost() { Surroundings.settings.set(true, forKey: "couldFill"); start(); XCTAssertNotNil(shown("main")) }
 
-    func testWorksWithoutPhones() throws { parts.phones = { _ in throw PhoneProblem.badAnswer }; start(); XCTAssertEqual(alerts, []); XCTAssertEqual(send("list")?.logins?.count, 2) }
+    func testWorksWithoutPhones() throws { parts.phones = { _ in throw PhoneProblem.badAnswer }; start(); XCTAssertEqual(alerts, []); delegate.model.newPhone(); XCTAssertNil(shown("phone")); XCTAssertEqual(send("list")?.logins?.count, 2) }
 
     func testCanNotStart() throws {
         parts.vault = { _ in throw PassRatError.notApproved }; start(); XCTAssertEqual(alerts, ["PassRat can't start"]); XCTAssertEqual(did.last, "exit 1")
@@ -150,6 +150,8 @@ final class MenuAppTests: AppCase {
         let ran = try send("run", ask) { try stage("run").press("Allow Once…") }; XCTAssertTrue(ran.ok, ran.message); XCTAssertNil(shown("run"))
         let denied = try send("run", ask) { wait { self.shown("run") != nil }; shown("run")?.close() }; XCTAssertFalse(denied.ok, "closing the window is a no")
         let hour = try send("run", ask) { try stage("run").press("Allow for 1 Hour…") }; XCTAssertTrue(hour.ok); XCTAssertEqual(send("run", ask)?.ok, true, "without asking again")
+        // Something else in the vault changes: that hour goes on. The secret goes: it ends.
+        try vault.save(site: "name:Other", username: "", password: "x"); RunLoop.main.run(until: Date().addingTimeInterval(0.1)); XCTAssertEqual(send("run", ask)?.ok, true)
         // The Mac locks: the hour is over.
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil); parts.patience.run = 0.2
         XCTAssertFalse(try send("run", ask) { try stage("run").press("Deny") }.ok)
@@ -183,6 +185,34 @@ final class MenuAppTests: AppCase {
         XCTAssertEqual(try send("register", form) { let form = try stage("signup"); form.press("Unlock…"); XCTAssertTrue(form.wait { form.has("There is no registration information yet.") }); form.press("Fill It In…"); wait { self.delegate.model.section == .registration }; try stage("signup").press("Cancel") }.code, "cancelled")
     }
 
+    func testNothingHappensOnceItIsGone() throws {
+        cloudDrive = dir.appendingPathComponent("cloud"); start(); let model = try XCTUnwrap(delegate.model), sharing = try XCTUnwrap(delegate.sharing), updater = try XCTUnwrap(updater), changed = try XCTUnwrap(vault.changed)
+        weak var gone = delegate; delegate = nil; XCTAssertNil(gone); let before = windows.count
+        model.addCodes(); model.sendOnce(.typed); model.newSerial(); model.newPhone(); model.reveal("a", "b"); model.addLogin(); model.addSecret("", "", ""); changed(); sharing.wantsAttention?(.people)
+        updater.tell("a", "b"); updater.leaving(); XCTAssertTrue(updater.isBusy()); XCTAssertEqual(windows.count, before)
+    }
+
+    func testAnswersCountOnce() throws {
+        askedByChrome = true; start()
+        for (action, name, button, make) in [("passkeyCreate", "passkey", "Another Way", passkey), ("register", "signup", "Cancel", form)] {
+            _ = try send(action, make) { let stage = try stage(name), button = try XCTUnwrap(stage.buttons.first { $0.words.contains(button) }); button.press(); button.press() }
+        }
+    }
+
+    func testFillingFromTheSetupPage() throws { mayFill = false; start(); try choose("Setup…"); let main = try stage("main"); mayFill = true; main.press("Allow…"); XCTAssertNotNil(shown("filling")) }
+
+    /// The program itself, as Claude and Chrome start it. It gets nothing that reaches a PassRat.
+    func testTheProgramItself() throws {
+        let program = Bundle(for: MenuAppTests.self).bundleURL.deletingLastPathComponent().appendingPathComponent("PassRat")
+        func run(_ words: [String], _ said: String) throws -> (Int32, String) {
+            let process = Process(), input = Pipe(), output = Pipe(); process.executableURL = program; process.arguments = words; process.standardInput = input; process.standardOutput = output
+            try process.run(); input.fileHandleForWriting.write(Data(said.utf8)); try input.fileHandleForWriting.close(); let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self); process.waitUntilExit()
+            return (process.terminationStatus, text)
+        }
+        let ping = try run(["mcp"], "{\"id\":1,\"method\":\"ping\"}\n"); XCTAssertEqual(ping.0, 0); XCTAssertTrue(ping.1.contains("\"id\":1"))
+        for caller in [ChromeHost.extensionOrigin, "chrome-extension://other/"] { let answer = try run([caller], ""); XCTAssertEqual(answer.0, 0); XCTAssertEqual(answer.1, "") }
+    }
+
     func testLockNow() throws {
         browserPID = 42; mayFill = true; start(); let menu = try XCTUnwrap(statusItem.menu), id = try XCTUnwrap(vault.list().first { $0.site == "https://mail.example" }?.id)
         // Something approved in the window opens the vault for the day.
@@ -203,7 +233,8 @@ final class MenuAppTests: AppCase {
 
     /// What PassRat really asks this Mac, as far as that shows and changes nothing.
     func testTheRealSurroundings() throws {
-        let real = Self.real; XCTAssertEqual(real.cloudDrive().map { $0.lastPathComponent == "com~apple~CloudDocs" } ?? true, true); XCTAssertFalse(real.isChrome(getpid())); _ = real.mayFill(); _ = real.copies()
+        let real = Self.real; XCTAssertEqual(real.cloudDrive().map { $0.lastPathComponent == "com~apple~CloudDocs" } ?? true, true); XCTAssertFalse(real.isChrome(getpid())); _ = real.mayFill(); _ = real.copies(); _ = real.camera()
+        var may: Bool?? = nil; Task { may = .some(await real.mayUseCamera()) }; wait { may != nil }; XCTAssertEqual(may, .some(nil), "tests have no camera")
         for browser in Browser.allCases { _ = real.pid(browser); XCTAssertEqual(real.filler(browser).shellOrigins, browser.filler.shellOrigins) }
         real.wake(999_999); real.trash(dir.appendingPathComponent("nothing")); XCTAssertTrue(FileManager.default.fileExists(atPath: dir.path))
         let window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 10, height: 10), styleMask: .borderless, backing: .buffered, defer: false); window.isReleasedWhenClosed = false; window.alphaValue = 0

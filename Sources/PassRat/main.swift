@@ -341,8 +341,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         service.bell?.watch(alert) { DispatchQueue.main.sync(execute: waiting) }
     }
     private func alertWhileOpen(_ name: String) {
-        guard let window = windows[name] else { return }
-        alertWhile(.access) { [weak self, weak window] in window != nil && self?.windows[name] === window }
+        alertWhile(.access) { [weak self, weak window = windows[name]] in window != nil && self?.windows[name] === window }
     }
 
     private func closer(_ name: String) -> () -> Void { { [weak self] in self?.windows[name]?.close() } }
@@ -394,11 +393,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         var given: RunAnswer?
         DispatchQueue.main.async { [self] in
             answerRun = { [self] answer in
-                guard given == nil else { return }
-                given = answer
-                answerRun = nil
-                windows["run"]?.close()
-                done.signal()
+                if given == nil {
+                    given = answer
+                    answerRun = nil
+                    windows["run"]?.close()
+                    done.signal()
+                }
             }
             show("run", "PassRat", secret: false, RunView(ask: ask) { [weak self] in self?.answerRun?($0) })
             alertWhileOpen("run")

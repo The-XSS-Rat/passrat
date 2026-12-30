@@ -130,7 +130,7 @@ extension Service {
             let context = LAContext()
             context.localizedReason = "let \(agent.name) run \(URL(fileURLWithPath: command.program).lastPathComponent) with \(names.count == 1 ? names[0] : "\(names.count) secrets") from \(project.name), \(environment)"
             let timeout = DispatchWorkItem { context.invalidate() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: timeout)
+            DispatchQueue.global().asyncAfter(deadline: .now() + patience.run, execute: timeout)
             defer { timeout.cancel(); context.invalidate() }
             guard let opened = try? vault.openSecrets(ids: secrets.map(\.id), context: context) else {
                 note("Not approved", false)

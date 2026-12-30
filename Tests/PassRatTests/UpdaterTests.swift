@@ -70,6 +70,13 @@ final class UpdaterTests: AppCase {
         told = []; let other = self.updater(URL(fileURLWithPath: "/made-up-place/PassRat.app")); other.start(every: 0.05); wait { !self.told.isEmpty }; XCTAssertTrue(told[0].contains(Update.Problem.cantReplace.localizedDescription))
     }
 
+    func testLooksOnceAtATime() throws {
+        let updater = updater(try app(1, in: "installed")); var asked = 0
+        // The time to look again comes while it still looks.
+        updater.isBusy = { asked += 1; if asked == 1 { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }; return true }
+        updater.start(every: 0.03); XCTAssertEqual(asked, 1); wait { asked > 2 }
+    }
+
     func testOnlyARealAppUpdatesItself() {
         XCTAssertNil(Updater(app: dir, info: nil)); XCTAssertNil(Updater(app: dir, info: ["CFBundleVersion": "x"]))
         let real = Updater(app: dir, info: ["CFBundleVersion": "7"]); XCTAssertEqual(real?.waiting, false); XCTAssertEqual(real?.isBusy(), false); XCTAssertEqual(real?.folders(), []); real?.leaving(); real?.tell("", "")

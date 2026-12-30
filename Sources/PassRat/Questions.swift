@@ -309,9 +309,10 @@ final class QuestionDesk: ObservableObject {
 
     private func place(on chosen: NSScreen? = nil) {
         DispatchQueue.main.async { [self] in
-            guard let panel, let screen = chosen ?? (panel.isVisible ? panel.screen : nil) ?? NSScreen.main else { return }
-            panel.setContentSize(panel.contentView?.fittingSize ?? panel.frame.size)
-            panel.setFrameTopLeftPoint(Self.corner(of: panel.frame.size, in: screen.visibleFrame, centered: isCentered))
+            if let panel, let screen = chosen ?? (panel.isVisible ? panel.screen : nil) ?? NSScreen.main {
+                panel.setContentSize(panel.contentView?.fittingSize ?? panel.frame.size)
+                panel.setFrameTopLeftPoint(Self.corner(of: panel.frame.size, in: screen.visibleFrame, centered: isCentered))
+            }
         }
     }
 
