@@ -6,6 +6,8 @@ import PassRatCore
 /// can start an import, but the person clicks it, and it only adds.
 final class Unlock {
     static let hours = 24
+    /// Approvals being asked for, and the work that follows.
+    static let working = Counter()
     private let lock = NSLock()
     private var held: LAContext?
     private var until: UInt64 = 0
@@ -29,6 +31,10 @@ final class Unlock {
     /// Runs `work` with an approval. Asks only when there is none, or when `fresh` says the person has to be there right now.
     /// Not for the main thread, because it waits.
     func with<T>(_ reason: String, fresh: Bool = false, _ work: (LAContext) throws -> T) throws -> T {
+        try Self.working.during { try ask(for: reason, fresh, work) }
+    }
+
+    private func ask<T>(for reason: String, _ fresh: Bool, _ work: (LAContext) throws -> T) throws -> T {
         if !fresh, let current {
             do { return try work(current) } catch let error as PassRatError { throw error } catch { close() } // macOS ended it earlier: ask again
         }

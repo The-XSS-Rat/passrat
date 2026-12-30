@@ -1,9 +1,19 @@
 import AppKit
 import PassRatCore
 
-/// Installs a newer signed version by itself, at a moment when PassRat isn't in use.
+/// When the person last did something in the main window. An update may close and open that window again, but not under their hands.
+struct LastUse {
+    static let typing: TimeInterval = 300, clicking: TimeInterval = 30
+    private var typed: TimeInterval?, clicked: TimeInterval?
+    // Counts from when the Mac started, so nobody can set it back.
+    mutating func saw(key: Bool, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) { if key { typed = now } else { clicked = now } }
+    /// Typing counts longer, because closing the window loses what isn't saved yet.
+    func isRecent(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool { typed.map { now - $0 < Self.typing } ?? false || clicked.map { now - $0 < Self.clicking } ?? false }
+}
+
+/// Installs a newer signed version by itself, also while the main window is open, but never in the middle of something.
 final class Updater {
-    /// The version that waits for PassRat's windows to close.
+    /// A new version waits until the person is done.
     private(set) var waiting = false
     var isBusy: () -> Bool = { false }
     var folders: () -> [URL] = { [] }

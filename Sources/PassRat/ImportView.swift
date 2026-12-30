@@ -41,6 +41,8 @@ struct ImportView: View {
                 ForEach($files) { $item in GroupBox { box($item).padding(4).frame(maxWidth: .infinity, alignment: .leading) } }
             }.padding(16)
         }
+        .onChange(of: files.contains { $0.content != nil && $0.result.isEmpty }) { model.hasUnsaved = $1 }
+        .onDisappear { model.hasUnsaved = false }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             for provider in providers { _ = provider.loadObject(ofClass: URL.self) { url, _ in if let url { DispatchQueue.main.async { read([url]) } } } }
             return true
