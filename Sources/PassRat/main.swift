@@ -63,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private lazy var setup = SetupModel(installer)
     private var windows: [String: NSWindow] = [:]
     private var watching: AnyCancellable?
-    private var desk: QuestionDesk!
+    private(set) var desk: QuestionDesk!
     private var phoneQuestions: PhoneQuestions?
     private let questionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private lazy var updater = parts.updater(parts.app)

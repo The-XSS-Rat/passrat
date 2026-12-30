@@ -14,7 +14,7 @@ final class JoinModel: ObservableObject {
     init(_ member: Member) {
         self.member = member
         state = member.state
-        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.tick() }
+        Timer.scheduledTimer(withTimeInterval: Surroundings.pause(3), repeats: true) { [weak self] _ in self?.tick() }
         sync()
     }
 
@@ -65,15 +65,15 @@ struct MemberKeychain: TokenPlace {
 
     func load() throws -> String? {
         var found: CFTypeRef?
-        let status = SecItemCopyMatching(query.merging([kSecReturnData: true]) { $1 } as CFDictionary, &found)
+        let status = Surroundings.keychain.find(query.and([kSecReturnData: true]) as CFDictionary, &found)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = found as? Data else { throw MemberProblem.keychain }
         return String(decoding: data, as: UTF8.self)
     }
     func save(_ token: String) throws {
         let data = Data(token.utf8)
-        var status = SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary)
-        if status == errSecItemNotFound { status = SecItemAdd(query.merging([kSecValueData: data, kSecAttrLabel: "PassRat device token"]) { $1 } as CFDictionary, nil) }
+        var status = Surroundings.keychain.update(query as CFDictionary, [kSecValueData: data] as CFDictionary)
+        if status == errSecItemNotFound { status = Surroundings.keychain.add(query.and([kSecValueData: data, kSecAttrLabel: "PassRat device token"]) as CFDictionary, nil) }
         guard status == errSecSuccess else { throw MemberProblem.keychain }
     }
     func delete() { SecItemDelete(query as CFDictionary) }

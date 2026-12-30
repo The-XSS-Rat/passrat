@@ -105,7 +105,7 @@ final class AppModel: ObservableObject {
             board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
             let mark = board.changeCount
             self?.note = "Copied for 45 seconds. Until then other programs on this Mac can read it, including commands Claude runs."
-            DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Surroundings.pause(45)) {
                 if board.changeCount == mark { board.clearContents() }
                 if self?.note.hasPrefix("Copied") == true { self?.note = "" }
             }
@@ -484,7 +484,7 @@ struct RevealView: View {
             HStack { Text("Closes after 30 seconds.").foregroundStyle(.secondary); Spacer(); Button("Close", action: close).keyboardShortcut(.defaultAction) }
         }
         .padding(20).roomy()
-        .task { try? await Task.sleep(for: .seconds(30)); if !Task.isCancelled { close() } }
+        .task { try? await Task.sleep(for: .seconds(Surroundings.pause(30))); if !Task.isCancelled { close() } }
     }
 }
 

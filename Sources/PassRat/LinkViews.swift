@@ -61,7 +61,7 @@ struct LinksView: View {
         }
         .disabled(model.busy)
         .onAppear { model.note = ""; model.loadLinks() }
-        .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { _ in model.loadLinks() }
+        .onReceive(Timer.publish(every: Surroundings.pause(15), on: .main, in: .common).autoconnect()) { _ in model.loadLinks() }
     }
 
     private func status(_ link: SentLink) -> String {

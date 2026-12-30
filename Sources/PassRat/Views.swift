@@ -88,8 +88,7 @@ struct EntryView: View {
 
     private func save() {
         do {
-            guard let origin else { return }
-            try vault.save(site: origin, username: user, password: password)
+            try vault.save(site: origin ?? "", username: user, password: password)
             password = ""; again = ""
             close()
         } catch { problem = error.localizedDescription }
@@ -117,7 +116,7 @@ struct NewPasswordField: View {
     /// Goes on typing at the end instead of over everything, and keeps macOS from changing quotes, dashes or words.
     private func settle() {
         DispatchQueue.main.async {
-            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+            guard let editor = Surroundings.editor() else { return }
             editor.isAutomaticQuoteSubstitutionEnabled = false; editor.isAutomaticDashSubstitutionEnabled = false
             editor.isAutomaticTextReplacementEnabled = false; editor.isAutomaticSpellingCorrectionEnabled = false
             editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))

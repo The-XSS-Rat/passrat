@@ -21,6 +21,9 @@ final class Stage {
         window.isReleasedWhenClosed = false
         window.alphaValue = 0
         window.contentView = NSHostingView(rootView: view)
+        window.ignoresMouseEvents = true
+        // A sheet only comes for a window that is on screen. This one is see-through and far away from it.
+        window.orderFrontRegardless()
         settle()
     }
     deinit { guard isMine else { return }; window.contentView = nil; window.close() }
@@ -65,6 +68,17 @@ final class Stage {
     func isEnabled(_ name: String) -> Bool { buttons.first { $0.words.contains(name) }?.isEnabled ?? false }
 
     // MARK: Doing
+
+    /// What slid out of the window after a press.
+    func sheet(file: StaticString = #filePath, line: UInt = #line) throws -> Stage {
+        wait { !window.sheets.isEmpty }
+        return Stage(try XCTUnwrap(window.sheets.first, "no sheet", file: file, line: line))
+    }
+    /// Presses a button of a sheet that closes it.
+    func close(with name: String, file: StaticString = #filePath, line: UInt = #line) {
+        press(name, file: file, line: line)
+        XCTAssertTrue(wait { window.sheetParent == nil }, "still open after \(name)", file: file, line: line)
+    }
 
     /// Presses the button, box or arrow with this name. `at` picks one when several have it.
     func press(_ name: String, at index: Int = 0, file: StaticString = #filePath, line: UInt = #line) {

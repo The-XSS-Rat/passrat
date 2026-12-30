@@ -186,9 +186,9 @@ final class MenuAppTests: AppCase {
     }
 
     func testNothingHappensOnceItIsGone() throws {
-        cloudDrive = dir.appendingPathComponent("cloud"); start(); let model = try XCTUnwrap(delegate.model), sharing = try XCTUnwrap(delegate.sharing), updater = try XCTUnwrap(updater), changed = try XCTUnwrap(vault.changed)
+        cloudDrive = dir.appendingPathComponent("cloud"); start(); let model = try XCTUnwrap(delegate.model), sharing = try XCTUnwrap(delegate.sharing), desk = try XCTUnwrap(delegate.desk), updater = try XCTUnwrap(updater), changed = try XCTUnwrap(vault.changed)
         weak var gone = delegate; delegate = nil; XCTAssertNil(gone); let before = windows.count
-        model.addCodes(); model.sendOnce(.typed); model.newSerial(); model.newPhone(); model.reveal("a", "b"); model.addLogin(); model.addSecret("", "", ""); changed(); sharing.wantsAttention?(.people)
+        model.addCodes(); model.sendOnce(.typed); model.newSerial(); model.newPhone(); model.reveal("a", "b"); model.addLogin(); model.addSecret("", "", ""); changed(); desk.changed?([]); sharing.wantsAttention?(.people)
         updater.tell("a", "b"); updater.leaving(); XCTAssertTrue(updater.isBusy()); XCTAssertEqual(windows.count, before)
     }
 
@@ -203,14 +203,20 @@ final class MenuAppTests: AppCase {
 
     /// The program itself, as Claude and Chrome start it. It gets nothing that reaches a PassRat.
     func testTheProgramItself() throws {
-        let program = Bundle(for: MenuAppTests.self).bundleURL.deletingLastPathComponent().appendingPathComponent("PassRat")
+        let program = Bundle(for: MenuAppTests.self).bundleURL.deletingLastPathComponent().appendingPathComponent("PassRat"), base = Socket.folder
         func run(_ words: [String], _ said: String) throws -> (Int32, String) {
-            let process = Process(), input = Pipe(), output = Pipe(); process.executableURL = program; process.arguments = words; process.standardInput = input; process.standardOutput = output
+            let process = Process(), input = Pipe(), output = Pipe(); process.executableURL = program; process.arguments = words; process.standardInput = input
+            // Its own home folder, so it only ever finds the PassRat of this test.
+            process.environment = ProcessInfo.processInfo.environment.merging(["CFFIXED_USER_HOME": base.path]) { $1 }; process.standardOutput = output
             try process.run(); input.fileHandleForWriting.write(Data(said.utf8)); try input.fileHandleForWriting.close(); let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self); process.waitUntilExit()
             return (process.terminationStatus, text)
         }
         let ping = try run(["mcp"], "{\"id\":1,\"method\":\"ping\"}\n"); XCTAssertEqual(ping.0, 0); XCTAssertTrue(ping.1.contains("\"id\":1"))
         for caller in [ChromeHost.extensionOrigin, "chrome-extension://other/"] { let answer = try run([caller], ""); XCTAssertEqual(answer.0, 0); XCTAssertEqual(answer.1, "") }
+        Socket.folder = base.appendingPathComponent("Library/Application Support/PassRat"); defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: Socket.folder, withIntermediateDirectories: true); var waits: [String] = []; let lock = NSLock()
+        XCTAssertTrue(Socket.serve { request, _ in lock.withLock { waits.append("\(request.action) \(request.id ?? "")") }; return Reply(ok: true, message: "Blue", code: "answered") })
+        let blue = try run(["wait", "made-up"], ""); XCTAssertEqual(blue.0, 0); XCTAssertEqual(blue.1, "Blue\n"); XCTAssertEqual(lock.withLock { waits }, ["answer made-up"])
     }
 
     func testLockNow() throws {
@@ -233,7 +239,7 @@ final class MenuAppTests: AppCase {
 
     /// What PassRat really asks this Mac, as far as that shows and changes nothing.
     func testTheRealSurroundings() throws {
-        let real = Self.real; XCTAssertEqual(real.cloudDrive().map { $0.lastPathComponent == "com~apple~CloudDocs" } ?? true, true); XCTAssertFalse(real.isChrome(getpid())); _ = real.mayFill(); _ = real.copies(); _ = real.camera()
+        let real = Self.real; XCTAssertEqual(real.cloudDrive().map { $0.lastPathComponent == "com~apple~CloudDocs" } ?? true, true); XCTAssertFalse(real.isChrome(getpid())); _ = real.mayFill(); _ = real.copies(); _ = real.camera(); _ = real.editor()
         var may: Bool?? = nil; Task { may = .some(await real.mayUseCamera()) }; wait { may != nil }; XCTAssertEqual(may, .some(nil), "tests have no camera")
         for browser in Browser.allCases { _ = real.pid(browser); XCTAssertEqual(real.filler(browser).shellOrigins, browser.filler.shellOrigins) }
         real.wake(999_999); real.trash(dir.appendingPathComponent("nothing")); XCTAssertTrue(FileManager.default.fileExists(atPath: dir.path))
@@ -253,9 +259,9 @@ final class MenuAppTests: AppCase {
     }
 
     func testLinksWithAWorker() throws {
-        try moveToCloud(); start(); delegate.model.sendOnce(.typed); XCTAssertNotNil(shown("link")); XCTAssertEqual(shown("link")?.sharingType, NSWindow.SharingType.none); shown("link")?.close(); XCTAssertNil(shown("link"))
+        try moveToCloud(); try addPhone(); start(); delegate.model.sendOnce(.typed); XCTAssertNotNil(shown("link")); XCTAssertEqual(shown("link")?.sharingType, NSWindow.SharingType.none); shown("link")?.close(); XCTAssertNil(shown("link"))
         // A device that waits brings its page to the front.
-        delegate.sharing.wantsAttention?(.people); XCTAssertEqual(delegate.model.section, .people); XCTAssertNotNil(shown("main"))
+        delegate.sharing.wantsAttention?(.people); XCTAssertEqual(delegate.model.section, .people); XCTAssertNotNil(shown("main")); RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     }
 
     func testAllowFilling() throws { start(); try choose("Allow Page Filling…"); XCTAssertNil(shown("filling")); mayFill = true; try choose("Allow Page Filling…"); XCTAssertTrue(try stage("filling").has("Page filling is on")) }

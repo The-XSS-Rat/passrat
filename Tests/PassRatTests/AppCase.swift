@@ -50,11 +50,17 @@ class AppCase: XCTestCase {
     var askedByChrome = false
     /// Whether the camera may be used. Nothing is no camera.
     var camera: Bool?
+    /// The box someone types in, when a test has one.
+    var editor: NSTextView?
+    /// What was asked of a server, and what it says.
+    var requests: [URLRequest] = [], answer: Data?
+    /// Every wait takes a moment, for what happens after minutes.
+    func hurry() { Surroundings.pause = { _ in 0.05 } }
     var opened: [URL] = [], mayFill = false, browserPID: pid_t?
 
     /// The real steps that only look at this Mac or do nothing to it, kept before the first test replaces them.
     static let real = (cloudDrive: Surroundings.cloudDrive, pid: Surroundings.pid, filler: Surroundings.filler, isChrome: Surroundings.isChrome, wake: Surroundings.wake, copies: Surroundings.copies,
-                       trash: Surroundings.trash, appear: Surroundings.appear, float: Surroundings.float, mayFill: Surroundings.mayFill, camera: Surroundings.camera, mayUseCamera: Surroundings.mayUseCamera)
+                       trash: Surroundings.trash, appear: Surroundings.appear, float: Surroundings.float, mayFill: Surroundings.mayFill, camera: Surroundings.camera, mayUseCamera: Surroundings.mayUseCamera, editor: Surroundings.editor, bucket: Surroundings.bucket, ask: Surroundings.ask)
     override func setUpWithError() throws {
         _ = Self.real
         dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -65,6 +71,8 @@ class AppCase: XCTestCase {
         Surroundings.confirm = { [unowned self] in alerts.append($0.messageText); return confirms }
         Surroundings.cloudDrive = { [unowned self] in cloudDrive }
         Surroundings.camera = { nil }
+        Surroundings.editor = { [unowned self] in editor }
+        Surroundings.startApp = { [unowned self] in did.append("start") }
         Surroundings.mayUseCamera = { [unowned self] in camera }
         Surroundings.open = { [unowned self] in opened.append($0) }
         Surroundings.show = { [unowned self] in opened.append($0) }
@@ -72,6 +80,10 @@ class AppCase: XCTestCase {
         Surroundings.pid = { [unowned self] _ in browserPID }
         Surroundings.filler = { _ in Filler(shellOrigins: [], screen: .init(value: { _, _ in nil }, set: { _, _, _ in false }, pause: { _ in })) }
         Surroundings.wake = { _ in }
+        Surroundings.keychain = .init(); Surroundings.pause = { $0 }
+        // Nothing here may reach a real bucket or server.
+        Surroundings.bucket = { [unowned self] _, _ in bucket }
+        Surroundings.ask = { [unowned self] in requests.append($0); return answer }
         Surroundings.isChrome = { [unowned self] _ in askedByChrome }
         let appear: (NSWindow) -> Void = { [unowned self] in $0.alphaValue = 0; $0.ignoresMouseEvents = true; if !windows.contains($0) { windows.append($0) } }
         Surroundings.appear = { window, _ in appear(window) }
@@ -102,6 +114,14 @@ class AppCase: XCTestCase {
         bucket = MemoryBucket()
         sharing = Sharing(vault: vault, directory: dir, syncKey: P256.KeyAgreement.PrivateKey()) { [bucket] _ in bucket! }
         share = ShareModel(sharing)
+    }
+    /// Everything in the vault, as if another device shared it with this one.
+    func fromElsewhere() throws {
+        try vault.change { next in
+            next.received = Received(at: Date(), logins: next.logins, projects: next.projects, secrets: next.secrets, files: next.files)
+            next.logins = []; next.projects = []; next.secrets = []; next.files = []
+        }
+        model.reload()
     }
     override func tearDown() {
         SoftKey.pause = 0

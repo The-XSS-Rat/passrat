@@ -26,7 +26,7 @@ final class ShareModel: ObservableObject {
     init(_ sharing: Sharing) {
         self.sharing = sharing
         state = sharing.state; worker = sharing.worker
-        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.tick() }
+        Timer.scheduledTimer(withTimeInterval: Surroundings.pause(3), repeats: true) { [weak self] _ in self?.tick() }
     }
 
     /// iCloud Drive, when it's on for this Mac.
@@ -70,7 +70,7 @@ final class ShareModel: ObservableObject {
             let before = R2Keychain.load(place)
             try R2Keychain.save(key, for: place)
             do {
-                let report = try sharing.moveToCloud(place, store: R2Store(place: place, key: key), leaveOut: leaveOut, tidy: tidy)
+                let report = try sharing.moveToCloud(place, store: Surroundings.bucket(place, key), leaveOut: leaveOut, tidy: tidy)
                 return "Done. \(report.logins) logins, \(report.projects) projects, \(report.secrets) secrets and \(report.files) files are in R2, and PassRat read them back to check."
             } catch {
                 if let before { try? R2Keychain.save(before, for: place) } else { R2Keychain.delete(place) }
@@ -91,7 +91,7 @@ final class ShareModel: ObservableObject {
     func replaceKey(_ key: R2Key, done: @escaping (Bool) -> Void) {
         run("That did not work. The old key is still in use.", done) { [sharing] in
             guard let place = sharing.place else { throw StoreProblem.noKey }
-            try sharing.useCloud(R2Store(place: place, key: key))
+            try sharing.useCloud(Surroundings.bucket(place, key))
             try R2Keychain.save(key, for: place)
             return "The new key works."
         }
@@ -123,12 +123,9 @@ final class ShareModel: ObservableObject {
         run("PassRat can't use that address.") { [sharing] in
             guard let host = WorkerAddress.host(address) else { return "That isn't an address." }
             // Without a token, a PassRat Worker answers this with "cut_off".
-            var request = URLRequest(url: URL(string: "https://\(host)/v1/files")!, timeoutInterval: 15), found: Data?
+            var request = URLRequest(url: URL(string: "https://\(host)/v1/files")!, timeoutInterval: 15)
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            let done = DispatchSemaphore(value: 0)
-            URLSession(configuration: .ephemeral).dataTask(with: request) { data, _, _ in found = data; done.signal() }.resume()
-            done.wait()
-            guard let found, String(decoding: found.prefix(200), as: UTF8.self).contains("\"cut_off\"") else { return "There is no PassRat Worker at that address." }
+            guard let found = Surroundings.ask(request), String(decoding: found.prefix(200), as: UTF8.self).contains("\"cut_off\"") else { return "There is no PassRat Worker at that address." }
             try sharing.setWorker(host)
             return ""
         }
@@ -190,21 +187,21 @@ enum R2Keychain {
     }
     static func save(_ key: R2Key, for place: R2Place) throws {
         let data = try JSONEncoder().encode(key)
-        var status = SecItemUpdate(query(place) as CFDictionary, [kSecValueData: data] as CFDictionary)
+        var status = Surroundings.keychain.update(query(place) as CFDictionary, [kSecValueData: data] as CFDictionary)
         if status == errSecItemNotFound {
-            status = SecItemAdd(query(place).merging([kSecValueData: data, kSecAttrLabel: "PassRat R2 key"]) { $1 } as CFDictionary, nil)
+            status = Surroundings.keychain.add(query(place).and([kSecValueData: data, kSecAttrLabel: "PassRat R2 key"]) as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw StoreProblem.keychain }
     }
     static func load(_ place: R2Place) -> R2Key? {
         var found: CFTypeRef?
-        guard SecItemCopyMatching(query(place).merging([kSecReturnData: true]) { $1 } as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
+        guard Surroundings.keychain.find(query(place).and([kSecReturnData: true]) as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
         return try? JSONDecoder().decode(R2Key.self, from: data)
     }
     static func delete(_ place: R2Place) { SecItemDelete(query(place) as CFDictionary) }
     static func open(_ place: R2Place) throws -> SyncStore {
         guard let key = load(place) else { throw StoreProblem.noKey }
-        return R2Store(place: place, key: key)
+        return Surroundings.bucket(place, key)
     }
 }
 
@@ -227,7 +224,7 @@ struct SetupView: View {
             words("PassRat lives behind the key icon in the menu bar. It keeps running when you close this window.").foregroundStyle(.secondary)
         }
         .padding(20).frame(maxWidth: 560, alignment: .leading)
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in canFill = Surroundings.mayFill() }
+        .onReceive(Timer.publish(every: Surroundings.pause(1), on: .main, in: .common).autoconnect()) { _ in canFill = Surroundings.mayFill() }
     }
 
     private var claudeText: String {

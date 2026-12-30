@@ -131,7 +131,7 @@ enum MCP {
     }
 
     /// Asks the running app, and starts it first when needed.
-    static func send(_ request: Request) -> Reply { send(request, tries: 25) { launch() } }
+    static func send(_ request: Request) -> Reply { send(request, tries: 25, open: Surroundings.startApp) }
 
     static func send(_ request: Request, tries: Int, open: () -> Void) -> Reply {
         var request = request
@@ -145,7 +145,7 @@ enum MCP {
         return Reply(ok: false, message: "PassRat is not running. Ask the person to open the PassRat app on this Mac.", code: "noApp")
     }
 
-    static func launch(with program: String = "/usr/bin/open", _ app: String = Bundle.main.bundlePath) {
+    static func launch(with program: String, _ app: String) {
         let open = Process()
         open.executableURL = URL(fileURLWithPath: program)
         open.arguments = ["-g", app]
@@ -155,7 +155,7 @@ enum MCP {
     }
 }
 
-private extension Dictionary {
+extension Dictionary {
     /// These and some more, under other names.
     func and(_ more: Self) -> Self { Self(uniqueKeysWithValues: Array(self) + Array(more)) }
 }

@@ -62,6 +62,7 @@ final class ConnectionTests: AppCase {
     func testPassRatIsStartedWhenItIsNotRunning() throws {
         var opened = 0
         XCTAssertEqual(MCP.send(Request(action: "list"), tries: 1) { opened += 1 }.code, "noApp"); XCTAssertEqual(opened, 1)
+        XCTAssertEqual(MCP.send(Request(action: "list")).code, "noApp"); XCTAssertEqual(did, ["start"])
         let reply = MCP.send(Request(action: "list"), tries: 5) { XCTAssertTrue(Socket.serve { [service] request, _ in service!.handle(request) }) }
         XCTAssertEqual(reply.logins?.count, 2); XCTAssertEqual(MCP.send(Request(action: "list")).ok, true, "it runs already")
         let script = dir.appendingPathComponent("open"), said = dir.appendingPathComponent("said")
@@ -147,7 +148,7 @@ final class ConnectionTests: AppCase {
     func testOnlyRealBrowsersStartTheHelper() {
         // This test wasn't started by Chrome, and no process has these numbers.
         var apple: SecRequirement?, other: SecRequirement?; SecRequirementCreateWithString("anchor apple generic" as CFString, [], &apple); SecRequirementCreateWithString("identifier \"made.up\"" as CFString, [], &other)
-        XCTAssertTrue(Browser.fits(1, apple!), "macOS itself"); XCTAssertFalse(Browser.fits(1, other!)); XCTAssertFalse(Browser.fits(-1, apple!))
+        XCTAssertTrue(Browser.fits(1, apple!), "macOS itself"); XCTAssertFalse(Browser.fits(1, other!)); XCTAssertFalse(Browser.fits(-1, apple!)); XCTAssertFalse(Browser.fits(1, nil))
         for browser in Browser.allCases { XCTAssertFalse(browser.started(getpid())); XCTAssertFalse(browser.started(-1)) }
         XCTAssertEqual(Browser.allCases.map(\.title), ["Claude", "Google Chrome"]); XCTAssertEqual(Browser.claude.filler.shellOrigins, ["https://claude.ai"]); XCTAssertEqual(Browser.chrome.filler.shellOrigins, [])
     }

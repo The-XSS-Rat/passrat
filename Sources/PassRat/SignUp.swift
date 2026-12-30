@@ -286,7 +286,7 @@ struct RegistrationView: View {
         .onAppear { if service.registration.isOpen { open() } }
         .onDisappear { info = nil }
         .onReceive(NotificationCenter.default.publisher(for: RegistrationLock.closed)) { _ in info = nil; note = "" }
-        .onReceive(Timer.publish(every: 20, on: .main, in: .common).autoconnect()) { _ in if info != nil, !service.registration.isOpen { service.registration.close() } }
+        .onReceive(Timer.publish(every: Surroundings.pause(20), on: .main, in: .common).autoconnect()) { _ in if info != nil, !service.registration.isOpen { service.registration.close() } }
     }
 
     private func open() {
@@ -301,7 +301,7 @@ struct RegistrationView: View {
     }
 
     private func save() {
-        guard let info else { return }
-        do { try service.vault.saveRegistration(info); self.info = info.tidy; saved = info.tidy; note = "Saved." } catch { note = error.localizedDescription }
+        let next = (info ?? saved).tidy
+        do { try service.vault.saveRegistration(next); info = next; saved = next; note = "Saved." } catch { note = error.localizedDescription }
     }
 }

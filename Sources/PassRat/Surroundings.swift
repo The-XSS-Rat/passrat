@@ -39,10 +39,26 @@ enum Surroundings {
     static var isChrome: (pid_t) -> Bool = { Browser.chrome.started($0) }
     static var wake: (pid_t) -> Void = { Filler.wake(pid: $0) }
     static var settings = UserDefaults.standard
+    /// The login Keychain.
+    static var keychain = Keychain()
+    struct Keychain { var update = SecItemUpdate, add = SecItemAdd, find = SecItemCopyMatching }
+    static var bucket: (R2Place, R2Key) -> SyncStore = { R2Store(place: $0, key: $1) }
+    /// What a server says, or nothing when it can't be reached.
+    static var ask: (URLRequest) -> Data? = { request in
+        var found: Data?
+        let done = DispatchSemaphore(value: 0)
+        URLSession(configuration: .ephemeral).dataTask(with: request) { data, _, _ in found = data; done.signal() }.resume()
+        done.wait()
+        return found
+    }
+    /// How long to wait for something that takes this many seconds.
+    static var pause: (TimeInterval) -> TimeInterval = { $0 }
 
     // MARK: The app itself
 
     static var appear: (NSWindow, _ inFront: Bool) -> Void = { window, inFront in if inFront { window.makeKeyAndOrderFront(nil) } else { window.orderFront(nil) } }
+    /// The box someone is typing in.
+    static var editor: () -> NSTextView? = { NSApp.keyWindow?.firstResponder as? NSTextView }
     /// Above everything, also when another app is in use.
     static var float: (NSWindow) -> Void = { $0.orderFrontRegardless() }
     static var activate: () -> Void = { NSApp.activate(ignoringOtherApps: true) }
@@ -52,6 +68,8 @@ enum Surroundings {
     static var exit: (Int32) -> Void = { Darwin.exit($0) }
     static var ping: () -> Void = { NSSound(named: "Ping")?.play() }
     static var statusItem: () -> NSStatusItem = { NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength) }
+    /// Starts PassRat in the background, for Claude or Chrome when it isn't running.
+    static var startApp: () -> Void = { MCP.launch(with: "/usr/bin/open", Bundle.main.bundlePath) }
     static var trash: (URL) -> Void = { try? FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
     /// Other running copies of PassRat, by their app's place.
     static var copies: () -> [Copy] = { NSRunningApplication.runningApplications(withBundleIdentifier: Installer.bundleID).filter { $0 != .current }.map { app in Copy(place: app.bundleURL, quit: { app.terminate() }, isGone: { app.isTerminated }) } }
