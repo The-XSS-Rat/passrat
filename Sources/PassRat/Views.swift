@@ -75,7 +75,7 @@ struct EntryView: View {
                 Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(origin == nil || !Self.ready(password, again: again, fromClaude: fromClaude))
             }
         }
-        .padding(20).frame(width: 440)
+        .padding(20).roomy()
     }
 
     /// Puts each half in its own box, once the person moves on.
@@ -167,7 +167,7 @@ struct BackupView: View {
                     .disabled(busy || passphrase.count < 14 || (!restoring && passphrase != again))
             }
         }
-        .padding(20).frame(width: 440)
+        .padding(20).roomy()
     }
 
     private var size: Int { vault.projects.flatMap { vault.files(project: $0.id) }.reduce(0) { $0 + $1.size } }

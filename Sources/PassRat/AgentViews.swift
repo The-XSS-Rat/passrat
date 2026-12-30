@@ -195,7 +195,7 @@ private struct AddAgentView: View {
                 words("The token only says which agent is asking. Other programs you run on this Mac could read it from that app's settings, so you still approve each command.").font(.caption).foregroundStyle(.secondary)
                 HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
             }
-        }.padding(20).frame(width: 520)
+        }.padding(20).roomy()
     }
 
     private func code(_ text: String) -> some View {
@@ -233,7 +233,7 @@ struct RunView: View {
                 Button("Allow for 1 Hour…") { answer(.hour) }.help("Only this exact command, in this folder. A script file it starts could change in the meantime.")
                 Button("Allow Once…") { answer(.once) }
             }
-        }.padding(20).frame(width: 560)
+        }.padding(20).roomy()
     }
 
     private func line(_ title: String, _ text: String) -> some View { GridRow { Text(title).foregroundStyle(.secondary); words(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } }

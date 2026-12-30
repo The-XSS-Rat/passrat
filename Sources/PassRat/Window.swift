@@ -152,6 +152,22 @@ struct MainView: View {
     }
 }
 
+extension View {
+    /// Wide enough for a password or key of 64 characters on one line, and wider when the person drags the edge.
+    /// The ideal width keeps long text from opening a window as wide as that text on one line.
+    func roomy() -> some View { frame(minWidth: 720, idealWidth: 720, maxWidth: .infinity) }
+}
+
+/// Where the main window starts: roomy, but never larger than the display.
+func startSize(in area: NSSize) -> NSSize { NSSize(width: min(1100, area.width), height: min(720, area.height)) }
+
+/// A window around `view`. Without `size` it is as large as the view asks for.
+func makeWindow(_ view: some View, size: NSSize? = nil) -> NSWindow {
+    let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+    if let size { window.setContentSize(size) }
+    return window
+}
+
 /// Text that wraps. Without a smallest width, a window asks how high it is at almost no width, and a page with it gets far too high.
 func words(_ text: String) -> some View { Text(text).fixedSize(horizontal: false, vertical: true).frame(minWidth: 240, alignment: .leading) }
 
@@ -298,7 +314,7 @@ struct ProjectForm: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(name.isEmpty)
             }
-        }.padding(20).frame(width: 400)
+        }.padding(20).roomy()
     }
 
     private func save() {
@@ -440,7 +456,7 @@ struct SecretView: View {
                 Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(name.isEmpty || value.isEmpty)
             }
         }
-        .padding(20).frame(width: 440)
+        .padding(20).roomy()
         .onChange(of: project) { if vault.project(id: project)?.environments.contains(environment) != true { environment = vault.project(id: project)?.environments.first ?? "" } }
     }
 
@@ -463,7 +479,7 @@ struct RevealView: View {
             ScrollView { Text(value).font(.body.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 200)
             HStack { Text("Closes after 30 seconds.").foregroundStyle(.secondary); Spacer(); Button("Close", action: close).keyboardShortcut(.defaultAction) }
         }
-        .padding(20).frame(width: 440)
+        .padding(20).roomy()
         .task { try? await Task.sleep(for: .seconds(30)); if !Task.isCancelled { close() } }
     }
 }

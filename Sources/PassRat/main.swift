@@ -282,10 +282,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Returns false when a window of this kind is already open.
     @discardableResult
-    private func show<V: View>(_ name: String, _ title: String, secret: Bool, inFront: Bool = true, _ view: V) -> Bool {
+    private func show<V: View>(_ name: String, _ title: String, secret: Bool, inFront: Bool = true, size: NSSize? = nil, _ view: V) -> Bool {
         if inFront { NSApp.activate(ignoringOtherApps: true) }
         if let window = windows[name] { window.deminiaturize(nil); window.makeKeyAndOrderFront(nil); return false }
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        let window = makeWindow(view, size: size)
         window.title = title
         window.identifier = NSUserInterfaceItemIdentifier(name)
         window.isReleasedWhenClosed = false
@@ -340,7 +340,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.reload()
         // In the Dock only while this window is open.
         NSApp.setActivationPolicy(.regular)
-        show("main", "PassRat", secret: false, inFront: inFront,
+        show("main", "PassRat", secret: false, inFront: inFront, size: NSScreen.main.map { startSize(in: NSWindow.contentRect(forFrameRect: $0.visibleFrame, styleMask: .titled).size) },
              MainView(model: model, share: sharing, join: join, setup: setup, allowFilling: { [weak self] in self?.allowFilling() }))
         windows["main"]?.sharingType = model.section == .registration ? .none : .readOnly
     }

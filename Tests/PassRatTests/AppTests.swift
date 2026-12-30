@@ -213,6 +213,25 @@ final class AppTests: XCTestCase {
         service.unlock.ask = { _, _ in true }; try service.vault.saveRegistration(info)
         try draw("Register", SignUpView(service: service, ask: SignUpAsk(kind: .register, page: "https://new.example", username: "rat@example.com", fields: asked, password: true), edit: {}, answer: { _ in }, info: info))
         try draw("RegistrationPage", RegistrationView(service: service, info: info), NSSize(width: 700, height: 600))
+        // A key of 64 characters fits without making the window wider. Each of these windows can still be made wider.
+        let key = String(repeating: "0123456789abcdef", count: 4)
+        for (name, window) in [("Reveal", makeWindow(RevealView(title: "API_KEY from Backend, dev", value: key, close: {}))),
+                               ("Entry", makeWindow(EntryView(vault: service.vault, fromClaude: false, close: {}, site: "https://new.example", username: "rat", password: key, shown: true)))] {
+            window.isReleasedWhenClosed = false
+            for _ in 0..<4 { window.layoutIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            XCTAssertEqual(window.contentLayoutRect.width, 720, accuracy: 1, name)
+            window.setContentSize(NSSize(width: 1000, height: window.contentLayoutRect.height)); window.layoutIfNeeded()
+            XCTAssertEqual(window.contentLayoutRect.width, 1000, accuracy: 1, "\(name) can't be made wider")
+            window.close()
+        }
+        let main = makeWindow(MainView(model: model, share: share, join: join, setup: setup, allowFilling: {}), size: startSize(in: NSSize(width: 2000, height: 1200)))
+        main.isReleasedWhenClosed = false
+        for _ in 0..<4 { main.layoutIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertEqual(main.contentView?.frame.size, NSSize(width: 1100, height: 720)); main.close()
+        XCTAssertEqual(startSize(in: NSSize(width: 1024, height: 640)), NSSize(width: 1024, height: 640))
+        try draw("RevealLong", RevealView(title: "API_KEY from Backend, dev", value: key, close: {}))
+        try draw("RevealLonger", RevealView(title: "API_KEY from Backend, dev", value: String(repeating: key, count: 5), close: {}))
+        try draw("EntryLong", EntryView(vault: service.vault, fromClaude: false, close: {}, site: "https://new.example", username: "rat", password: key, shown: true))
         try draw("Reveal", RevealView(title: "API_KEY from Backend, dev", value: "made-up-value", close: {}))
         try draw("MoveToR2", MoveToCloudView(model: share, app: model, close: {}))
         try draw("MoveOut", MoveFromCloudView(model: share, people: true, close: {}))
@@ -300,6 +319,8 @@ final class AppTests: XCTestCase {
         let picture = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
         content.cacheDisplay(in: content.bounds, to: picture)
         XCTAssertGreaterThan(content.bounds.height, 80, name)
+        // Long text wraps instead of making the window as wide as the text.
+        if size == nil { XCTAssertLessThanOrEqual(content.bounds.width, 720, name) }
         // A page that is taller than its window moves out of view and looks empty.
         if let size { XCTAssertEqual(content.bounds.height, size.height, accuracy: 60, name) }
         func check(_ view: NSView) {

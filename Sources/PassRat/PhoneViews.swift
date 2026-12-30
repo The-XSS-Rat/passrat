@@ -200,7 +200,7 @@ struct AddPhoneView: View {
                 }
             }
         }
-        .padding(20).frame(width: 440).disabled(model.busy)
+        .padding(20).roomy().disabled(model.busy)
         .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in model.look() }
     }
 }
