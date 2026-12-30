@@ -140,7 +140,7 @@ struct SignUpView: View {
                 Button(button, action: go).keyboardShortcut(.defaultAction).disabled(!isReady)
             }
         }
-        .padding(20).frame(width: 460)
+        .padding(20).roomy()
         .onAppear { username = ask.username; if ask.kind == .assign { chosen = logins.first { $0.site == ask.page && (ask.username.isEmpty || $0.username == ask.username) }?.id } else if ask.kind == .register, info != nil || service.registration.isOpen { open() } }
         .onReceive(NotificationCenter.default.publisher(for: RegistrationLock.closed)) { _ in info = nil }
     }

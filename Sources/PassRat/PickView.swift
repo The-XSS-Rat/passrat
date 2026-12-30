@@ -59,7 +59,7 @@ struct PickView: View {
                 Button(picks.count > 1 ? "Add \(picks.count)…" : "Add…", action: add).keyboardShortcut(.defaultAction).disabled(picks.isEmpty || trouble != nil || busy)
             }
         }
-        .padding(20).frame(width: 520)
+        .padding(20).roomy()
     }
 
     private func pick(_ login: Login, _ on: Bool) {

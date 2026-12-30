@@ -72,7 +72,7 @@ struct ImportAskView: View {
                 Button("Don't Import", action: close).keyboardShortcut(.cancelAction)
                 Button(chosen.count == 1 ? "Import…" : "Import \(chosen.count)…", action: save).disabled(chosen.isEmpty || busy)
             }
-        }.padding(20).frame(width: 540)
+        }.padding(20).roomy()
     }
 
     private func save() {
