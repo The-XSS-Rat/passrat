@@ -215,7 +215,9 @@ extension Vault {
     }
 
     private func openCode(_ item: SealedCode, _ mac: String, _ context: LAContext) throws -> CodeKey {
-        guard let key = try? JSONDecoder().decode(CodeKey.self, from: Data(try open(item, mac, context).utf8)), key.isValid else { throw PassRatError.badCode }
+        // Outside the `try?`, so a missing approval stays one and PassRat asks again.
+        let text = try open(item, mac, context)
+        guard let key = try? JSONDecoder().decode(CodeKey.self, from: Data(text.utf8)), key.isValid else { throw PassRatError.badCode }
         return key
     }
 

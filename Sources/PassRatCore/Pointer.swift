@@ -85,7 +85,10 @@ public struct Pointer: Codable, Equatable {
             guard name.trimmingCharacters(in: CharacterSet(charactersIn: "\"'`*")) == key else { continue }
             var rest = line[line.index(after: cut)...].trimmingCharacters(in: .whitespaces)
             if rest.hasSuffix(",") || rest.hasSuffix(";") { rest.removeLast() }
-            if case .secrets(let read)? = try? Importer.read(Data("X=\(rest)".utf8), csv: false), let value = read.items.first?.value { found.insert(value) } else if rest.isEmpty || "\"'|>".contains(rest.first!) { throw Problem.notOneValue } else { found.insert(rest) }
+            guard case .secrets(let read)? = try? Importer.read(Data("X=\(rest)".utf8), csv: false), let value = read.items.first?.value,
+                  // In YAML these say that the value is on the lines below.
+                  value.range(of: "^[|>][-+0-9]*$", options: .regularExpression) == nil else { throw Problem.notOneValue }
+            found.insert(value)
         }
         guard let value = found.first else { throw Problem.noKey }
         guard found.count == 1 else { throw Problem.twice }

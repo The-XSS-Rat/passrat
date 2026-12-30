@@ -8,6 +8,8 @@ public struct Installer {
     let app: URL
     let home: URL
     let owner: uid_t
+    /// Folders with programs for everyone on this Mac. Tests leave them out.
+    var programs = ["/opt/homebrew/bin", "/usr/local/bin"]
     public init(app: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser, owner: uid_t = getuid()) {
         self.app = app.standardizedFileURL; self.home = home; self.owner = owner
     }
@@ -40,8 +42,8 @@ public struct Installer {
 
     private func hasOtherOwner(_ url: URL) -> Bool {
         if belongsToOther(url) { return true }
-        guard let inside = fm.enumerator(at: url, includingPropertiesForKeys: nil, options: [], errorHandler: { _, _ in true }) else { return false }
-        return inside.contains { ($0 as? URL).map(belongsToOther) ?? false }
+        let inside = fm.enumerator(at: url, includingPropertiesForKeys: nil, options: [], errorHandler: { _, _ in true })
+        return inside?.contains { ($0 as? URL).map(belongsToOther) ?? false } == true
     }
 
     /// Gives those files back to this user. The app runs it after the person types their Mac password.
@@ -83,8 +85,8 @@ public struct Installer {
 
     /// Claude Code's own command line program, wherever it was installed.
     public func findClaude() -> URL? {
-        var places = [home.appendingPathComponent(".local/bin/claude"), home.appendingPathComponent(".claude/local/claude"),
-                      URL(fileURLWithPath: "/opt/homebrew/bin/claude"), URL(fileURLWithPath: "/usr/local/bin/claude")]
+        var places = [home.appendingPathComponent(".local/bin/claude"), home.appendingPathComponent(".claude/local/claude")]
+            + programs.map { URL(fileURLWithPath: $0 + "/claude") }
         // The copy inside Claude's desktop app, newest first.
         let bundled = home.appendingPathComponent("Library/Application Support/Claude/claude-code")
         for version in ((try? fm.contentsOfDirectory(atPath: bundled.path)) ?? []).sorted(by: { $0.compare($1, options: .numeric) == .orderedDescending }) {
@@ -98,7 +100,10 @@ public struct Installer {
 
     /// Uses Claude's own command, so its settings file is only ever changed by Claude.
     @discardableResult
-    public func connectClaude() -> Bool {
+    public func connectClaude() -> Bool { connectClaude(patience: 30) }
+
+    /// `patience` is how many seconds each command may take.
+    func connectClaude(patience: TimeInterval) -> Bool {
         if isClaudeConnected { return true }
         guard let claude = findClaude() else { return false }
         for arguments in [["mcp", "remove", "passrat", "-s", "user"], ["mcp", "add", "passrat", "-s", "user", "--", program, "mcp"]] {
@@ -110,7 +115,7 @@ public struct Installer {
             process.standardInput = FileHandle.nullDevice; process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
             guard (try? process.run()) != nil else { return false }
             let limit = DispatchWorkItem { process.terminate() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: limit)
+            DispatchQueue.global().asyncAfter(deadline: .now() + patience, execute: limit)
             process.waitUntilExit()
             limit.cancel()
         }

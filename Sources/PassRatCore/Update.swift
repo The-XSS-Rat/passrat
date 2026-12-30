@@ -95,9 +95,10 @@ public struct Update {
     public static func discard(_ new: URL) { try? FileManager.default.removeItem(at: new.deletingLastPathComponent()) }
 
     /// What macOS uses to recognise the running app.
-    public static func ownRequirement() -> SecRequirement? {
+    public static func ownRequirement() -> SecRequirement? { ownRequirement([]) }
+    static func ownRequirement(_ flags: SecCSFlags) -> SecRequirement? {
         var me: SecCode?, file: SecStaticCode?, requirement: SecRequirement?
-        guard SecCodeCopySelf([], &me) == errSecSuccess, let me, SecCodeCopyStaticCode(me, [], &file) == errSecSuccess, let file,
+        guard SecCodeCopySelf(flags, &me) == errSecSuccess, let me, SecCodeCopyStaticCode(me, [], &file) == errSecSuccess, let file,
               SecCodeCopyDesignatedRequirement(file, [], &requirement) == errSecSuccess else { return nil }
         return requirement
     }

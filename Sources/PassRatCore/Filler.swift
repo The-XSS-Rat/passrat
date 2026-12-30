@@ -10,7 +10,17 @@ public enum FillOutcome: Equatable {
 public struct Filler {
     /// Origins of the browser app's own interface, which may wrap a page without being a website around it.
     let shellOrigins: Set<String>
-    public init(shellOrigins: Set<String> = []) { self.shellOrigins = shellOrigins }
+    let screen: Screen
+    public init(shellOrigins: Set<String> = []) { self.init(shellOrigins: shellOrigins, screen: .real) }
+    init(shellOrigins: Set<String>, screen: Screen) { self.shellOrigins = shellOrigins; self.screen = screen }
+
+    /// The Mac's accessibility interface. Tests put a made-up page in its place.
+    struct Screen {
+        var value: (AXUIElement, String) -> CFTypeRef?
+        var set: (AXUIElement, String, CFTypeRef) -> Bool
+        var pause: (useconds_t) -> Void
+        static let real = Screen(value: Filler.value, set: Filler.set, pause: { usleep($0) })
+    }
 
     /// The self-test runs inside the browser it reads, where these calls belong on the main thread.
     static var callOnMainThread = false
@@ -45,21 +55,21 @@ public struct Filler {
     }
 
     private func put(_ password: String, in field: AXUIElement) -> Bool {
-        guard Self.set(field, kAXValueAttribute, password as CFString) else { return false }
+        guard screen.set(field, kAXValueAttribute, password as CFString) else { return false }
         // The browser reports dots for a password box, so this checks length only.
         for _ in 0..<20 {
-            if (Self.value(field, kAXValueAttribute) as? String)?.utf16.count == password.utf16.count { return true }
-            usleep(50_000)
+            if (screen.value(field, kAXValueAttribute) as? String)?.utf16.count == password.utf16.count { return true }
+            screen.pause(50_000)
         }
         return false
     }
 
     /// Chromium builds its accessibility tree only when asked, and takes a few seconds the first time.
-    public static func wake(pid: pid_t) { wake(AXUIElementCreateApplication(pid)) }
+    public static func wake(pid: pid_t) { Filler().wake(AXUIElementCreateApplication(pid)) }
 
-    private static func wake(_ app: AXUIElement) {
-        if value(app, "AXManualAccessibility") as? Bool == true { return }
-        if !set(app, "AXManualAccessibility", kCFBooleanTrue) { _ = set(app, "AXEnhancedUserInterface", kCFBooleanTrue) }
+    private func wake(_ app: AXUIElement) {
+        if screen.value(app, "AXManualAccessibility") as? Bool == true { return }
+        if !screen.set(app, "AXManualAccessibility", kCFBooleanTrue) { _ = screen.set(app, "AXEnhancedUserInterface", kCFBooleanTrue) }
     }
 
     private func verdict(_ found: Found, atMost most: Int = 1) -> FillOutcome {
@@ -72,15 +82,15 @@ public struct Filler {
     private func search(_ pid: pid_t, _ site: String, _ mark: String? = nil) -> Found {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 2)
-        Self.wake(app)
+        wake(app)
         var last = Found()
         for _ in 0..<16 {
             last = Found()
             var budget = 60_000
-            let windows = Self.value(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+            let windows = screen.value(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
             for window in windows { walk(window, site, mark, chain: [], &budget, &last) }
             if !last.fields.isEmpty || last.embedded > 0 { break }
-            usleep(400_000)
+            screen.pause(400_000)
         }
         return last
     }
@@ -90,26 +100,26 @@ public struct Filler {
         budget -= 1
         guard budget > 0, chain.count < 12 else { return }
         var chain = chain
-        let role = Self.value(element, kAXRoleAttribute) as? String
+        let role = screen.value(element, kAXRoleAttribute) as? String
         if role == "AXWebArea" {
-            let url = Self.value(element, kAXURLAttribute)
+            let url = screen.value(element, kAXURLAttribute)
             let text = (url as? URL)?.absoluteString ?? (url as? String) ?? ""
             let origin = Origin.ofPage(text) ?? "unknown"
             chain.append(origin)
             if origin == site { found.pages += 1 }
         } else if role == kAXTextFieldRole, chain.last == site,
-                  Self.value(element, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole,
-                  Self.isUsable(element), mark.map({ (Self.value(element, "AXDOMClassList") as? [String])?.contains($0) == true }) ?? true {
+                  screen.value(element, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole,
+                  isUsable(element), mark.map({ (screen.value(element, "AXDOMClassList") as? [String])?.contains($0) == true }) ?? true {
             if chain.allSatisfy({ $0 == site || shellOrigins.contains($0) }) { found.fields.append(element) } else { found.embedded += 1 }
         }
-        for child in Self.value(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+        for child in screen.value(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
             walk(child, site, mark, chain: chain, &budget, &found)
         }
     }
 
-    private static func isUsable(_ element: AXUIElement) -> Bool {
-        if value(element, kAXEnabledAttribute) as? Bool == false { return false }
-        guard let raw = value(element, kAXSizeAttribute), CFGetTypeID(raw) == AXValueGetTypeID() else { return false }
+    private func isUsable(_ element: AXUIElement) -> Bool {
+        if screen.value(element, kAXEnabledAttribute) as? Bool == false { return false }
+        guard let raw = screen.value(element, kAXSizeAttribute), CFGetTypeID(raw) == AXValueGetTypeID() else { return false }
         var size = CGSize.zero
         AXValueGetValue(raw as! AXValue, .cgSize, &size)
         return size.width > 8 && size.height > 8

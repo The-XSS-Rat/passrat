@@ -6,10 +6,15 @@ import Foundation
 enum Sodium {
     static func seal(_ message: Data, for publicKey: Data, using sender: Curve25519.KeyAgreement.PrivateKey = .init()) throws -> Data {
         let mine = sender.publicKey.rawRepresentation
-        let shared = try sender.sharedSecretFromKeyAgreement(with: .init(rawRepresentation: publicKey)).withUnsafeBytes { [UInt8]($0) }
-        guard shared.contains(where: { $0 != 0 }) else { throw CryptoKitError.invalidParameter }
+        let shared = try notEmpty(sender.sharedSecretFromKeyAgreement(with: .init(rawRepresentation: publicKey)).withUnsafeBytes { [UInt8]($0) })
         let key = hsalsa(shared, [UInt8](repeating: 0, count: 16)), nonce = blake2b([UInt8](mine + publicKey), length: 24)
         return mine + Data(box([UInt8](message), nonce, key))
+    }
+
+    /// Some public keys give only zeros, which anyone can guess. CryptoKit refuses those itself, as far as we know.
+    static func notEmpty(_ shared: [UInt8]) throws -> [UInt8] {
+        guard shared.contains(where: { $0 != 0 }) else { throw CryptoKitError.invalidParameter }
+        return shared
     }
 
     /// `crypto_secretbox`: the tag, then the message.

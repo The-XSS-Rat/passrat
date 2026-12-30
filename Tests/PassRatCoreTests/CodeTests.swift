@@ -51,6 +51,8 @@ final class CodeTests: XCTestCase {
         for bad in ["", "https://example.com", "otpauth://totp/x", "otpauth://totp/x?secret=", "otpauth://totp/x?secret=01890", "otpauth://totp/?secret=GEZDGNBV", "otpauth://totp/x?secret=GEZDGNBV&digits=5",
                     "otpauth://totp/x?secret=GEZDGNBV&digits=x", "otpauth://totp/x?secret=GEZDGNBV&period=0", "otpauth://totp/x?secret=GEZDGNBV&algorithm=MD5", "otpauth://steam/x?secret=GEZDGNBV",
                     "PR1-ABCDE-FGHJK-MNPQR-STVWX-YZ234-56789@passrat.example.workers.dev"] { XCTAssertNil(CodeScan(bad), bad) }
+        XCTAssertNil(CodeScan("otpauth://totp/x?secret=GEZDGNBV&issuer=" + String(repeating: "a", count: 17_000)))
+        XCTAssertEqual(CodeScan("otpauth://totp/x?secret=GEZDGNBV&issuer=First&issuer=Second")?.keys.first?.issuer, "First")
         XCTAssertEqual(CodeKey(name: "Bank", typed: " gezd gnbv ")?.issuer, "Bank"); XCTAssertNil(CodeKey(name: "Bank", typed: "not a key!")); XCTAssertNil(CodeKey(name: " ", typed: "GEZDGNBV"))
         XCTAssertEqual(made("Shop\u{202E}\n", "rat").issuer, "Shop")
     }
@@ -64,7 +66,10 @@ final class CodeTests: XCTestCase {
         XCTAssertEqual(CodeScan(link(all + field(5, UInt64(bitPattern: -5))))?.batch, UInt64(bitPattern: -5))
         // Damaged ones are refused, cut off at any place, and never crash.
         for length in 0..<all.count { _ = CodeScan(link(all.prefix(length))) }
-        for bad in [Data(), Data([0x0A]), Data([0x0A, 0xFF]), number(1 << 3 | 2) + number(.max), Data(repeating: 0xFF, count: 30), Data([0x0D, 1, 2, 3, 4]), all + field(3, 2) + field(4, 2), all + field(3, .max), all.dropLast(3)] { XCTAssertNil(CodeScan(link(bad))) }
+        for bad in [Data(), Data([0x0A]), Data([0x0A, 0xFF]), number(1 << 3 | 2) + number(.max), Data(repeating: 0xFF, count: 30), Data([0x0D, 1, 2, 3, 4]), all + field(3, 2) + field(4, 2), all + field(3, .max), all.dropLast(3), field(1, Data([0x08])), field(1, Data([0x0A, 9]))] { XCTAssertNil(CodeScan(link(bad))) }
+        // Fields from a later version are left alone, and an account that can't be kept has a name to show.
+        XCTAssertEqual(CodeScan(link(field(1, field(1, Data("made-up".utf8)) + field(2, Data("rat".utf8)) + field(9, 1))))?.keys.first?.account, "rat")
+        XCTAssertEqual(CodeScan(link(field(1, field(6, 1))))?.skipped, ["An account without a name"])
         XCTAssertNil(CodeScan("otpauth-migration://offline")); XCTAssertNil(CodeScan("otpauth-migration://offline?data=%%%"))
     }
 
@@ -85,6 +90,33 @@ final class CodeTests: XCTestCase {
         let changed = try open("Pro", key); XCTAssertThrowsError(try changed.code(id: XCTUnwrap(changed.codes.first).id, context: ok))
         try again.deleteCode(id: shop.id); XCTAssertThrowsError(try again.code(id: shop.id, context: ok))
         for code in again.codes { try again.deleteCode(id: code.id) }; XCTAssertNil(again.contents.codes)
+    }
+
+    func testDamagedOnesAndMissingApproval() throws {
+        final class Refusing: VaultKey {
+            let key = SoftKey(); var refuses = false
+            struct Cancelled: Error {}
+            var publicKey: P256.KeyAgreement.PublicKey { key.publicKey }
+            func open(encapsulatedKey: Data, ciphertext: Data, binding: Data, context: LAContext) throws -> Data {
+                if refuses { throw Cancelled() }
+                return try key.open(encapsulatedKey: encapsulatedKey, ciphertext: ciphertext, binding: binding, context: context)
+            }
+        }
+        let dir = root.appendingPathComponent("Pro"), key = Refusing()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let vault = try Vault(directory: dir, key: key, name: "Pro"); _ = try vault.addCodes([made("Shop", "rat")], context: ok)
+        // An approval that ended has to come through as that, or the app doesn't ask again.
+        key.refuses = true; XCTAssertThrowsError(try vault.code(id: vault.codes[0].id, context: ok)) { XCTAssertTrue($0 is Refusing.Cancelled) }
+        key.refuses = false; XCTAssertEqual(try vault.code(id: vault.codes[0].id, context: ok).now.count, 6)
+        // A name that can't be shown, such as from a changed backup, isn't saved.
+        let odd = String(decoding: try JSONEncoder().encode(made("Shop", "rat", "other-NOTREAL")), as: UTF8.self).replacingOccurrences(of: "\"rat\"", with: "\"r\\u202Eat\"")
+        XCTAssertEqual(try vault.addCodes([JSONDecoder().decode(CodeKey.self, from: Data(odd.utf8))], context: ok), 0)
+        let item = SealedCode(id: "made-up", issuer: "Bank", account: "", savedOn: "Pro", savedAt: Date(), seals: [:]); XCTAssertEqual(item.scopes, [])
+        try vault.change { next in try vault.add([(item, "not a key")], to: &next, \.allCodes) }
+        XCTAssertThrowsError(try vault.code(id: "made-up", context: ok)) { XCTAssertEqual($0 as? PassRatError, .badCode) }
+        // One that waits for another Mac isn't left out of a backup without a word.
+        try vault.deleteCode(id: "made-up"); try vault.change { $0.allCodes[0].seals = [:] }; XCTAssertFalse(vault.codes[0].ready)
+        XCTAssertThrowsError(try Backup.export(vault, passphrase: "a long passphrase", context: ok)) { XCTAssertEqual($0 as? PassRatError, .notReady) }
     }
 
     func testBackup() throws {
