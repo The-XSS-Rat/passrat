@@ -151,7 +151,9 @@ final class AgentViewsTests: AppCase {
         stage.press("Add Agent…"); let form = try stage.sheet(); XCTAssertFalse(form.isEnabled("Add"))
         form.type(String(repeating: "a", count: 61), in: 0); form.press("Add"); XCTAssertTrue(form.has("Give the agent a name of at most 60 characters."))
         form.type("Backend helper", in: 0); form.press("Add"); XCTAssertTrue(form.wait { form.has("Connect Backend helper") })
-        form.press("Copy"); let command = try XCTUnwrap(Surroundings.board.string(forType: .string)); XCTAssertTrue(command.hasPrefix("claude mcp add passrat-backend-helper -e PASSRAT_AGENT="))
+        hurry(); form.press("Copy"); XCTAssertEqual(copied, [.currentHostOnly], "the token never goes to another device"); XCTAssertEqual(waited, [45])
+        XCTAssertTrue(form.wait { Surroundings.board.string(forType: .string) == nil }, "and it doesn't stay on the clipboard"); Surroundings.pause = { $0 }
+        form.press("Copy"); let command = try XCTUnwrap(Surroundings.board.string(forType: .string)); XCTAssertTrue(command.hasPrefix("claude mcp add passrat-backend-helper -e PASSRAT_AGENT=")); XCTAssertNotNil(Surroundings.board.data(forType: .init("org.nspasteboard.ConcealedType")))
         form.press("Copy", at: 1); let json = try XCTUnwrap(Surroundings.board.string(forType: .string)); XCTAssertNoThrow(try JSONSerialization.jsonObject(with: Data(json.utf8)))
         form.close(with: "Done"); XCTAssertTrue(stage.wait { stage.has("Backend helper") }); XCTAssertFalse(stage.has("PASSRAT_AGENT"))
     }

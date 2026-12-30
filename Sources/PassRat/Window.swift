@@ -98,17 +98,8 @@ final class AppModel: ObservableObject {
 
     func copy(_ title: String, _ read: @escaping (LAContext) throws -> String) {
         open("copy \(title)", read) { [weak self] value in
-            let board = Surroundings.board
-            // This Mac only, so it doesn't go to other devices. Clipboard managers that respect the mark skip it.
-            Surroundings.prepare(board, .currentHostOnly)
-            board.setString(value, forType: .string)
-            board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-            let mark = board.changeCount
             self?.note = "Copied for 45 seconds. Until then other programs on this Mac can read it, including commands Claude runs."
-            DispatchQueue.main.asyncAfter(deadline: .now() + Surroundings.pause(45)) {
-                if board.changeCount == mark { board.clearContents() }
-                if self?.note.hasPrefix("Copied") == true { self?.note = "" }
-            }
+            Surroundings.copyForAMoment(value) { if self?.note.hasPrefix("Copied") == true { self?.note = "" } }
         }
     }
 }

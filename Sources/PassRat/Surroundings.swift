@@ -13,6 +13,19 @@ enum Surroundings {
     static var board = NSPasteboard.general
     /// Empties the clipboard for something new, and says where that may go.
     static var prepare: (NSPasteboard, NSPasteboard.ContentsOptions) -> Void = { $0.prepareForNewContents(with: $1) }
+    /// Puts something secret on the clipboard for 45 seconds, unless something else is copied before that. This Mac only, so it
+    /// doesn't go to other devices. Clipboard managers that respect the mark skip it.
+    static func copyForAMoment(_ text: String, _ over: @escaping () -> Void) {
+        let board = board
+        prepare(board, .currentHostOnly)
+        board.setString(text, forType: .string)
+        board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        let mark = board.changeCount
+        DispatchQueue.main.asyncAfter(deadline: .now() + pause(45)) {
+            if board.changeCount == mark { board.clearContents() }
+            over()
+        }
+    }
     /// What was picked, or nothing when the person cancelled.
     static var pick: (NSSavePanel) -> [URL] = { panel in
         guard panel.runModal() == .OK else { return [] }
