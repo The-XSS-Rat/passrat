@@ -257,6 +257,23 @@ final class AppTests: XCTestCase {
         let large = CIImage(cgImage: code).samplingNearest().transformed(by: CGAffineTransform(scaleX: 8, y: 8))
         let read = CIDetector(ofType: CIDetectorTypeQRCode, context: nil)?.features(in: large.composited(over: CIImage.white.cropped(to: large.extent.insetBy(dx: -40, dy: -40)))) as? [CIQRCodeFeature]
         XCTAssertEqual(read?.map(\.messageString), [serial])
+        // An export of two QR codes, made up, read from a picture.
+        func export(_ part: UInt8) -> String {
+            let account = Data([0x0A, 5]) + Data("rat-\(part)".utf8) + Data([0x12, 3]) + Data("rat".utf8) + Data([0x1A, 4]) + Data("Shop".utf8)
+            return "otpauth-migration://offline?data=" + (Data([0x0A, UInt8(account.count)]) + account + Data([0x18, 2, 0x20, part, 0x28, 9])).base64EncodedString().addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        }
+        let picture = try XCTUnwrap(qrCode(export(0))?.cgImage(forProposedRect: nil, context: nil, hints: nil)), big = CIImage(cgImage: picture).samplingNearest().transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        XCTAssertEqual(AddCodesView.read(big.composited(over: CIImage.white.cropped(to: big.extent.insetBy(dx: -40, dy: -40)))), [export(0)])
+        var basket = CodeBasket()
+        XCTAssertFalse(basket.take(serial)); XCTAssertFalse(basket.note.isEmpty)
+        XCTAssertTrue(basket.take(export(0))); XCTAssertTrue(basket.take(export(0))); XCTAssertTrue(basket.isUnfinished); XCTAssertEqual(basket.missing, 1); XCTAssertEqual(basket.keys.count, 1); XCTAssertTrue(basket.note.isEmpty)
+        try draw("Add codes", AddCodesView(vault: service.vault, unlock: service.unlock, close: {}))
+        try draw("Add codes found", AddCodesView(vault: service.vault, unlock: service.unlock, close: {}, basket: basket))
+        basket.take(export(1)); XCTAssertFalse(basket.isUnfinished); XCTAssertEqual(basket.keys.count, 2)
+        _ = try service.vault.addCodes(basket.keys + [XCTUnwrap(CodeKey(name: "Bank", typed: "GEZDGNBV"))], context: LAContext())
+        model.reload(); model.section = .codes; XCTAssertEqual(model.codes.count, 3)
+        try draw("Codes filled", MainView(model: model, share: share, join: join, setup: setup, allowFilling: {}), NSSize(width: 900, height: 600))
+        XCTAssertEqual(CodesView.words(("012345", 1, "678901")), "012345   for 1 more second\n678901   after that")
         try draw("Backup", BackupView(vault: service.vault, restoring: false, close: {}))
         // The same pages with everything set up.
         final class Bucket: SyncStore {

@@ -6,6 +6,7 @@ A password and secrets manager for your own Macs, that Claude can use without se
 - Claude can ask to fill a login. You approve each fill with Touch ID or your Mac password.
 - A password can also be for something without a website, such as Wi-Fi. That one is only copied or shown, never filled.
 - It fills Claude's built-in browser and Google Chrome.
+- It makes the sign-in codes of an authenticator app. You bring the accounts over from Google Authenticator with its QR code.
 - Projects keep API keys and other secrets, apart for each environment. Agents use them in commands you approve.
 - A project's secrets can go to a GitHub repo, and PassRat can look which secrets your repos have that are missing here.
 - Projects also hold files. One-time links send a secret or file to someone once.
@@ -75,6 +76,24 @@ When a site in Chrome offers to make a passkey, PassRat asks if you want to save
 - This works in Google Chrome. Safari, Claude's built-in browser and other apps need macOS itself to offer PassRat, and Apple only allows that with a paid developer account.
 - Passkeys you already have in iCloud Keychain or Chrome can't be moved. Make a new one on the site.
 - Keep another way to sign in, at least until you have used the passkey once.
+
+## Sign-in codes
+
+PassRat can make the six-digit codes of an authenticator app. Google Authenticator has no way for another app to sign in to it, also not with your Google account, so you bring the accounts over once with its own export:
+
+1. In PassRat, choose **Sign-in codes** and click **Add From Authenticator…**, then **Use Camera**. macOS asks once if PassRat may use the camera.
+2. In Google Authenticator on your phone, open the menu, choose **Transfer accounts**, then **Export accounts**, and pick the accounts.
+3. Hold the QR code in front of the Mac's camera. With many accounts there is more than one code: PassRat says how many are left.
+4. Click **Save…** and approve with Touch ID. Then try one code on its site.
+
+**Copy Code…** and **Show Code…** give the code of that moment. You can also choose a picture of a QR code, scan the one a site shows when you turn on two-step sign-in, or type the key.
+
+- It is a copy. Your authenticator app keeps working, and accounts you add there later don't appear here by themselves.
+- If the camera can't read the code, export fewer accounts at a time. A screenshot works too, but anyone who has it can make your codes, so delete it everywhere afterwards.
+- An account never replaces another one, also not with the same name. PassRat can't keep codes that count up instead of changing with the time, and says which ones it left out.
+- The keys are encrypted like your passwords. They sync to your Macs that have the whole vault, once each has this version, and are part of a backup. A device with a serial key doesn't get them, and no tool of Claude's connection can ask for them.
+- With the password and the code in one place, someone who can open PassRat has both. For your most important accounts, such as your email, you can leave the code on your phone only.
+- A code isn't tied to a site like a password in PassRat is. Look at the address before you paste one.
 
 ## Two Macs
 

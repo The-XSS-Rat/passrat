@@ -163,6 +163,7 @@ final class VaultEdgeTests: XCTestCase {
     func testChangesAMacDoesNotTake() throws {
         let vault = try open(), device = newID(), theirs = SoftKey().publicKey, mac = otherMac(), project = try vault.addProject(name: "Shop", environments: ["dev"])
         _ = try vault.makePasskey(PasskeyAsk(site: "example.com", challenge: "AAAA", account: "AAAA"), page: "https://example.com")
+        _ = try vault.addCodes([XCTUnwrap(CodeKey(name: "Bank", typed: "GEZDGNBV"))], context: ok)
         try vault.approve([mac], context: ok)
         try vault.setPerson(id: device, name: "iPhone", publicKey: theirs.x963Representation, syncKey: theirs.x963Representation, shared: [Sharing.logins, project.id], edits: true, context: ok)
         let grant = try XCTUnwrap(vault.people[0].edits), given = Vault.Shared(logins: [], retired: [], secrets: [], edits: Edits(grant: grant, logins: true, projects: [project.id]))
@@ -174,6 +175,7 @@ final class VaultEdgeTests: XCTestCase {
         }
         let all = [device, vault.contents.mac, mac.id], change = newID()
         XCTAssertEqual(try take(Change(id: change, secret: secret(vault.contents.allPasskeys[0].id, for: all), grant: grant)), [.init(id: change, refusal: .damaged)], "that id is of a passkey")
+        XCTAssertEqual(try take(Change(id: change, secret: secret(vault.codes[0].id, for: all), grant: grant)), [.init(id: change, refusal: .damaged)], "that id is of a sign-in code")
         XCTAssertEqual(try take(Change(id: change, secret: secret(newID(), for: [vault.contents.mac, mac.id]), grant: grant)), [.init(id: change, refusal: .damaged)], "the device can't open it itself")
         XCTAssertEqual(try take(Change(id: change, secret: secret(newID(), for: [device, vault.contents.mac]), grant: grant)), [], "one Mac couldn't open it, so it waits")
         XCTAssertTrue(vault.contents.secrets.isEmpty)

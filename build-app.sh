@@ -27,12 +27,19 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>CFBundleVersion</key><string>$BUILD</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
+<key>NSCameraUsageDescription</key><string>PassRat reads the QR code that your authenticator app or a website shows. It keeps no pictures.</string>
 </dict></plist>
 P
 # The same certificate every time keeps the page-filling permission across updates.
 ID=$(security find-identity -v -p codesigning | awk '/Developer ID Application|Apple Development/{print $2; exit}')
 [ -n "$ID" ] || { echo "No signing certificate on this Mac."; exit 1; }
-codesign --force --options runtime --sign "$ID" "$APP"
+# Without this right macOS never lets the app use the camera, which reads QR codes.
+cat > "$WORK/rights.plist" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>com.apple.security.device.camera</key><true/></dict></plist>
+P
+codesign --force --options runtime --entitlements "$WORK/rights.plist" --sign "$ID" "$APP"
 codesign --verify --strict --deep "$APP"
 rm -f dist/PassRat.zip
 ditto -c -k --norsrc --noextattr --noacl --keepParent "$APP" dist/PassRat.zip

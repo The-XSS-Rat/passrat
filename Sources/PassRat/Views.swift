@@ -153,7 +153,7 @@ struct BackupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(restoring ? "Type the passphrase of the backup, then pick the file. What you already have is kept as it is."
-                 : "The backup holds all logins, projects, secrets and files. Pick a passphrase of at least 14 characters. Anyone with the file and the passphrase can read everything in it, and PassRat can't recover a lost passphrase.")
+                 : "The backup holds all logins, sign-in codes, projects, secrets and files. Pick a passphrase of at least 14 characters. Anyone with the file and the passphrase can read everything in it, and PassRat can't recover a lost passphrase.")
                 .fixedSize(horizontal: false, vertical: true)
             SecureField("Passphrase", text: $passphrase)
             if !restoring { SecureField("Passphrase again", text: $again) }

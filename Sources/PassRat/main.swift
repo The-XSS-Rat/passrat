@@ -108,6 +108,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // Personal details stay out of screenshots too.
         watching = model.$section.sink { [weak self] in self?.windows["main"]?.sharingType = $0 == .registration ? .none : .readOnly }
         model.addLogin = { [weak self] in self?.addLogin() }
+        model.addCodes = { [weak self] in
+            guard let self else { return }
+            self.show("codes", "PassRat", secret: true, AddCodesView(vault: self.service.vault, unlock: self.service.unlock, close: self.closer("codes")))
+        }
         model.addSecret = { [weak self] in self?.secretEntry($0, $1, $2, nil) }
         model.sendOnce = { [weak self] source in
             guard let self else { return }
