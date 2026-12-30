@@ -189,7 +189,7 @@ private struct AddAgentView: View {
                 if !problem.isEmpty { words(problem).foregroundStyle(.red) }
                 HStack { Spacer(); Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction); Button("Add", action: add).keyboardShortcut(.defaultAction).disabled(name.isEmpty) }
             } else {
-                words("For Claude Code, run this in the folder of the project. For any other app that uses MCP servers, add the settings below it. This is shown once, and a copy is cleared after 45 seconds.")
+                words("For Claude Code, run this in the folder of the project. For any other app that uses MCP servers, add the settings below it. This is shown once. What you copy with the button is cleared after 45 seconds.")
                 code(command)
                 code(json)
                 words("The token only says which agent is asking. Other programs you run on this Mac could read it from that app's settings, so you still approve each command.").font(.caption).foregroundStyle(.secondary)
