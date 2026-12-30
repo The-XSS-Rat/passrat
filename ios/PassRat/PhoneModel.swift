@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 final class PhoneModel: ObservableObject {
     @Published private(set) var logins: [Login] = []
     @Published private(set) var projects: [Project] = []
+    @Published private(set) var codes: [CodeAccount] = []
     @Published private(set) var state = Member.State.none
     /// What this iPhone may add. Nil when it can't change anything.
     @Published private(set) var edits: Edits?
@@ -67,6 +68,7 @@ final class PhoneModel: ObservableObject {
     private func refresh() {
         logins = vault?.list() ?? []
         projects = vault?.projects ?? []
+        codes = vault?.codes ?? []
         edits = vault?.edits; changes = vault?.waitingChanges ?? []
         if let now = member?.state, now != state { state = now }
     }

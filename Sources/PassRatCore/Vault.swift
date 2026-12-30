@@ -156,6 +156,8 @@ public final class Vault {
         var allLogins: [SealedLogin] { logins + receivedLogins }
         var allSecrets: [SealedSecret] { secrets + receivedSecrets }
         var allFiles: [SealedFile] { files + (received?.files ?? []) }
+        /// `allCodes` are the own ones.
+        var usableCodes: [SealedCode] { allCodes + (received?.codes ?? []) }
 
         mutating func dropRetired() {
             macs.removeAll { retired.contains($0.id) }
@@ -171,7 +173,9 @@ public final class Vault {
             _ = Self.tidy(&keys, people, retired)
             allPasskeys = keys
             allRegistrations = allRegistrations.filter { !gone.contains($0.id) }
-            allCodes = allCodes.filter { !gone.contains($0.id) }
+            var codes = allCodes.filter { !gone.contains($0.id) }
+            _ = Self.tidy(&codes, people, retired)
+            allCodes = codes
             allWanted = allWanted.filter { !gone.contains($0.id) && !gone.contains($0.project) }
             exposed.formUnion(Self.tidy(&logins, people, retired))
             exposed.formUnion(Self.tidy(&secrets, people, retired))
@@ -237,7 +241,7 @@ public final class Vault {
         let keyURL = directory.appendingPathComponent("key.bin")
         if !fm.fileExists(atPath: keyURL.path) {
             let file = try read(directory.appendingPathComponent("vault.json")).file
-            guard file.allLogins.isEmpty && file.allSecrets.isEmpty && file.allFiles.isEmpty && file.allPasskeys.isEmpty && file.allRegistrations.isEmpty && file.allCodes.isEmpty else { throw PassRatError.keyMissing }
+            guard file.allLogins.isEmpty && file.allSecrets.isEmpty && file.allFiles.isEmpty && file.allPasskeys.isEmpty && file.allRegistrations.isEmpty && file.usableCodes.isEmpty else { throw PassRatError.keyMissing }
             try writePrivate(EnclaveKey.create(), to: keyURL)
         }
         return try Vault(directory: directory, key: EnclaveKey(blob: Data(contentsOf: keyURL)))
@@ -339,6 +343,7 @@ public final class Vault {
         var passkeys: [SealedPasskey]?
         var registrations: [SealedRegistration]?
         var wanted: [Wanted]?
+        /// Also in what a person gets, when the owner shares them.
         var codes: [SealedCode]?
     }
 

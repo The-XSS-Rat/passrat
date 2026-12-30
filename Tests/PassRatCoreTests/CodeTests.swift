@@ -111,7 +111,7 @@ final class CodeTests: XCTestCase {
         // A name that can't be shown, such as from a changed backup, isn't saved.
         let odd = String(decoding: try JSONEncoder().encode(made("Shop", "rat", "other-NOTREAL")), as: UTF8.self).replacingOccurrences(of: "\"rat\"", with: "\"r\\u202Eat\"")
         XCTAssertEqual(try vault.addCodes([JSONDecoder().decode(CodeKey.self, from: Data(odd.utf8))], context: ok), 0)
-        let item = SealedCode(id: "made-up", issuer: "Bank", account: "", savedOn: "Pro", savedAt: Date(), seals: [:]); XCTAssertEqual(item.scopes, [])
+        let item = SealedCode(id: "made-up", issuer: "Bank", account: "", savedOn: "Pro", savedAt: Date(), seals: [:]); XCTAssertEqual(item.scopes, [Sharing.codes])
         try vault.change { next in try vault.add([(item, "not a key")], to: &next, \.allCodes) }
         XCTAssertThrowsError(try vault.code(id: "made-up", context: ok)) { XCTAssertEqual($0 as? PassRatError, .badCode) }
         // One that waits for another Mac isn't left out of a backup without a word.
@@ -128,7 +128,7 @@ final class CodeTests: XCTestCase {
         let second = try Backup.restore(data, passphrase: "a long passphrase", into: new); XCTAssertEqual(second.added, 0); XCTAssertEqual(second.skipped, 2)
     }
 
-    func testOwnMacsGetThemAndSerialKeysDont() throws {
+    func testOwnMacsGetThemAndSerialKeysOnlyWhenShared() throws {
         func mac(_ name: String) throws -> (vault: Vault, sharing: Sharing) {
             let vault = try open(name), sharing = Sharing(vault: vault, directory: root.appendingPathComponent(name), syncKey: P256.KeyAgreement.PrivateKey()) { _ in self.bucket }
             _ = try sharing.moveToCloud(place, store: bucket, leaveOut: [], tidy: false)
@@ -146,6 +146,31 @@ final class CodeTests: XCTestCase {
         try pro.vault.setPerson(id: id, name: "iPhone", publicKey: device, syncKey: device, shared: [Sharing.logins], edits: false, context: ok)
         XCTAssertNil(pro.vault.content(for: pro.vault.people[0], from: pro.vault.shared, me: pro.vault.thisMac(syncKey: device)).codes)
         XCTAssertTrue(pro.vault.contents.allCodes.allSatisfy { $0.seals[id] == nil })
+        // Only once the owner picks them, also the ones that are added later, and taken away again.
+        func given() throws -> Vault.Shared { pro.vault.content(for: try XCTUnwrap(pro.vault.people.first), from: pro.vault.shared, me: pro.vault.thisMac(syncKey: device)) }
+        try pro.vault.setPerson(id: id, name: "iPhone", publicKey: device, syncKey: device, shared: [Sharing.codes], edits: false, context: ok)
+        XCTAssertEqual(try given().codes?.map(\.issuer), ["Bank"]); XCTAssertEqual(try given().codes?.first?.seals.keys.sorted(), [id])
+        _ = try pro.vault.addCodes([made("Later", "rat", "later-NOTREAL")], context: ok); XCTAssertEqual(try given().codes?.count, 2); XCTAssertEqual(pro.vault.waiting(for: pro.vault.people[0]), 0)
+        try pro.vault.setPerson(id: id, name: "iPhone", publicKey: device, syncKey: device, shared: [Sharing.logins], edits: false, context: ok)
+        XCTAssertNil(try given().codes); XCTAssertTrue(pro.vault.contents.allCodes.allSatisfy { $0.seals[id] == nil })
+        try pro.vault.deleteCode(id: XCTUnwrap(pro.vault.codes.last).id); settle()
         try air.vault.forgetMacs(); XCTAssertEqual(air.vault.codes.count, 1); XCTAssertEqual(air.vault.contents.allCodes[0].seals.count, 1)
+    }
+
+    func testADeviceMakesTheCodesItGot() throws {
+        let mac = try open("Mac"), key = SoftKey(), phone = try open("iPhone", key), at = Date(timeIntervalSince1970: 1_000_000_000), id = UUID().uuidString.lowercased(), theirs = key.publicKey.x963Representation
+        _ = try mac.addCodes([made("Shop", "rat")], context: ok)
+        try mac.setPerson(id: id, name: "iPhone", publicKey: theirs, syncKey: theirs, shared: [Sharing.codes], edits: true, context: ok)
+        func send() throws { var file = mac.content(for: mac.people[0], from: mac.shared, me: mac.thisMac(syncKey: theirs)); file.at = Date(); XCTAssertTrue(try phone.receive(JSONDecoder().decode(Vault.Shared.self, from: JSONEncoder().encode(file)), as: id)) }
+        try send()
+        let code = try XCTUnwrap(phone.codes.first); XCTAssertTrue(code.received); XCTAssertTrue(code.ready); XCTAssertFalse(mac.codes[0].received)
+        XCTAssertEqual(try phone.code(id: code.id, at: at, context: ok).now, made("Shop", "rat").code(at: at))
+        // They stay the owner's: not deleted here, not sent on, and not in what this device calls its own.
+        XCTAssertThrowsError(try phone.deleteCode(id: code.id)) { XCTAssertEqual($0 as? PassRatError, .fromElsewhere) }
+        XCTAssertNil(phone.shared.codes); XCTAssertEqual(try phone.openCodes(context: ok), [])
+        // Own ones sit next to them, and the ones that are taken back are gone.
+        _ = try phone.addCodes([made("Own", "rat", "own-NOTREAL")], context: ok); XCTAssertEqual(phone.codes.map(\.received), [false, true])
+        try mac.setPerson(id: id, name: "iPhone", publicKey: theirs, syncKey: theirs, shared: [Sharing.logins], edits: true, context: ok); try send()
+        XCTAssertEqual(phone.codes.map(\.title), ["Own"]); XCTAssertNil(phone.contents.received?.codes)
     }
 }

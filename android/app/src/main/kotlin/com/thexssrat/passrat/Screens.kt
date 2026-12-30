@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
@@ -60,6 +61,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.thexssrat.passrat.core.Code
+import com.thexssrat.passrat.core.Digits
 import com.thexssrat.passrat.core.Item
 import com.thexssrat.passrat.core.Login
 import com.thexssrat.passrat.core.Member
@@ -190,16 +193,17 @@ private fun Waiting(model: PhoneModel, number: String?, activity: Activity) {
 
 // What is shared
 
-private enum class Tab(val title: String, @DrawableRes val icon: Int) { Logins("Logins", R.drawable.key), Projects("Projects", R.drawable.folder), Phone("This phone", R.drawable.phone) }
+private enum class Tab(val title: String, @DrawableRes val icon: Int) { Logins("Logins", R.drawable.key), Codes("Codes", R.drawable.clock), Projects("Projects", R.drawable.folder), Phone("This phone", R.drawable.phone) }
 
 @Composable
 private fun Vault(model: PhoneModel, shared: Shared, activity: Activity) {
     var tab by remember { mutableStateOf(Tab.Logins) }
     var search by remember { mutableStateOf("") }
+    var searchCodes by remember { mutableStateOf("") }
     // Ids, so an item that is taken away or replaced closes by itself.
     var item by remember { mutableStateOf<String?>(null) }
     var project by remember { mutableStateOf<String?>(null) }
-    val login = shared.logins.find { it.id == item }; val secret = shared.secrets.find { it.id == item }; val open = shared.projects.find { it.id == project }
+    val login = shared.logins.find { it.id == item }; val secret = shared.secrets.find { it.id == item }; val code = shared.codes.find { it.id == item }; val open = shared.projects.find { it.id == project }
     val close = { item = null; model.note = "" }
     val bar = @Composable {
         NavigationBar { for (one in Tab.entries) NavigationBarItem(tab == one, { tab = one; model.note = "" }, { Icon(painterResource(one.icon), null, Modifier.size(24.dp)) }, label = { Text(one.title) }) }
@@ -213,8 +217,16 @@ private fun Vault(model: PhoneModel, shared: Shared, activity: Activity) {
                 Problems(model)
             }
         }
+        code != null -> Page(code.title, close) { CodePage(it, model, code, activity) }
         tab == Tab.Projects && open != null -> Page(open.name, { project = null }) { Secrets(it, open, shared) { id -> item = id } }
-        tab == Tab.Logins -> Page("Logins", bottom = bar) { Logins(it, shared, search, { text -> search = text }) { id -> item = id } }
+        tab == Tab.Logins -> Page("Logins", bottom = bar) { modifier ->
+            if (shared.logins.isEmpty()) Empty(modifier, "No logins yet", "Share logins with this phone on your Mac, under Devices.")
+            else Found(modifier, shared.logins.map { Line(it.id, it.title, it.username) }, search, { text -> search = text }) { id -> item = id }
+        }
+        tab == Tab.Codes -> Page("Sign-in codes", bottom = bar) { modifier ->
+            if (shared.codes.isEmpty()) Empty(modifier, "No sign-in codes yet", "On your Mac, open Devices, choose Edit next to this phone and turn on All sign-in codes.")
+            else Found(modifier, shared.codes.map { Line(it.id, it.title, it.detail) }, searchCodes, { text -> searchCodes = text }) { id -> item = id }
+        }
         tab == Tab.Projects -> Page("Projects", bottom = bar) { modifier ->
             if (shared.projects.isEmpty()) Empty(modifier, "No projects", "Share projects with this phone on your Mac, under Devices.")
             else LazyColumn(modifier) { items(shared.projects, { it.id }) { one -> ListItem({ Text(one.name) }, Modifier.clickable { project = one.id }) } }
@@ -229,15 +241,17 @@ private fun Empty(modifier: Modifier, title: String, text: String) = Column(modi
     Text(text, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+private class Line(val id: String, val title: String, val detail: String)
+
+/** A list with a search box. */
 @Composable
-private fun Logins(modifier: Modifier, shared: Shared, search: String, look: (String) -> Unit, open: (String) -> Unit) {
-    if (shared.logins.isEmpty()) return Empty(modifier, "No logins yet", "Share logins with this phone on your Mac, under Devices.")
-    val shown = shared.logins.filter { it.title.contains(search.trim(), true) || it.username.contains(search.trim(), true) }
+private fun Found(modifier: Modifier, all: List<Line>, search: String, look: (String) -> Unit, open: (String) -> Unit) {
+    val shown = all.filter { it.title.contains(search.trim(), true) || it.detail.contains(search.trim(), true) }
     Column(modifier) {
         OutlinedTextField(search, look, Modifier.fillMaxWidth().padding(horizontal = 16.dp), placeholder = { Text("Search") }, singleLine = true, keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false))
         LazyColumn(Modifier.weight(1f).imePadding()) {
             if (shown.isEmpty()) item { ListItem({ Text("Nothing found") }) }
-            items(shown, { it.id }) { ListItem({ Text(it.title) }, Modifier.clickable { open(it.id) }, supportingContent = { Text(it.username) }) }
+            items(shown, { it.id }) { ListItem({ Text(it.title) }, Modifier.clickable { open(it.id) }, supportingContent = if (it.detail.isEmpty()) null else ({ Text(it.detail) })) }
         }
     }
 }
@@ -254,6 +268,32 @@ private fun LoginPage(modifier: Modifier, model: PhoneModel, shared: Shared, log
         try { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(login.site))) } catch (_: ActivityNotFoundException) { model.note = "No browser found." }
     }) { Text("Open ${login.site}") }
     Problems(model)
+}
+
+/** Shows the code of this moment after a fingerprint, for 30 seconds. The phone makes it itself. */
+@Composable
+private fun CodePage(modifier: Modifier, model: PhoneModel, code: Code, activity: Activity) = Form(modifier) {
+    var shown by remember(code.id) { mutableStateOf<Digits?>(null) }
+    var gone by remember(code.id) { mutableStateOf(0) }
+    var copied by remember(code.id) { mutableStateOf(false) }
+    if (code.detail.isNotEmpty()) { Quiet("Account"); Text(code.detail, style = MaterialTheme.typography.titleMedium) }
+    val text = shown?.let { if (gone < it.seconds) it.now else it.next }
+    shown?.let {
+        val left = it.seconds - gone
+        Text(if (text!!.length == 6) "${text.take(3)} ${text.drop(3)}" else text, fontFamily = FontFamily.Monospace, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+        Quiet(if (left > 0) "Changes in $left second${if (left == 1) "" else "s"}" else "New code")
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button({ if (text != null) { copy(activity, text); copied = true } else model.approve(activity, "Copy the sign-in code for ${code.title}", { model.digits(code) }) { copy(activity, it.now); copied = true } }) { Text(if (copied) "Copied" else "Copy Code") }
+        OutlinedButton({ if (shown != null) shown = null else model.approve(activity, "Show the sign-in code for ${code.title}", { model.digits(code) }) { gone = 0; shown = it } }) { Text(if (shown == null) "Show Code" else "Hide Code") }
+    }
+    Quiet("The clipboard is emptied 45 seconds after you copy. If a site says the code is wrong, check that this phone sets its clock automatically.")
+    Problems(model)
+    LaunchedEffect(shown) {
+        val start = SystemClock.elapsedRealtime()
+        while (shown != null) { gone = ((SystemClock.elapsedRealtime() - start) / 1000).toInt(); if (gone >= 30) shown = null else delay(250) }
+    }
+    LaunchedEffect(copied) { if (copied) { delay(3_000); copied = false } }
 }
 
 private fun saved(item: Item) = "saved on ${item.savedOn}, ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(((item.savedAt + 978_307_200) * 1000).toLong()))}"

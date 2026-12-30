@@ -47,7 +47,7 @@ One approval lasts 24 hours for what you do yourself: filling with the key in Ch
 
 To add a login, click the PassRat icon in Chrome's toolbar and choose **Add a login for this site…**. In PassRat itself, **Add Login…** also takes both in one line, such as `me@example.com github.com`. A site name without a dot is saved as a name, which is never filled on a page. Do these steps on each Mac and in each Chrome profile. After an update, restart Chrome.
 
-The extension only learns which sites and usernames you saved for the page you're on. The app puts the password in the page itself, so the extension never has it. It doesn't fill anything framed inside another site, and it doesn't submit the form.
+The extension only learns which sites and usernames you saved for the page you're on. The app puts the password in the page itself, so the extension never has it. A sign-in code does pass through the extension, see [Sign-in codes](#sign-in-codes). It doesn't fill anything framed inside another site, and it doesn't submit the form.
 
 ### New passwords and sign-up forms
 
@@ -86,14 +86,19 @@ PassRat can make the six-digit codes of an authenticator app. Google Authenticat
 3. Hold the QR code in front of the Mac's camera. With many accounts there is more than one code: PassRat says how many are left.
 4. Click **Save…** and approve with Touch ID. Then try one code on its site.
 
+In Chrome, click the PassRat icon in the toolbar and pick the account. After Touch ID it shows the code, with **Copy** and a button that fills it in on the page you're on. If Touch ID closes that window, open it again and pick the account once more. The one approval that lasts 24 hours counts here too.
+
+On a phone or another device with a serial key, the codes are off until you turn on **All sign-in codes** for it, under **Devices**, **Edit…**. The iPhone and Android app then make the codes themselves, also without internet, after Face ID or a fingerprint each time. Accounts are added and deleted on the Mac.
+
 **Copy Code…** and **Show Code…** give the code of that moment. You can also choose a picture of a QR code, scan the one a site shows when you turn on two-step sign-in, or type the key.
 
 - It is a copy. Your authenticator app keeps working, and accounts you add there later don't appear here by themselves.
 - If the camera can't read the code, export fewer accounts at a time. A screenshot works too, but anyone who has it can make your codes, so delete it everywhere afterwards.
 - An account never replaces another one, also not with the same name. PassRat can't keep codes that count up instead of changing with the time, and says which ones it left out.
-- The keys are encrypted like your passwords. They sync to your Macs that have the whole vault, once each has this version, and are part of a backup. A device with a serial key doesn't get them, and no tool of Claude's connection can ask for them.
-- With the password and the code in one place, someone who can open PassRat has both. For your most important accounts, such as your email, you can leave the code on your phone only.
-- A code isn't tied to a site like a password in PassRat is. Look at the address before you paste one.
+- The keys are encrypted like your passwords. They sync to your Macs that have the whole vault, once each has this version, and are part of a backup. No tool of Claude's connection can ask for them. Chrome gets one code at a time, only in the extension's own window, and never the key.
+- Update PassRat on all your Macs before you share codes with a phone. A Mac with an older version leaves them out of what it sends.
+- With the password and the code in one place, someone who can open PassRat has both. That goes for a phone too, once you share both with it. For your most important accounts, such as your email, you can leave the code on your phone only.
+- A code isn't tied to a site like a password in PassRat is. Look at the address before you paste one or fill it in. The button in Chrome names the site for that reason.
 
 ## Two Macs
 
@@ -113,7 +118,7 @@ The first sync joins both vaults and keeps every login. If the two Macs hold dif
 
 ## iPhone
 
-`ios/` has PassRat for iPhone, version 0.4.0. The phone joins with a serial key made on the Mac and gets only the logins and projects you choose. It copies or shows them after Face ID. It doesn't show files.
+`ios/` has PassRat for iPhone, version 0.5.0. The phone joins with a serial key made on the Mac and gets only the logins, sign-in codes and projects you choose. It copies or shows them after Face ID. It doesn't show files.
 
 Install it from Xcode on the Mac. A paid Apple developer account keeps it working for a year, a free Apple account for 7 days:
 
@@ -125,7 +130,7 @@ Install it from Xcode on the Mac. A paid Apple developer account keeps it workin
 6. In PassRat on the iPhone, tap **Scan QR Code** and point it at the code next to the serial key on the Mac. Or paste the serial key and tap **Join**. Click **Allow…** on the Mac when both show the same number.
 
 - The phone can add, edit and delete logins and secrets when you allow that for it on the Mac, under **Devices**, **Edit…**. It's off for every device until you turn it on. The Mac takes the changes while PassRat is open there; until then the phone shows them as waiting. A delete counts everywhere.
-- New logins can be added when you shared all logins with the phone, and new secrets in projects you shared whole. Of a login or secret that you shared by itself, only the password or value can change. Projects, files and passkeys are changed on the Mac.
+- New logins can be added when you shared all logins with the phone, and new secrets in projects you shared whole. Of a login or secret that you shared by itself, only the password or value can change. Projects, files, passkeys and sign-in codes are changed on the Mac.
 - The Mac takes changes without asking you there; the phone asks for Face ID first. Before one replaces or deletes something, the Mac keeps an encrypted copy of the vault next to it, `vault-before-phone-….json`: the last 20, and all from the last 30 days.
 - What you save on the phone isn't open to other people you share it with until you approve it on the Mac, under **Devices**, **Edit…**.
 - If you change the same login on the phone and the Mac before they synced, both passwords stay, and you choose one.
@@ -218,7 +223,7 @@ This needs the vault in R2 and the Worker below.
 
 ## Devices with a serial key
 
-For a device that should get only some of your vault: your other Mac, your iPhone, or someone else's PC. Under **Devices**, make a serial key and choose what it may open: whole projects, all logins, or single secrets, files and logins. All logins and whole projects include what you add later.
+For a device that should get only some of your vault: your other Mac, your iPhone, or someone else's PC. Under **Devices**, make a serial key and choose what it may open: whole projects, all logins, all sign-in codes, or single secrets, files and logins. All logins and whole projects include what you add later.
 
 1. Use the key in PassRat on the other device, or scan its QR code with PassRat on an iPhone. On a Mac that is **Devices**, **Use a Serial Key…**. Send someone else their key in a private way.
 2. A six-digit number appears on both. Choose **Allow…** only when it's the same. Ask by phone or in person if the device isn't with you.
@@ -274,7 +279,7 @@ Anyone who can sign in to your Cloudflare account can delete the encrypted files
 - **A filled password can be read on that page.** Until the form is sent, the site's own scripts can read it, and so can Claude if it runs a script there. Claude's page reader hides password boxes, and PassRat tells Claude not to look, but that is a rule and not a lock.
 - **Other software running as you.** Anything on this Mac that can run commands as you, Claude Code included, could swap the app or show its own approval prompt. Only approve a prompt you expected.
 - **Your email, bank and main accounts.** Keep those in an established password manager. This tool has had no outside security review.
-- It has no two-factor codes, and it can't replace a key at the service it belongs to.
+- It can't replace a key at the service it belongs to.
 
 ## Build
 
@@ -310,7 +315,7 @@ The R2 test uses a stand-in on this Mac that checks signatures. It needs `python
 
 `Tests/phone/alerts.mjs` turns on phone alerts in a real Chrome and sends two through Google's push service, with made-up data.
 
-To test the iPhone app, start `node Tests/phone/worker.mjs`, which runs the real Worker on this Mac with an empty bucket. Play the Mac with `PhoneTests` (see the file), and start a debug build in the simulator with `SIMCTL_CHILD_PASSRAT_TEST_WORKER=<address> xcrun simctl launch booted com.thexssrat.passrat.phone`.
+To test the iPhone app, start `node Tests/phone/worker.mjs`, which runs the real Worker on this Mac with an empty bucket. Play the Mac with `PhoneTests` (see the file), and start a debug build in the simulator with `SIMCTL_CHILD_PASSRAT_TEST_WORKER=<address> xcrun simctl launch booted com.thexssrat.passrat.ios`.
 
 The extension test uses made-up logins and a stand-in for the app. It needs Playwright and Chrome for Testing:
 

@@ -11,7 +11,7 @@ public struct Person: Codable, Equatable, Identifiable {
     let publicKey: Data
     let syncKey: Data
     /// Whole projects by id, single secrets as `project/environment/name`, files as `project//id`, logins as `login/site/username`,
-    /// and all logins, also later ones, as `logins`.
+    /// all logins, also later ones, as `logins`, and all sign-in codes as `codes`.
     public internal(set) var shared: Set<String>
     var changedAt: Date
     var changedOn: String
@@ -35,7 +35,7 @@ extension Vault {
 
     /// How many shared items this person should be able to open but can't yet, because another Mac saved them
     /// before it knew about this person.
-    public func waiting(for person: Person) -> Int { lacking(contents.secrets, person) + lacking(contents.logins, person) + lacking(contents.files, person) }
+    public func waiting(for person: Person) -> Int { lacking(contents.secrets, person) + lacking(contents.logins, person) + lacking(contents.files, person) + lacking(contents.allCodes, person) }
     private func lacking<T: Sealed>(_ items: [T], _ person: Person) -> Int { items.filter { person.mayOpen($0) && $0.seals[person.id] == nil }.count }
 
     func setPerson(id: String, name: String, publicKey: Data, syncKey: Data, shared: Set<String>, edits: Bool, context: LAContext) throws {
@@ -57,10 +57,11 @@ extension Vault {
             for item in todo(start.secrets, start.mac) where values[item.id] == nil { values[item.id] = try open(item, start.mac, context) }
             for item in todo(start.logins, start.mac) where values[item.id] == nil { values[item.id] = try open(item, start.mac, context) }
             for item in todo(start.files, start.mac) where values[item.id] == nil { values[item.id] = try open(item, start.mac, context) }
+            for item in todo(start.allCodes, start.mac) where values[item.id] == nil { values[item.id] = try open(item, start.mac, context) }
             var missed = false
             try change { next in
                 // Something was saved while the owner was approving: once more.
-                missed = (todo(next.secrets, next.mac).map(\.id) + todo(next.logins, next.mac).map(\.id) + todo(next.files, next.mac).map(\.id)).contains { values[$0] == nil }
+                missed = (todo(next.secrets, next.mac).map(\.id) + todo(next.logins, next.mac).map(\.id) + todo(next.files, next.mac).map(\.id) + todo(next.allCodes, next.mac).map(\.id)).contains { values[$0] == nil }
                 if missed { return }
                 guard !next.retired.contains(id) else { throw PassRatError.wasRemoved }
                 let old = next.people.first { $0.id == id }, before = old?.changedAt ?? .distantPast
@@ -71,6 +72,7 @@ extension Vault {
                 try give(&next.secrets)
                 try give(&next.logins)
                 try give(&next.files)
+                try give(&next.allCodes)
             }
             if !missed { return }
         }
@@ -102,7 +104,7 @@ extension Vault {
                 return item
             }
         }
-        let secrets = only(all.secrets ?? []), files = only(all.files ?? [])
+        let secrets = only(all.secrets ?? []), files = only(all.files ?? []), codes = only(all.codes ?? [])
         let projects = (all.projects ?? []).compactMap { project -> Project? in
             if person.shared.contains(project.id) { return project }
             // With single secrets, only the environments those are in.
@@ -112,6 +114,6 @@ extension Vault {
         }
         return Shared(logins: only(all.logins), retired: [], projects: projects, secrets: secrets, files: files, kind: "member", format: 1,
                       owners: ([me] + contents.macs).map { Owner(id: $0.id, publicKey: $0.publicKey, syncKey: $0.syncKey) },
-                      edits: person.edits.map { Edits(grant: $0, logins: person.shared.contains(Sharing.logins), projects: projects.map(\.id).filter(person.shared.contains).sorted()) }, home: all.home)
+                      edits: person.edits.map { Edits(grant: $0, logins: person.shared.contains(Sharing.logins), projects: projects.map(\.id).filter(person.shared.contains).sorted()) }, home: all.home, codes: codes.isEmpty ? nil : codes)
     }
 }

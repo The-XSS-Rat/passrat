@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Stands in for the PassRat app: made-up logins, and an answer per username instead of Touch ID.
+// Stands in for the PassRat app: made-up logins and sign-in codes, and an answer per username instead of Touch ID.
 const fs = require('fs'), crypto = require('crypto');
 const logins = [{ id: '1', username: 'approve' }, { id: '2', username: 'refuse' }];
 let data = Buffer.alloc(0);
@@ -17,6 +17,8 @@ process.stdin.on('data', (chunk) => {
     reply = code ? { ok: false, message: '', code } : { ok: true, message: '', details: ask.action === 'register' ? Object.fromEntries((ask.fields || []).filter((f) => info[f]).map((f) => [f, info[f]])) : {} };
     if (!code && ask.action !== 'assign' && ask.mark) reply.username = ask.username || (ask.action === 'register' ? info.email : 'made-up-name');
   }
+  if (ask.action === 'codes') reply.codes = [{ id: 'c1', title: 'Shop', account: 'rat@example.com' }, { id: 'c2', title: 'Bank', account: '' }];
+  if (ask.action === 'code') reply = ask.id === 'c1' ? { ok: true, message: '', digits: { now: '012345', seconds: 20, next: '678901' } } : { ok: false, message: '', code: 'notApproved' };
   if (ask.action === 'fill' && ask.id !== '1') reply = { ok: false, message: '', code: 'notApproved' };
   if (ask.action === 'match' && ask.passkey) reply.passkeys = ask.passkey.site === 'localhost' ? [{ id: 'k1', site: 'localhost', username: 'keyed' }] : [];
   if (ask.action.startsWith('passkey')) {

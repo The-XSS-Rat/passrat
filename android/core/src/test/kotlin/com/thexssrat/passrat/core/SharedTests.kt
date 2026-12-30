@@ -16,6 +16,9 @@ private fun login(id: String, site: String = "https://one.example", user: String
 private fun secret(id: String, project: String = "p", env: String = "prod", name: String = "API_KEY", savedOn: String = "Mac", savedAt: Double = 1.0, seals: JSONObject = seal()) =
     JSONObject().put("id", id).put("project", project).put("environment", env).put("name", name).put("savedOn", savedOn).put("savedAt", savedAt).put("seals", seals)
 
+private fun code(id: String, issuer: String = "Shop", account: String = "rat", savedOn: String = "Mac", savedAt: Double = 1.0, seals: JSONObject = seal()) =
+    JSONObject().put("id", id).put("issuer", issuer).put("account", account).put("savedOn", savedOn).put("savedAt", savedAt).put("seals", seals)
+
 private fun project(id: String, name: String = "Site", envs: List<String> = listOf("prod")) = JSONObject().put("id", id).put("name", name).put("environments", JSONArray(envs))
 
 private fun file(
@@ -94,6 +97,18 @@ class SharedTests {
         assertEquals(listOf("4", "0", "1", "3", "2"), read.logins.map { it.id })
         assertEquals(listOf("1", "2", "3"), read.projects.map { it.id })
         assertEquals(listOf("d", "e", "c", "b", "a"), read.secrets.map { it.id })
+    }
+
+    @Test fun readsSignInCodes() {
+        assertEquals(emptyList<Code>(), Shared.read(file(), DEVICE)!!.codes) // a Mac that shares none leaves them out
+        val read = Shared.read(file().put("codes", JSONArray(listOf(
+            code("late", savedAt = 2.0), code("b", savedAt = 1.0), code("a", savedAt = 1.0), code("a", issuer = "Twice"), code("other", account = "cat"), code("bank", issuer = "bank"), code("bare", issuer = "", account = "Alone"),
+            code("theirs", seals = seal("other")), code("empty", issuer = "", account = ""), code("hidden", issuer = "a\u202Eb"), code("hidden2", account = "a\u0001"), code("saved", savedOn = "x\u0001"),
+        ))), DEVICE)!!.codes
+        assertEquals(listOf("bare", "bank", "other", "a", "b", "late"), read.map { it.id })
+        assertEquals("Alone", read[0].title); assertEquals("", read[0].detail)
+        assertEquals("bank", read[1].title); assertEquals("rat", read[1].detail)
+        assertArrayEquals(Crypto.parts("bank".toByteArray(), "code".toByteArray(), "bank".toByteArray(), "rat".toByteArray()), read[1].binding)
     }
 
     @Test fun readsOwnersWithOrWithoutTheirSyncKey() {

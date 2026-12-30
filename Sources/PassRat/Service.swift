@@ -21,7 +21,12 @@ struct Request: Codable {
 struct Reply: Codable { var ok: Bool; var message: String; var logins: [Login]?; var code: String?; var passkeys: [Passkey]?; var passkey: PasskeyAnswer?
     /// What the person chose to fill in on a sign-up form. A password is never in here.
     var username: String?; var details: [String: String]?
+    /// Only for the extension's own window: the accounts with sign-in codes, or the code of one of them. Never the key that makes the codes.
+    var codes: [CodeName]?; var digits: CodeDigits?
 }
+struct CodeName: Codable { let id, title, account: String }
+/// The code of this moment, how many seconds it still works, and the one after it.
+struct CodeDigits: Codable { let now: String; let seconds: Int; let next: String }
 
 final class Service {
     let vault: Vault
@@ -57,6 +62,7 @@ final class Service {
             return Reply(ok: false, message: "PassRat doesn't know this agent. It may have been removed. The person can add it again in PassRat, under Agents.")
         }
         if ["ask", "notify", "answer", "withdraw"].contains(request.action) { return handleQuestion(request, agent) }
+        if ["codes", "code"].contains(request.action) { return handleCodes(request, fromChrome: fromChrome && request.from == "Chrome") }
         let isLogin = ["match", "list", "add", "fill", "passkeyCreate", "passkeyGet", "assign", "create", "register"].contains(request.action)
         guard agent.logins || !isLogin else { return Reply(ok: false, message: "This agent may not use logins. The person can allow it in PassRat, under Agents.") }
         if !isLogin { return handleProjects(request, agent) }
@@ -86,6 +92,21 @@ final class Service {
         case "fill": return fill(request, byPerson: fromChrome && request.from == "Chrome" && request.browser == Browser.chrome.rawValue)
         default: return Reply(ok: false, message: "Unknown request.")
         }
+    }
+
+    /// Sign-in codes are for the person, in the window of the Chrome extension. A page can't open that, and no agent gets a code.
+    private func handleCodes(_ request: Request, fromChrome: Bool) -> Reply {
+        guard fromChrome else { return Reply(ok: false, message: "Sign-in codes are only for the person. They can copy one in PassRat, under Sign-in codes.", code: "none") }
+        let accounts = vault.codes.filter(\.ready)
+        if request.action == "codes" { return Reply(ok: true, message: "", codes: accounts.map { CodeName(id: $0.id, title: $0.title, account: $0.issuer.isEmpty ? "" : $0.account) }) }
+        guard let account = accounts.first(where: { $0.id == request.id }) else { return Reply(ok: false, message: PassRatError.codeNotFound.localizedDescription, code: "notFound") }
+        guard filling.try() else { return Reply(ok: false, message: "Another approval is waiting.", code: "busy") }
+        defer { filling.unlock() }
+        let name = account.issuer.isEmpty || account.account.isEmpty ? account.title : "\(account.title), \(account.account)"
+        let code = try? unlock.with("show the sign-in code for \(name) in Google Chrome") { try vault.code(id: account.id, context: $0) }
+        log.add(Activity(agent: "Chrome", what: "Sign-in code for \(name)\(code == nil ? " (not shown)" : "")", ok: code != nil))
+        guard let code else { return Reply(ok: false, message: "Not shown, because it wasn't approved or couldn't be opened.", code: "notApproved") }
+        return Reply(ok: true, message: "", digits: CodeDigits(now: code.now, seconds: code.seconds, next: code.next))
     }
 
     private func add(_ request: Request) -> Reply {

@@ -25,6 +25,7 @@ struct CodesView: View {
                             Text(code.title)
                             if !code.issuer.isEmpty && !code.account.isEmpty { Text(code.account).foregroundStyle(.secondary) }
                             if twins(code) { Text("Another one has the same name. This one was saved \(code.savedAt.formatted(date: .abbreviated, time: .shortened)).").font(.caption).foregroundStyle(.orange) }
+                            if code.received { fromElsewhere }
                             if !code.ready { Text("Waiting for approval on your other Mac.").font(.caption).foregroundStyle(.orange) }
                         }
                         Spacer()
@@ -32,7 +33,7 @@ struct CodesView: View {
                             Button("Copy Code…") { model.copy(name(code)) { try model.vault.code(id: code.id, context: $0).now } }
                             Button("Show Code…") { model.show(name(code)) { Self.words(try model.vault.code(id: code.id, context: $0)) } }
                         }
-                        Button("Delete…") { doomed = code }
+                        if !code.received { Button("Delete…") { doomed = code } }
                     }.padding(.vertical, 2)
                 }
             }

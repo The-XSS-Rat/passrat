@@ -1,4 +1,4 @@
-// Passes requests to the PassRat app. No password ever comes back: the app puts it in the page itself.
+// Passes requests to the PassRat app. No password ever comes back: the app puts it in the page itself. A sign-in code does, for the popup only.
 const HOST = 'com.thexssrat.passrat';
 
 function ask(request) {
@@ -12,10 +12,10 @@ function ask(request) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (sender.id !== chrome.runtime.id || !['match', 'fill', 'add', 'passkeyCreate', 'passkeyGet', 'assign', 'create', 'register'].includes(message.action)) return;
+  if (sender.id !== chrome.runtime.id || !['match', 'fill', 'add', 'codes', 'code', 'passkeyCreate', 'passkeyGet', 'assign', 'create', 'register'].includes(message.action)) return;
   const popup = sender.url === chrome.runtime.getURL('popup.html');
   // For a page, Chrome says which site it is. The page can't choose that itself.
-  if (!popup && (sender.frameId !== 0 || message.action === 'add')) return;
+  if (!popup && (sender.frameId !== 0 || ['add', 'codes', 'code'].includes(message.action))) return;
   if (popup && (message.passkey || ['assign', 'create', 'register'].includes(message.action))) return;
   const site = popup ? message.site : sender.origin;
   ask({ action: message.action, site, id: message.id, passkey: message.passkey, username: message.username, fields: message.fields, mark: message.mark, length: message.length }).then(respond);

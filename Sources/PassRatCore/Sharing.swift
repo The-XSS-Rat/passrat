@@ -41,6 +41,8 @@ public final class Sharing {
     }
     /// Stands for all logins in the list of what stays on this Mac.
     public static let logins = "logins"
+    /// All sign-in codes, also later ones, for a device with a serial key.
+    public static let codes = "codes"
     private static let cardEnding = "passrat-mac", syncEnding = "passrat-sync", fileEnding = "passrat-file"
     /// How long a click on Share keeps looking for another Mac.
     static let patience: TimeInterval = 30 * 60
