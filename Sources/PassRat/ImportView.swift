@@ -41,6 +41,8 @@ struct ImportView: View {
                 ForEach($files) { $item in GroupBox { box($item).padding(4).frame(maxWidth: .infinity, alignment: .leading) } }
             }.padding(16)
         }
+        .onChange(of: files.contains { $0.content != nil && $0.result.isEmpty }) { model.hasUnsaved = $1 }
+        .onDisappear { model.hasUnsaved = false }
         .onDrop(of: [.fileURL], isTargeted: nil, perform: drop)
         .alert("Delete the export file?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } })) {
             Button("Delete File", role: .destructive) { if let doomed { delete(doomed) } }

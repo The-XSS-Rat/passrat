@@ -39,6 +39,8 @@ final class AppModel: ObservableObject {
     @Published var link: LinkAsk?
     @Published private(set) var links: [ClaudeLink] = []
     @Published var note = ""
+    /// Files were read for an import that isn't done yet.
+    var hasUnsaved = false
 
     let service: Service
     var vault: Vault { service.vault }

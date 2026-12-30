@@ -4,8 +4,8 @@
 # where PassRat on each Mac finds it and installs it.
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION=0.18.0
-BUILD=25 # must go up with every release
+VERSION=0.19.0
+BUILD=26 # must go up with every release
 swift build -c release --arch arm64 --arch x86_64 --product PassRat
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 APP="$WORK/PassRat/PassRat.app"

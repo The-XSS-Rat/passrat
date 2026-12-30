@@ -27,9 +27,11 @@ final class Counter {
     private let lock = NSLock()
     private var count = 0
     var value: Int { lock.withLock { count } }
+    func start() { lock.withLock { count += 1 } }
+    func stop() { lock.withLock { count -= 1 } }
     func during<T>(_ work: () throws -> T) rethrows -> T {
-        lock.withLock { count += 1 }
-        defer { lock.withLock { count -= 1 } }
+        start()
+        defer { stop() }
         return try work()
     }
 }
@@ -72,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let versionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     /// Requests from Claude or Chrome that are being handled, such as a fill that waits for Touch ID.
     private let requests = Counter()
+    private var lastUse = LastUse()
 
     func applicationDidFinishLaunching(_ note: Notification) {
         do { try start() } catch {
@@ -240,25 +243,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             showSetup()
         } else if Surroundings.settings.bool(forKey: "couldFill"), !Surroundings.mayFill() { showSetup() }
         Surroundings.settings.removeObject(forKey: "couldFill")
-        if Surroundings.settings.bool(forKey: "reopen") { open(nil, inFront: false) }
-        Surroundings.settings.removeObject(forKey: "reopen")
+        // The page that was open before an update. Versions before 0.19 saved only that there was one.
+        let page = Surroundings.settings.object(forKey: "reopen"), front = Surroundings.settings.bool(forKey: "reopenInFront")
+        for key in ["reopen", "reopenInFront"] { Surroundings.settings.removeObject(forKey: key) }
+        if let page { open((page as? String).flatMap(Section.init), inFront: front) }
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
+            self?.saw(event)
+            return event
+        }
 
         updater?.isBusy = { [weak self] in
             guard let self else { return true }
-            // The main window can stay open all day. It only counts while someone is using it.
-            let main = self.windows["main"], inUse = main != nil && (NSApp.isActive || main?.attachedSheet != nil)
-            return inUse || self.desk.inUse || self.windows.contains { $0.key != "main" } || self.requests.value > 0 || self.sharing.busy || self.sharing.state.looking || self.join.busy
+            // The main window can stay open all day, also in front. It comes back on the same page after the update.
+            // It only counts while someone is using it or would lose something. The other windows are each for one thing, so those are waited for.
+            let main = self.windows["main"], picking = NSApp.modalWindow != nil || NSApp.windows.contains { $0 is NSSavePanel && $0.isVisible }
+            let inUse = main != nil && (self.lastUse.isRecent() || main?.attachedSheet != nil || self.model.hasUnsaved || self.service.registration.isEdited)
+            return inUse || picking || Unlock.working.value > 0 || self.desk.inUse || self.windows.contains { $0.key != "main" } || self.requests.value > 0 || self.sharing.busy || self.sharing.state.looking || self.join.busy
         }
         updater?.folders = { [weak self] in
             Array(Set([ShareModel.usual?.path, self?.sharing.state.folder].compactMap { $0 })).map { URL(fileURLWithPath: $0) }
         }
-        updater?.leaving = { [weak self] in if self?.windows["main"] != nil { Surroundings.settings.set(true, forKey: "reopen") } }
+        updater?.leaving = { [weak self] in
+            guard let self, self.windows["main"] != nil else { return }
+            Surroundings.settings.set((self.model.section ?? .logins).rawValue, forKey: "reopen")
+            Surroundings.settings.set(NSApp.isActive, forKey: "reopenInFront")
+        }
         updater?.tell = { [weak self] title, text in
             guard let self else { return }
             self.show("update", "PassRat", secret: false, NoticeView(title: title, text: text, close: self.closer("update")))
         }
         updater?.start()
     }
+
+    /// Typing or clicking in the main window. The other windows hold an update back while they are open.
+    func saw(_ event: NSEvent) { if let main = windows["main"], event.window === main { lastUse.saw(key: event.type == .keyDown) } }
 
     @objc private func showQuestions() { desk.reload(); desk.show(asked: true) }
     @objc private func lockNow() { service.unlock.close(); service.registration.close() }
@@ -272,7 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         lockItem.title = "Lock Now"
         if let ends { lockItem.title = "Lock Now (open until \(ends.formatted(.dateTime.weekday(.wide).hour().minute())))" }
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-        versionItem.title = updater?.waiting == true ? "Update ready. Installs when PassRat isn't in use." : "Version \(version)"
+        versionItem.title = updater?.waiting == true ? "Update ready. Installs when you're done here." : "Version \(version)"
     }
 
     /// Checks that nothing from an earlier install is in the way, before the vault is opened.

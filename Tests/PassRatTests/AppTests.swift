@@ -147,6 +147,18 @@ final class AppTests: AppCase {
         model.disconnect(); XCTAssertNil(hub.token); XCTAssertTrue(model.book.links.isEmpty)
     }
 
+    func testAnUpdateWaitsOnlyWhileTheWindowIsUsed() throws {
+        var use = LastUse(); XCTAssertFalse(use.isRecent(at: 1000))
+        use.saw(key: false, at: 1000); XCTAssertTrue(use.isRecent(at: 1029)); XCTAssertFalse(use.isRecent(at: 1031))
+        use.saw(key: true, at: 1000); XCTAssertTrue(use.isRecent(at: 1299)); XCTAssertFalse(use.isRecent(at: 1301))
+        // While Touch ID is asked for, and the work after it, an update waits.
+        let unlock = Unlock(), before = Unlock.working.value
+        unlock.ask = { _, _ in XCTAssertEqual(Unlock.working.value, before + 1); return true }
+        try unlock.with("test") { _ in XCTAssertEqual(Unlock.working.value, before + 1) }
+        XCTAssertThrowsError(try unlock.with("test", fresh: true) { _ in throw PassRatError.notFound })
+        XCTAssertEqual(Unlock.working.value, before)
+    }
+
     /// Draws every page. With PASSRAT_PICTURES=folder the pictures are kept, to look at.
     func testPagesDraw() throws {
         _ = NSApplication.shared

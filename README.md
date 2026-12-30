@@ -27,8 +27,9 @@ Start a new Claude Code session, so it picks up the connection. Then ask Claude 
 
 ## Automatic updates
 
-From version 0.5.0 on, PassRat updates itself. A new version goes in the PassRat folder in iCloud Drive as `PassRat Update.zip`. Each Mac where PassRat runs finds it, installs it and opens again, once PassRat isn't in use and nothing is waiting for approval. Saved logins and sharing stay. The old version goes to the Trash.
+From version 0.5.0 on, PassRat updates itself. A new version goes in the PassRat folder in iCloud Drive as `PassRat Update.zip`. Each Mac where PassRat runs finds it, installs it and opens again, also while its window is open. The window then comes back on the same page. Saved logins and sharing stay. The old version goes to the Trash.
 
+- It waits while you are in the middle of something: 30 seconds after a click or scroll in the window, 5 minutes after typing, and as long as a smaller window, a question to approve, an unfinished import or unsaved registration information is open. The PassRat menu then says **Update ready**.
 - Only a newer version signed with the release key is installed. That key is in the security chip of the Mac where PassRat is built, and each signature needs Touch ID or the Mac password there. Any other `PassRat….zip` in the folder is refused with a message.
 - An update must also carry the same Apple certificate, so macOS should keep the page-filling permission. That certificate runs out on 5 December 2027.
 - macOS shouldn't show **Open Anyway** for these updates, because PassRat checks and installs them itself.

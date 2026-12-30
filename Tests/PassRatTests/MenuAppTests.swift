@@ -95,8 +95,19 @@ final class MenuAppTests: AppCase {
         XCTAssertNotNil(shown("main")); XCTAssertFalse(did.contains("activate"), "without getting in the way"); XCTAssertNil(Surroundings.settings.object(forKey: "reopen")); XCTAssertNil(Surroundings.settings.object(forKey: "couldFill"))
         // What the updater asks and tells.
         let updater = try XCTUnwrap(updater); XCTAssertFalse(updater.isBusy()); XCTAssertEqual(updater.folders(), []); cloudDrive = dir.appendingPathComponent("cloud"); XCTAssertEqual(updater.folders().map(\.lastPathComponent), ["PassRat"])
-        updater.leaving(); XCTAssertTrue(Surroundings.settings.bool(forKey: "reopen"))
+        delegate.model.section = .projects; updater.leaving(); XCTAssertEqual(Surroundings.settings.string(forKey: "reopen"), "Projects")
         updater.tell("Not installed", "Made-up reason"); XCTAssertTrue(try stage("update").has("Made-up reason")); XCTAssertTrue(updater.isBusy()); shown("update")?.close(); XCTAssertFalse(updater.isBusy())
+    }
+
+    func testAnUpdateWaitsWhileTheMainWindowIsUsed() throws {
+        Surroundings.settings.set("Projects", forKey: "reopen"); Surroundings.settings.set(true, forKey: "reopenInFront"); start()
+        XCTAssertEqual(delegate.model.section, .projects); XCTAssertTrue(did.contains("activate"), "it was in front before"); XCTAssertNil(Surroundings.settings.object(forKey: "reopenInFront"))
+        let updater = try XCTUnwrap(updater), main = try XCTUnwrap(shown("main")); XCTAssertFalse(updater.isBusy(), "an open window alone doesn't hold it back")
+        func click(_ window: Int) throws -> NSEvent { try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)) }
+        delegate.saw(try click(0)); XCTAssertFalse(updater.isBusy(), "a click somewhere else")
+        delegate.model.hasUnsaved = true; XCTAssertTrue(updater.isBusy()); delegate.model.hasUnsaved = false; XCTAssertFalse(updater.isBusy())
+        Unlock.working.start(); XCTAssertTrue(updater.isBusy()); Unlock.working.stop(); XCTAssertFalse(updater.isBusy())
+        NSApp.sendEvent(try click(main.windowNumber)); XCTAssertTrue(updater.isBusy(), "someone just clicked in it")
     }
 
     func testAsksForPageFillingAgainWhenItWasLost() { Surroundings.settings.set(true, forKey: "couldFill"); start(); XCTAssertNotNil(shown("main")) }

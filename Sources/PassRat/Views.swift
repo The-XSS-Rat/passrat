@@ -8,7 +8,9 @@ extension Notification.Name { static let vaultChanged = Notification.Name("vault
 func withApproval(_ reason: String, _ work: @escaping (LAContext) throws -> Void, done: @escaping (String?) -> Void) {
     let context = LAContext()
     context.localizedReason = reason
+    Unlock.working.start()
     Surroundings.approve(context, reason) { approved in
+        defer { Unlock.working.stop() }
         var problem: String?
         if approved {
             do { try work(context) } catch let error as PassRatError { problem = error.localizedDescription } catch let error as StoreProblem { problem = error.localizedDescription } catch { problem = "That did not work. Nothing was changed on this Mac." }

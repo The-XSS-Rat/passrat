@@ -11,6 +11,9 @@ final class RegistrationLock {
     /// Called on any thread when it locks.
     static let closed = Notification.Name("registrationClosed")
 
+    /// Something was typed that isn't saved yet.
+    var isEdited = false
+
     init(_ vault: Vault, _ unlock: Unlock) { self.vault = vault; self.unlock = unlock }
 
     var isOpen: Bool { lock.withLock { unlock.now() < until } }
@@ -284,7 +287,8 @@ struct RegistrationView: View {
         }
         .padding(16)
         .onAppear { if service.registration.isOpen { open() } }
-        .onDisappear { info = nil }
+        .onDisappear { info = nil; service.registration.isEdited = false }
+        .onChange(of: info.map { $0.tidy != saved } ?? false) { service.registration.isEdited = $1 }
         .onReceive(NotificationCenter.default.publisher(for: RegistrationLock.closed)) { _ in info = nil; note = "" }
         .onReceive(Timer.publish(every: Surroundings.pause(20), on: .main, in: .common).autoconnect()) { _ in if info != nil, !service.registration.isOpen { service.registration.close() } }
     }
