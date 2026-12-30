@@ -36,9 +36,7 @@ public enum Backup {
                 Value(environment: $0.environment, name: $0.name, value: try vault.openSecrets(ids: [$0.id], context: context)[$0.name]!)
             }, files: try kept.map { let opened = try vault.openFile(id: $0.id, context: context); return Content(name: opened.name, data: opened.data) })
         }
-        var salt = Data(count: 16)
-        guard salt.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }) == errSecSuccess
-        else { throw CocoaError(.featureUnsupported) }
+        let salt = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
         let box = try AES.GCM.seal(try JSONEncoder().encode(Everything(logins: items, projects: projects, passkeys: vault.openPasskeys(context: context), registration: vault.hasRegistration ? vault.openRegistration(context: context) : nil)), using: derive(passphrase, salt, rounds)).combined!
         return try JSONEncoder().encode(Envelope(passrat: projects.contains { $0.files?.isEmpty == false } ? 3 : 2, rounds: rounds, salt: salt, box: box))
     }
@@ -76,7 +74,7 @@ public enum Backup {
         return (added, skipped)
     }
 
-    private static func derive(_ passphrase: String, _ salt: Data, _ rounds: Int) throws -> SymmetricKey {
+    static func derive(_ passphrase: String, _ salt: Data, _ rounds: Int) throws -> SymmetricKey {
         var out = [UInt8](repeating: 0, count: 32)
         let secret = Array(passphrase.precomposedStringWithCanonicalMapping.utf8CString.dropLast())
         let status = CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), secret, secret.count, [UInt8](salt), salt.count,

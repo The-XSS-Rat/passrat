@@ -102,16 +102,20 @@ public struct EnclaveKey: VaultKey {
     }
 
     static func create() throws -> Data {
-        var error: Unmanaged<CFError>?
         #if targetEnvironment(simulator)
         // The iPhone simulator, for tests with made-up logins, can't make a key that asks for approval.
         let flags: SecAccessControlCreateFlags = .privateKeyUsage
         #else
         let flags: SecAccessControlCreateFlags = [.privateKeyUsage, .userPresence]
         #endif
-        guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, flags, &error)
-        else { throw error!.takeRetainedValue() }
-        return try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access).dataRepresentation
+        return try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access(kSecAttrAccessibleWhenUnlockedThisDeviceOnly, flags)).dataRepresentation
+    }
+
+    /// The rules the chip keeps for a key.
+    static func access(_ when: CFString, _ flags: SecAccessControlCreateFlags) throws -> SecAccessControl {
+        var error: Unmanaged<CFError>?
+        guard let access = SecAccessControlCreateWithFlags(nil, when, flags, &error) else { throw error!.takeRetainedValue() }
+        return access
     }
 
     public func open(encapsulatedKey: Data, ciphertext: Data, binding: Data, context: LAContext) throws -> Data {
@@ -543,7 +547,7 @@ public final class Vault {
                 let old = try JSONDecoder().decode(SecondFile.self, from: data)
                 return (File(mac: old.mac, macs: old.macs, logins: old.logins, retired: old.retired), 2)
             case 3: // from before files
-                guard var all = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw CocoaError(.fileReadCorruptFile) }
+                var all = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
                 all["files"] = [Any](); all["version"] = 4
                 return (try JSONDecoder().decode(File.self, from: JSONSerialization.data(withJSONObject: all)), 3)
             case 4: return (try JSONDecoder().decode(File.self, from: data), 4)

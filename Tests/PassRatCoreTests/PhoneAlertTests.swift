@@ -102,6 +102,17 @@ final class PhoneAlertTests: XCTestCase {
         try again.remove(id: match.phone.id); XCTAssertTrue(again.all.isEmpty)
     }
 
+    func testTheSamePhoneAgainAndAnOldCode() throws {
+        let bucket = Bucket(), phones = try Phones(directory: root, line: Line()), key = P256.KeyAgreement.PrivateKey(), auth = Phones.random(16)
+        XCTAssertThrowsError(try phones.approve(number: "000 000", store: bucket)) { XCTAssertEqual($0 as? PhoneProblem, .tooOld) }
+        for name in ["First", "Second"] {
+            let invite = try phones.invite(name: name, host: "a.workers.dev", store: bucket)
+            bucket.files["phone-\(invite.id).bin"] = try answer(invite, phone: key, auth: auth)
+            try phones.approve(number: XCTUnwrap(phones.look(store: bucket)).number, store: bucket)
+        }
+        XCTAssertEqual(phones.all.map(\.name), ["Second"], "it is one phone, so it gets one alert")
+    }
+
     /// By hand, with `Tests/phone/alerts.mjs`: a real browser, a real push service and made-up data.
     func testRealPush() throws {
         guard let folder = ProcessInfo.processInfo.environment["PHONE_ALERTS"] else { throw XCTSkip("only by hand") }

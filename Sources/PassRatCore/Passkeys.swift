@@ -57,17 +57,17 @@ public enum WebAuthn {
 
     /// Whether a page may use passkeys of this site: its own host, or a domain that the host is part of.
     public static func mayUse(_ site: String, page: String) -> Bool {
-        guard isSiteName(site), let origin = Origin.ofPage(page), let host = URL(string: origin)?.host() else { return false }
+        guard isSiteName(site), let origin = Origin.ofPage(page), let url = URL(string: origin), let host = url.host() else { return false }
         if host == site { return !isAddress(host) }
-        return site.contains(".") && host.hasSuffix("." + site) && !isAddress(host) && hasOneOwner(site, host: host)
+        return site.contains(".") && host.hasSuffix("." + site) && !isAddress(host) && hasOneOwner(site, url)
     }
     /// False for a domain under which anyone can get a name, such as co.uk or github.io. macOS keeps a list of those and
     /// refuses a cookie for them. This store is only in memory and new each time.
-    private static func hasOneOwner(_ site: String, host: String) -> Bool {
-        guard let url = URL(string: "https://\(host)/"), let store = URLSessionConfiguration.ephemeral.httpCookieStorage else { return false }
-        store.cookieAcceptPolicy = .always
-        store.setCookies(HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": "a=1; Domain=\(site); Path=/"], for: url), for: url, mainDocumentURL: url)
-        return store.cookies?.contains { $0.domain == "." + site } == true
+    private static func hasOneOwner(_ site: String, _ url: URL) -> Bool {
+        let store = URLSessionConfiguration.ephemeral.httpCookieStorage
+        store?.cookieAcceptPolicy = .always
+        store?.setCookies(HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": "a=1; Domain=\(site); Path=/"], for: url), for: url, mainDocumentURL: url)
+        return store?.cookies?.contains { $0.domain == "." + site } == true
     }
     private static func isAddress(_ host: String) -> Bool { host.split(separator: ".").last.map { $0.allSatisfy(\.isNumber) } ?? true }
 
@@ -131,7 +131,6 @@ extension Vault {
         guard WebAuthn.mayUse(ask.site, page: page), let client = WebAuthn.clientData("create", challenge: ask.challenge, page: page),
               let account = ask.account.flatMap({ Data(base64URL: $0) }), (1...64).contains(account.count) else { throw PassRatError.badPasskey }
         let username = String((ask.username ?? "").unicodeScalars.filter(Vault.isPlain).prefix(200))
-        guard Self.isShowable(username) else { throw PassRatError.badUsername }
         let key = P256.Signing.PrivateKey(), credential = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
         let item = SealedPasskey(id: UUID().uuidString.lowercased(), site: ask.site, credential: credential.base64URL, account: account.base64URL, username: username,
                                  savedOn: name, savedAt: Date(), seals: [:])

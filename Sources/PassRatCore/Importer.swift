@@ -39,8 +39,7 @@ public enum Importer {
 
     static func read(_ data: Data, csv: Bool) throws -> Content {
         guard var text = String(data: data, encoding: .utf8) else { throw Problem.notText }
-        if text.hasPrefix("\u{feff}") { text.removeFirst() }
-        text = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        text = String(text.drop { $0 == "\u{feff}" }).replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         if csv { return .logins(try logins(text)) }
         var pairs: [(String, String)] = []
         if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {

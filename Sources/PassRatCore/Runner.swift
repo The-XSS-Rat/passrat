@@ -67,25 +67,27 @@ public enum Runner {
     ]
 
     public static func run(_ command: Command, secrets: [String: String], timeout: TimeInterval) throws -> Result {
+        try run(command, secrets: secrets, timeout: timeout, disclaimer: "responsibility_spawnattrs_setdisclaim")
+    }
+
+    /// `disclaimer` is the function of macOS that `disclaim` needs. Tests name one that doesn't exist.
+    static func run(_ command: Command, secrets: [String: String], timeout: TimeInterval, disclaimer: String) throws -> Result {
         let own = ProcessInfo.processInfo.environment
         var environment = ["PATH": command.path, "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8", "PWD": command.folder]
         for name in ["USER", "LOGNAME", "SHELL", "TMPDIR"] { environment[name] = own[name] }
         environment.merge(secrets.filter { isAllowed($0.key) }) { $1 }
 
-        var ends: [Int32] = [0, 0]
-        guard pipe(&ends) == 0 else { throw POSIXError(.EMFILE) }
         var actions: posix_spawn_file_actions_t?, settings: posix_spawnattr_t?
         posix_spawn_file_actions_init(&actions); posix_spawnattr_init(&settings)
         defer { posix_spawn_file_actions_destroy(&actions); posix_spawnattr_destroy(&settings) }
+        try disclaim(&settings, with: disclaimer)
+        var ends: [Int32] = [0, 0]
+        guard pipe(&ends) == 0 else { throw POSIXError(.EMFILE) }
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_adddup2(&actions, ends[1], 1)
         posix_spawn_file_actions_adddup2(&actions, ends[1], 2)
         posix_spawn_file_actions_addchdir_np(&actions, command.folder)
         posix_spawnattr_setflags(&settings, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
-        // Without this the command would inherit PassRat's own permissions, such as filling in other apps.
-        typealias Disclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
-        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim"),
-              unsafeBitCast(symbol, to: Disclaim.self)(&settings, 1) == 0 else { close(ends[0]); close(ends[1]); throw POSIXError(.ENOTSUP) }
 
         var words = ([command.program] + command.arguments).map { strdup($0) } + [nil]
         var pairs = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -126,6 +128,12 @@ public enum Runner {
         var text = hide(Array(secrets.values), in: String(decoding: output, as: UTF8.self))
         if text.count > mostOutput { text = String(text.prefix(mostOutput / 2)) + "\n[… left out …]\n" + String(text.suffix(mostOutput / 2)) }
         return Result(status: code, output: text, timedOut: timedOut)
+    }
+
+    /// Without this the command would inherit PassRat's own permissions, such as filling in other apps. When it can't be done, nothing runs.
+    private static func disclaim(_ settings: inout posix_spawnattr_t?, with name: String) throws {
+        typealias Disclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name), unsafeBitCast(symbol, to: Disclaim.self)(&settings, 1) == 0 else { throw POSIXError(.ENOTSUP) }
     }
 
     /// Takes values out of text, also the way they look in base64, a web address, JSON or hex.
