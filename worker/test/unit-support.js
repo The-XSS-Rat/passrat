@@ -64,7 +64,7 @@ export function durables() {
       return (...args) => { const run = line.then(() => value.apply(target, args)); line = run.catch(() => {}); return run; };
     } });
   };
-  const storage = () => { const values = new Map(); return { get: async (key) => values.get(key), put: async (key, value) => { values.set(key, value); } }; };
+  const storage = () => { const values = new Map(); return { get: async (key) => values.get(key), put: async (key, value) => { values.set(key, value); }, delete: async (key) => values.delete(key) }; };
   return { idFromName: (name) => name, get: (name) => { if (!made.has(name)) made.set(name, queued(new Once({ storage: storage() }))); return made.get(name); } };
 }
 

@@ -60,6 +60,21 @@ test("a device id can't be used for two serials, and a refused try doesn't use t
   assert.equal((await redeemSerial(env, b.access, other)).status, 200);
 });
 
+test("a device that tried a used serial can still use a new one, and a blocked id stays blocked", async () => {
+  const env = makeEnv(), used = await makeSerial(env), fresh = await makeSerial(env), first = randomUUID(), late = randomUUID();
+  const { token } = await (await redeemSerial(env, used.access, first)).json();
+  assert.equal((await redeemSerial(env, used.access, late)).status, 403, "someone else has it");
+  assert.equal((await redeemSerial(env, fresh.access, late)).status, 200, "the new one works");
+  assert.equal((await send(env, "GET", "/v1/files", { token })).status, 200, "and the first device keeps its access");
+  assert.equal((await redeemSerial(env, used.access, first)).status, 200, "also when it asks again");
+  // The owner cuts the first device off. Its id never works again, whatever else it tries.
+  await env.VAULT.delete("passrat/serial-" + used.id + ".json");
+  const next = await makeSerial(env), taken = await makeSerial(env);
+  await redeemSerial(env, taken.access, randomUUID());
+  assert.equal((await redeemSerial(env, taken.access, first)).status, 403);
+  assert.equal((await redeemSerial(env, next.access, first)).status, 403, "a removed id stays blocked");
+});
+
 test("a token works only while its serial is still there, and only as the latest one", async () => {
   const env = makeEnv(), { access, id } = await makeSerial(env), device = randomUUID();
   const { token } = await (await redeemSerial(env, access, device)).json();
@@ -148,6 +163,7 @@ test("a PC's last-seen time is written at most once an hour", async () => {
 test("a Durable Object gives its first caller the claim, and checks a token by its hash", async () => {
   const env = makeEnv(), one = env.ONCE.get("serial x");
   assert.equal(await one.claim("a"), true); assert.equal(await one.claim("b"), false, "the second caller is refused"); assert.equal(await one.claim("a"), true, "the first may ask again");
+  await one.release("b"); assert.equal(await one.claim("b"), false, "only the one who has it can give it back");
   assert.equal(await one.check(sha("t")), null, "no token yet");
   await one.setToken(sha("t"));
   assert.equal(await one.check(sha("u")), null, "a wrong token");

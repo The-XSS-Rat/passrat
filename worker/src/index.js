@@ -30,6 +30,8 @@ export class Once extends DurableObject {
     await this.ctx.storage.put("by", who);
     return true;
   }
+  /** Gives the claim back, but only for the one who has it. */
+  async release(who) { if ((await this.ctx.storage.get("by")) === who) await this.ctx.storage.delete("by"); }
   async setToken(hash) { await this.ctx.storage.put("token", hash); }
   /** The device this token is for, and whether it's time to note that it was seen. */
   async check(hash) {
@@ -56,7 +58,12 @@ async function redeem(request, env) {
   const used = await readJSON(env, `used-${id}.json`);
   if (!used && !(serial.expires > now())) return fail("bad_serial", 403);
   // The device first: a device id that belongs to another serial must not use this one up.
-  if (!(await once(env, `device ${device}`).claim(id)) || !(await once(env, `serial ${id}`).claim(device))) return fail("bad_serial", 403);
+  if (!(await once(env, `device ${device}`).claim(id))) return fail("bad_serial", 403);
+  if (!(await once(env, `serial ${id}`).claim(device))) {
+    // Another device has this serial. This one stays free for the next: the Windows and Linux apps keep their id after a refusal.
+    await once(env, `device ${device}`).release(id);
+    return fail("bad_serial", 403);
+  }
   const token = `${id}.${hex(crypto.getRandomValues(new Uint8Array(32)))}`;
   await once(env, `serial ${id}`).setToken(await sha(token));
   await writeJSON(env, `used-${id}.json`, { device, at: used?.at ?? now(), seen: now() });
