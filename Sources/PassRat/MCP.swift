@@ -79,8 +79,11 @@ enum MCP {
         tool("withdraw_question", "Take a question from ask_person off the screen, such as when the person answered in the chat.", ["question_id": "id from ask_person"], ["question_id"], readOnly: false),
     ]
 
-    static func run() {
-        while let line = Swift.readLine() {
+    /// Reads and writes lines. Tests put their own in place of the real ones.
+    static func run(read: () -> String? = { Swift.readLine() }, write: @escaping (Data) -> Void = { FileHandle.standardOutput.write($0) }) {
+        func answer(_ id: Any, _ result: [String: Any]) { put(["jsonrpc": "2.0", "id": id, "result": result]) }
+        func put(_ value: [String: Any]) { write(try! JSONSerialization.data(withJSONObject: value) + [10]) }
+        while let line = read() {
             guard let message = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                   let id = message["id"], !(id is NSNull), let method = message["method"] as? String else { continue }
             let params = message["params"] as? [String: Any] ?? [:]
@@ -95,7 +98,7 @@ enum MCP {
                 var text = reply.message
                 for login in reply.logins ?? [] { text += "\n- \(login.id) | \(login.hasSite ? login.site : "\(login.title) (no website)") | \(login.username)\(login.version.map { " | two passwords exist, this one was \($0)" } ?? "")\(login.ready ? "" : " | waiting for approval on another Mac")" }
                 answer(id, ["content": [["type": "text", "text": text]], "isError": !reply.ok])
-            default: write(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found"]])
+            default: put(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found"]])
             }
         }
     }
@@ -128,28 +131,24 @@ enum MCP {
     }
 
     /// Asks the running app, and starts it first when needed.
-    static func send(_ request: Request) -> Reply {
+    static func send(_ request: Request, tries: Int = 25, open: () -> Void = { launch() }) -> Reply {
         var request = request
         if request.from == nil { request.token = ProcessInfo.processInfo.environment["PASSRAT_AGENT"] }
         if let reply = Socket.ask(request) { return reply }
-        let open = Process()
-        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        open.arguments = ["-g", Bundle.main.bundlePath]
-        open.standardOutput = FileHandle.nullDevice
-        open.standardError = FileHandle.nullDevice
-        try? open.run()
-        for _ in 0..<25 {
+        open()
+        for _ in 0..<tries {
             usleep(200_000)
             if let reply = Socket.ask(request) { return reply }
         }
         return Reply(ok: false, message: "PassRat is not running. Ask the person to open the PassRat app on this Mac.", code: "noApp")
     }
 
-    private static func answer(_ id: Any, _ result: [String: Any]) { write(["jsonrpc": "2.0", "id": id, "result": result]) }
-
-    private static func write(_ value: [String: Any]) {
-        guard var data = try? JSONSerialization.data(withJSONObject: value) else { return }
-        data.append(10)
-        FileHandle.standardOutput.write(data)
+    static func launch(with program: String = "/usr/bin/open", _ app: String = Bundle.main.bundlePath) {
+        let open = Process()
+        open.executableURL = URL(fileURLWithPath: program)
+        open.arguments = ["-g", app]
+        open.standardOutput = FileHandle.nullDevice
+        open.standardError = FileHandle.nullDevice
+        try? open.run()
     }
 }

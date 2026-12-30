@@ -30,10 +30,7 @@ final class ShareModel: ObservableObject {
     }
 
     /// iCloud Drive, when it's on for this Mac.
-    static var usual: URL? {
-        let cloud = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
-        return FileManager.default.ubiquityIdentityToken != nil || FileManager.default.fileExists(atPath: cloud.path) ? cloud.appendingPathComponent("PassRat") : nil
-    }
+    static var usual: URL? { Surroundings.cloudDrive()?.appendingPathComponent("PassRat") }
 
     private func tick() {
         ticks += 1

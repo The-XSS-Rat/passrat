@@ -11,6 +11,8 @@ final class Stage {
     private static var wanted: String?
     private static var chosen = false
 
+    /// A window that PassRat made itself.
+    init(_ window: NSWindow) { Self.prepare; self.window = window; settle() }
     init<V: View>(_ view: V, width: CGFloat = 900, height: CGFloat = 900) {
         Self.prepare
         window = QuietWindow(contentRect: NSRect(x: -20000, y: -20000, width: width, height: height), styleMask: [.titled], backing: .buffered, defer: false)

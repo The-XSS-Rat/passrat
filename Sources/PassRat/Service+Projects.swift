@@ -30,9 +30,9 @@ final class Allowances {
 
     func values(_ key: Key) -> [String: String]? { lock.withLock { items[key].flatMap { $0.until > Date() ? $0.values : nil } } }
 
-    func keep(_ key: Key, _ values: [String: String]) {
-        lock.withLock { items[key] = (values, Date().addingTimeInterval(3600)) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 3601) { [weak self] in self?.drop { _, until in until <= Date() } }
+    func keep(_ key: Key, _ values: [String: String], for time: TimeInterval = 3600) {
+        lock.withLock { items[key] = (values, Date().addingTimeInterval(time)) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + time + 1) { [weak self] in self?.drop { _, until in until <= Date() } }
         changed?()
     }
     func drop(where matches: (Key, Date) -> Bool = { _, _ in true }) {

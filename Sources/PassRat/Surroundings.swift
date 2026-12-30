@@ -17,6 +17,11 @@ enum Surroundings {
     }
     /// Whether the person clicked the first button.
     static var confirm: (NSAlert) -> Bool = { $0.runModal() == .alertFirstButtonReturn }
+    /// The folder of iCloud Drive, when it's on for this Mac.
+    static var cloudDrive: () -> URL? = {
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
+        return FileManager.default.ubiquityIdentityToken != nil || FileManager.default.fileExists(atPath: folder.path) ? folder : nil
+    }
     static var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     static var show: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     static var mayFill: () -> Bool = AXIsProcessTrusted
@@ -24,4 +29,28 @@ enum Surroundings {
     static var filler: (Browser) -> Filler = { $0.filler }
     static var wake: (pid_t) -> Void = { Filler.wake(pid: $0) }
     static var settings = UserDefaults.standard
+
+    // MARK: The app itself
+
+    static var appear: (NSWindow, _ inFront: Bool) -> Void = { window, inFront in if inFront { window.makeKeyAndOrderFront(nil) } else { window.orderFront(nil) } }
+    /// Above everything, also when another app is in use.
+    static var float: (NSWindow) -> Void = { $0.orderFrontRegardless() }
+    static var activate: () -> Void = { NSApp.activate(ignoringOtherApps: true) }
+    static var showInDock: (Bool) -> Void = { NSApp.setActivationPolicy($0 ? .regular : .accessory) }
+    static var hide: () -> Void = { NSApp.hide(nil) }
+    static var quit: () -> Void = { NSApp.terminate(nil) }
+    static var exit: (Int32) -> Void = { Darwin.exit($0) }
+    static var ping: () -> Void = { NSSound(named: "Ping")?.play() }
+    static var statusItem: () -> NSStatusItem = { NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength) }
+    static var trash: (URL) -> Void = { try? FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    /// Other running copies of PassRat, by their app's place.
+    static var copies: () -> [Copy] = { NSRunningApplication.runningApplications(withBundleIdentifier: Installer.bundleID).filter { $0 != .current }.map { app in Copy(place: app.bundleURL, quit: { app.terminate() }, isGone: { app.isTerminated }) } }
+    struct Copy { let place: URL?; let quit: () -> Void; let isGone: () -> Bool }
+    /// Runs a command as administrator. macOS asks for the Mac password.
+    static var asAdministrator: (String) -> Void = { command in
+        let quoted = command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        NSAppleScript(source: "do shell script \"\(quoted)\" with administrator privileges")?.executeAndReturnError(nil)
+    }
+    /// Opens the list in System Settings when PassRat may not fill pages yet, and says whether it may.
+    static var askToFill: () -> Bool = { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
 }

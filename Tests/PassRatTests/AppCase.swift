@@ -37,6 +37,12 @@ class AppCase: XCTestCase {
     var asked: [String] = [], approves = true
     /// What the person picks in the next panel, and whether they click the first button of an alert.
     var picks: [URL] = [], confirms = true, alerts: [String] = []
+    /// Windows that came up. They are see-through and take no clicks.
+    var windows: [NSWindow] = []
+    /// What the app did to itself: "activate", "dock", "no dock", "hide", "quit", "exit 1", "ping" and "trash name".
+    var did: [String] = [], copies: [Surroundings.Copy] = [], commands: [String] = [], statusItem: NSStatusItem!
+    /// Where iCloud Drive is, for a test that has one. Never the real one: another PassRat would find made-up Macs there.
+    var cloudDrive: URL?
     var opened: [URL] = [], mayFill = false, browserPID: pid_t?
 
     override func setUpWithError() throws {
@@ -46,12 +52,31 @@ class AppCase: XCTestCase {
         Surroundings.board = NSPasteboard.withUniqueName()
         Surroundings.pick = { [unowned self] _ in picks }
         Surroundings.confirm = { [unowned self] in alerts.append($0.messageText); return confirms }
+        Surroundings.cloudDrive = { [unowned self] in cloudDrive }
         Surroundings.open = { [unowned self] in opened.append($0) }
         Surroundings.show = { [unowned self] in opened.append($0) }
         Surroundings.mayFill = { [unowned self] in mayFill }
         Surroundings.pid = { [unowned self] _ in browserPID }
         Surroundings.filler = { _ in Filler(shellOrigins: [], screen: .init(value: { _, _ in nil }, set: { _, _, _ in false }, pause: { _ in })) }
         Surroundings.wake = { _ in }
+        let appear: (NSWindow) -> Void = { [unowned self] in $0.alphaValue = 0; $0.ignoresMouseEvents = true; if !windows.contains($0) { windows.append($0) } }
+        Surroundings.appear = { window, _ in appear(window) }
+        Surroundings.float = { window in appear(window); window.orderFrontRegardless() }
+        Surroundings.activate = { [unowned self] in did.append("activate") }
+        Surroundings.showInDock = { [unowned self] in did.append($0 ? "dock" : "no dock") }
+        Surroundings.hide = { [unowned self] in did.append("hide") }
+        Surroundings.quit = { [unowned self] in did.append("quit") }
+        Surroundings.exit = { [unowned self] in did.append("exit \($0)") }
+        Surroundings.ping = { [unowned self] in did.append("ping") }
+        Surroundings.trash = { [unowned self] in did.append("trash \($0.lastPathComponent)") }
+        Surroundings.copies = { [unowned self] in copies }
+        Surroundings.asAdministrator = { [unowned self] in commands.append($0) }
+        Surroundings.askToFill = { [unowned self] in mayFill }
+        // A real place in the menu bar, but nothing to see there.
+        Surroundings.statusItem = { [unowned self] in statusItem = NSStatusBar.system.statusItem(withLength: 0); statusItem.isVisible = false; return statusItem }
+        // Short, because the address of a socket can't be long.
+        Socket.folder = URL(fileURLWithPath: "/tmp/passrat-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: Socket.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         Surroundings.settings = UserDefaults(suiteName: "PassRatTests.\(dir.lastPathComponent)")!
 
         vault = try Vault(directory: dir, key: SoftKey(), name: "Test Mac")
@@ -65,6 +90,8 @@ class AppCase: XCTestCase {
         share = ShareModel(sharing)
     }
     override func tearDown() {
+        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+        try? FileManager.default.removeItem(at: Socket.folder)
         Surroundings.settings.removePersistentDomain(forName: "PassRatTests.\(dir.lastPathComponent)")
         Surroundings.board.releaseGlobally()
         try? FileManager.default.removeItem(at: dir)

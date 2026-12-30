@@ -15,11 +15,12 @@ final class Unlock {
 
     // For tests, which can't touch a sensor or wait a day.
     var now: () -> UInt64 = { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) } // keeps counting during sleep, and nobody can set it back
-    var ask: (LAContext, String) -> Bool = { context, reason in
+    var patience: TimeInterval = 120
+    lazy var ask: (LAContext, String) -> Bool = { [unowned self] context, reason in
         let done = DispatchSemaphore(value: 0)
         var approved = false
         Surroundings.approve(context, reason) { approved = $0; done.signal() }
-        if done.wait(timeout: .now() + 120) == .timedOut { context.invalidate(); done.wait() }
+        if done.wait(timeout: .now() + patience) == .timedOut { context.invalidate(); done.wait() }
         return approved
     }
 

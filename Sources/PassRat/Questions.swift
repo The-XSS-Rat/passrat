@@ -283,7 +283,7 @@ final class QuestionDesk: ObservableObject {
         if new {
             show()
             // An agent that keeps asking can't keep ringing.
-            if Date().timeIntervalSince(rang) > 10 { rang = Date(); NSSound(named: "Ping")?.play() }
+            if Date().timeIntervalSince(rang) > 10 { rang = Date(); Surroundings.ping() }
         } else if panel?.isVisible == true { place() }
     }
 
@@ -295,7 +295,7 @@ final class QuestionDesk: ObservableObject {
         if asked || panel?.isVisible != true { input.shown() }
         if asked { isCentered = true }
         place(on: asked ? NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } : nil)
-        panel?.orderFrontRegardless()
+        if let panel { Surroundings.float(panel) }
     }
     func hide() { panel?.orderOut(nil); isCentered = false }
 
