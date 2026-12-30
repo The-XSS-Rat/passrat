@@ -30,6 +30,22 @@ enum Surroundings {
         guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil, camera() != nil else { return nil }
         return await AVCaptureDevice.requestAccess(for: .video)
     }
+    /// Shows what the camera sees, and tells the reader which QR codes are in it.
+    static var film: (AVCaptureSession, AVCaptureMetadataOutputObjectsDelegate) -> Void = { session, reader in
+        guard let device = camera(), let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else { return }
+        let output = AVCaptureMetadataOutput()
+        session.beginConfiguration()
+        // An export of ten accounts is a dense code.
+        if session.canSetSessionPreset(.high) { session.sessionPreset = .high }
+        session.addInput(input)
+        if session.canAddOutput(output) {
+            session.addOutput(output)
+            output.setMetadataObjectsDelegate(reader, queue: .main)
+            if output.availableMetadataObjectTypes.contains(.qr) { output.metadataObjectTypes = [.qr] }
+        }
+        session.commitConfiguration()
+        session.startRunning()
+    }
     static var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     static var show: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     static var mayFill: () -> Bool = AXIsProcessTrusted
@@ -43,6 +59,8 @@ enum Surroundings {
     static var keychain = Keychain()
     struct Keychain { var update = SecItemUpdate, add = SecItemAdd, find = SecItemCopyMatching }
     static var bucket: (R2Place, R2Key) -> SyncStore = { R2Store(place: $0, key: $1) }
+    /// The Worker at this address, for a PassRat of this version.
+    static var line: (String, String) -> MemberLine = { WorkerLine(base: URL(string: "https://\($0)")!, agent: "PassRat-Mac/\($1)") }
     /// What a server says, or nothing when it can't be reached.
     static var ask: (URLRequest) -> Data? = { request in
         var found: Data?

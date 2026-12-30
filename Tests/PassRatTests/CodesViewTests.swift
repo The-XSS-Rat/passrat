@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreImage
 import LocalAuthentication
 import XCTest
@@ -56,5 +57,13 @@ final class CodesViewTests: AppCase {
         }
         var read: [String] = []; let reader = CameraPicture.Reader { read.append($0) }
         reader.saw(["a", "a"]); reader.saw(["a"]); reader.saw(["b"]); XCTAssertEqual(read, ["a", "b"], "one code is seen many times a second")
+    }
+
+    func testTheCameraReadsACode() throws {
+        camera = true; let stage = window(); stage.press("Use Camera"); XCTAssertTrue(stage.wait { !self.films.isEmpty })
+        let reader = try XCTUnwrap(films.first?.reader as? CameraPicture.Reader); reader.saw(["otpauth://totp/Made%20up:rat?secret=JBSWY3DPEHPK3PXP&issuer=Made%20up"])
+        XCTAssertTrue(stage.wait { stage.has("Made up") })
+        // What the camera hands over: something that isn't a code is skipped.
+        let output = AVCaptureMetadataOutput(); reader.metadataOutput(output, didOutput: [], from: AVCaptureConnection(inputPorts: [], output: output))
     }
 }

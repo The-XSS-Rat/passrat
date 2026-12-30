@@ -184,11 +184,11 @@ final class StorageViewTests: AppCase {
         XCTAssertTrue(stage.wait { stage.has("Only on this Mac: all logins.") })
         stage.press("Choose What Is Shared…"); form = try stage.sheet(); form.press("Logins (2)"); form.close(with: "Save"); XCTAssertTrue(stage.wait { self.share.state.leaveOut.isEmpty })
 
-        stage.press("Move Out of R2…"); form = try stage.sheet(); form.close(with: "Move"); XCTAssertNil(share.state.home); XCTAssertNil(R2Keychain.load(place))
+        stage.press("Move Out of R2…"); form = try stage.sheet(); form.press("This Mac only"); form.close(with: "Move"); XCTAssertNil(share.state.home); XCTAssertNil(R2Keychain.load(place))
     }
 
     func testBackupsOpenFromStorage() throws {
         let stage = Stage(StorageView(model: share, app: model))
-        for name in ["Save Backup…", "Restore Backup…"] { stage.press(name); try stage.sheet().close(with: "Cancel") }
+        for name in ["Save Backup…", "Restore Backup…"] { stage.press(name); try stage.sheet().close(with: "Close") }
     }
 }

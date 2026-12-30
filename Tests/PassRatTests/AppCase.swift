@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CryptoKit
 import LocalAuthentication
 import XCTest
@@ -50,6 +51,8 @@ class AppCase: XCTestCase {
     var askedByChrome = false
     /// Whether the camera may be used. Nothing is no camera.
     var camera: Bool?
+    /// What would show the camera.
+    var films: [(session: AVCaptureSession, reader: AVCaptureMetadataOutputObjectsDelegate)] = []
     /// The box someone types in, when a test has one.
     var editor: NSTextView?
     /// What was asked of a server, and what it says.
@@ -60,7 +63,7 @@ class AppCase: XCTestCase {
 
     /// The real steps that only look at this Mac or do nothing to it, kept before the first test replaces them.
     static let real = (cloudDrive: Surroundings.cloudDrive, pid: Surroundings.pid, filler: Surroundings.filler, isChrome: Surroundings.isChrome, wake: Surroundings.wake, copies: Surroundings.copies,
-                       trash: Surroundings.trash, appear: Surroundings.appear, float: Surroundings.float, mayFill: Surroundings.mayFill, camera: Surroundings.camera, mayUseCamera: Surroundings.mayUseCamera, editor: Surroundings.editor, bucket: Surroundings.bucket, ask: Surroundings.ask)
+                       trash: Surroundings.trash, appear: Surroundings.appear, float: Surroundings.float, mayFill: Surroundings.mayFill, camera: Surroundings.camera, mayUseCamera: Surroundings.mayUseCamera, editor: Surroundings.editor, bucket: Surroundings.bucket, ask: Surroundings.ask, line: Surroundings.line)
     override func setUpWithError() throws {
         _ = Self.real
         dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -71,6 +74,7 @@ class AppCase: XCTestCase {
         Surroundings.confirm = { [unowned self] in alerts.append($0.messageText); return confirms }
         Surroundings.cloudDrive = { [unowned self] in cloudDrive }
         Surroundings.camera = { nil }
+        Surroundings.film = { [unowned self] in films.append(($0, $1)) }
         Surroundings.editor = { [unowned self] in editor }
         Surroundings.startApp = { [unowned self] in did.append("start") }
         Surroundings.mayUseCamera = { [unowned self] in camera }
@@ -133,9 +137,9 @@ class AppCase: XCTestCase {
     }
 
     /// Puts sharing in the made-up bucket, with a Worker, so links and devices work.
-    func moveToCloud() throws {
+    func moveToCloud(worker: Bool = true) throws {
         _ = try sharing.moveToCloud(R2Place(endpoint: URL(string: "https://test.invalid")!, bucket: "made-up"), store: bucket, leaveOut: [], tidy: false)
-        try sharing.setWorker("passrat.example.workers.dev")
+        if worker { try sharing.setWorker("passrat.example.workers.dev") }
         share = ShareModel(sharing)
     }
     /// Lets the main thread work until something is true.

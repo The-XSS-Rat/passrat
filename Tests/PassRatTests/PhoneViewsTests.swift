@@ -224,4 +224,23 @@ final class PhoneViewsTests: AppCase {
         XCTAssertTrue(wait { !self.bucket.files.keys.contains { $0.hasPrefix("phone-") } })
         XCTAssertNil(phones.waiting)
     }
+
+    /// A phone that waits for approval, with the number on both sides.
+    private func waiting(_ phones: Phones, _ place: @escaping () throws -> SyncStore) throws -> PhoneModel {
+        let model = PhoneModel(phones) { (store: try place(), host: "passrat.example.workers.dev") }; model.makeCode("My iPhone"); XCTAssertTrue(wait { model.code != nil })
+        let invite = try XCTUnwrap(phones.waiting); bucket.files["phone-\(invite.id).bin"] = try answerToCode(invite); return model
+    }
+
+    func testTheWindowLooksForThePhoneByItself() throws {
+        hurry(); let model = try waiting(try keepPhones([], in: dir, line: line)) { self.bucket }, stage = Stage(AddPhoneView(model: model, close: {}, name: "My iPhone")); XCTAssertTrue(stage.wait { stage.has("Is this your phone?") })
+    }
+
+    func testAnApprovalWithoutAConnectionStartsAgain() throws {
+        struct Offline: Error {}
+        var online = true; let phones = try keepPhones([], in: dir, line: line), model = try waiting(phones) { if online { return self.bucket }; throw Offline() }
+        // Nothing to allow yet, and a look without a connection says nothing.
+        model.allow("My iPhone") { XCTFail("nothing to allow") }; online = false; model.look(); RunLoop.main.run(until: Date().addingTimeInterval(0.3)); XCTAssertNotNil(model.code); XCTAssertEqual(model.note, "")
+        online = true; model.look(); XCTAssertTrue(wait { model.number != nil }); online = false
+        model.allow("My iPhone") { XCTFail("not added") }; XCTAssertTrue(wait { !model.busy }); XCTAssertNil(model.code); XCTAssertNil(model.number); XCTAssertFalse(model.note.isEmpty); XCTAssertTrue(phones.all.isEmpty)
+    }
 }

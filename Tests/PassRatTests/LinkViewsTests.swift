@@ -131,4 +131,21 @@ final class LinkViewsTests: AppCase {
         XCTAssertTrue(stage.has(share.note))
         XCTAssertFalse(stage.has("The link is ready"))
     }
+
+    func testAWorkerIsConnected() throws {
+        try moveToCloud(worker: false); answer = Data("{\"error\":\"cut_off\"}".utf8); let stage = Stage(LinksView(model: share, app: model)); stage.type("made-up.example.workers.dev", in: 0); stage.press("Connect")
+        XCTAssertTrue(stage.wait { self.share.worker == "made-up.example.workers.dev" })
+    }
+
+    func testTheListKeepsItselfFreshAndSaysWhatWentWrong() throws {
+        try moveToCloud(); hurry(); let stage = Stage(LinksView(model: share, app: model)); share.note = "Made up"; XCTAssertTrue(stage.wait { stage.has("Made up") })
+        _ = try sharing.makeLink(.text("blue"), label: "Later", lasts: 3600); XCTAssertTrue(stage.wait { stage.has("Later") })
+    }
+
+    func testAFileIsSentUnlessItIsTooLarge() throws {
+        try moveToCloud(); let file = dir.appendingPathComponent("notes.txt"); try Data("blue".utf8).write(to: file)
+        let stage = Stage(SendOnceView(model: share, vault: service.vault, source: .disk(file), close: {})); stage.press("Make Link"); XCTAssertTrue(stage.wait { stage.has("https://") })
+        let large = dir.appendingPathComponent("large.bin"); FileManager.default.createFile(atPath: large.path, contents: nil); let handle = try FileHandle(forWritingTo: large); try handle.truncate(atOffset: UInt64(Vault.largestFile) + 1); try handle.close()
+        let other = Stage(SendOnceView(model: share, vault: service.vault, source: .disk(large), close: {})); other.press("Make Link"); XCTAssertTrue(other.wait { other.has(PassRatError.fileTooLarge.localizedDescription) })
+    }
 }

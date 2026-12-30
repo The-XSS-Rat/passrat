@@ -217,21 +217,7 @@ struct CameraPicture: NSViewRepresentable {
         init(_ read: @escaping (String) -> Void) { self.read = read }
 
         func start() {
-            queue.async { [self] in
-                guard let device = Surroundings.camera(), let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else { return }
-                let output = AVCaptureMetadataOutput()
-                session.beginConfiguration()
-                // An export of ten accounts is a dense code.
-                if session.canSetSessionPreset(.high) { session.sessionPreset = .high }
-                session.addInput(input)
-                if session.canAddOutput(output) {
-                    session.addOutput(output)
-                    output.setMetadataObjectsDelegate(self, queue: .main)
-                    if output.availableMetadataObjectTypes.contains(.qr) { output.metadataObjectTypes = [.qr] }
-                }
-                session.commitConfiguration()
-                session.startRunning()
-            }
+            queue.async { [self] in Surroundings.film(session, self) }
         }
 
         func stop() { queue.async { [session] in session.stopRunning() } }

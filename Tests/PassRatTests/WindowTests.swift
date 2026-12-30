@@ -382,11 +382,11 @@ final class WindowTests: AppCase {
     func testSyncAndPickOpenFromAProject() throws {
         let stage = Stage(ProjectView(model: model, project: project, edit: {})); stage.press("From Logins…"); let pick = try stage.sheet()
         XCTAssertTrue(pick.has("Add saved logins to Backend, dev")); pick.close(with: "Cancel")
-        stage.press("Sync to GitHub…"); try stage.sheet().press("Open GitHub"); XCTAssertEqual(model.section, .github); try stage.sheet().close(with: "Cancel")
+        stage.press("Sync to GitHub…"); try stage.sheet().close(with: "Connect…"); XCTAssertEqual(model.section, .github)
     }
 
     func testSetupLeadsToStorage() {
-        model.section = .setup; let stage = Stage(mainView()); stage.press("Share…"); XCTAssertEqual(model.section, .storage)
+        model.section = .setup; let stage = Stage(mainView()); stage.press("Share"); XCTAssertEqual(model.section, .storage)
     }
 
     // MARK: From another device

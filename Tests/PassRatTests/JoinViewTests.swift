@@ -127,4 +127,25 @@ final class JoinViewTests: AppCase {
         XCTAssertTrue(stage.has("The access of this Mac was removed, so what was shared with it is deleted here. Your own items are still here."))
         XCTAssertTrue(stage.has("Use a Serial Key…"), "a new serial key is the only way back")
     }
+
+    func testTheDeviceThisMacIs() throws {
+        guard SecureEnclave.isAvailable else { throw XCTSkip("needs the chip") }
+        let folder = dir.appendingPathComponent("chip"); try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var places: [String] = []; Surroundings.line = { [unowned self] place, _ in places.append(place); return line }
+        let serial = try macWithSerial(), member = try JoinModel.member(try Vault(directory: folder, key: SoftKey(), name: "Device"), folder); defer { MemberKeychain().delete() }
+        try member.join(serial); XCTAssertEqual(places.first, "passrat.example.workers.dev"); XCTAssertNotNil(try MemberKeychain().load())
+        XCTAssertTrue(Self.real.line("a.example", "1") is WorkerLine)
+    }
+
+    func testItSyncsByItselfWhileItWaits() throws {
+        hurry(); let serial = try macWithSerial(), (_, _, join) = try device(); var fine: Bool?
+        join.join(serial) { fine = $0 }; XCTAssertTrue(wait { fine == true })
+        XCTAssertTrue(wait { self.share.sync(); self.sharing.sync(); if case .joining(_?) = join.state { return true }; return false })
+    }
+
+    func testAJoinThatFailsForAnotherReasonIsSaid() throws {
+        let serial = try macWithSerial(), (_, member, _) = try device(); let folder = dir.appendingPathComponent("device")
+        let join = JoinModel(member); try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path); defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        var fine: Bool?; join.join(serial) { fine = $0 }; XCTAssertTrue(wait { fine != nil }); XCTAssertEqual(fine, false); XCTAssertEqual(join.note, "That did not work.")
+    }
 }

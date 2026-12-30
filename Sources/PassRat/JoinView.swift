@@ -20,9 +20,7 @@ final class JoinModel: ObservableObject {
 
     static func member(_ vault: Vault, _ directory: URL) throws -> Member {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
-        return Member(directory: directory, vault: vault, syncKey: try Sharing.chipKey(directory: directory), tokens: MemberKeychain(), files: true) {
-            WorkerLine(base: URL(string: "https://\($0)")!, agent: "PassRat-Mac/\(version)")
-        }
+        return Member(directory: directory, vault: vault, syncKey: try Sharing.chipKey(directory: directory), tokens: MemberKeychain(), files: true) { Surroundings.line($0, version) }
     }
 
     private var isJoining: Bool { if case .joining = state { return true }; return false }
