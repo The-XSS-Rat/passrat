@@ -27,6 +27,8 @@ enum Surroundings {
     static var mayFill: () -> Bool = AXIsProcessTrusted
     static var pid: (Browser) -> pid_t? = { $0.genuine }
     static var filler: (Browser) -> Filler = { $0.filler }
+    /// Whether the real Chrome started this process.
+    static var isChrome: (pid_t) -> Bool = { Browser.chrome.started($0) }
     static var wake: (pid_t) -> Void = { Filler.wake(pid: $0) }
     static var settings = UserDefaults.standard
 

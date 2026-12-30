@@ -1,0 +1,211 @@
+import AppKit
+import CryptoKit
+import XCTest
+@testable import PassRat
+@testable import PassRatCore
+
+/// PassRat as a whole: starting up, its menu and the windows it opens. With a made-up vault, home folder and Applications folder.
+final class MenuAppTests: AppCase {
+    private struct Silent: PushLine { func send(_ request: URLRequest) -> Int? { 201 } }
+    private struct NoToken: TokenPlace { func load() -> String? { nil }; func save(_ token: String) {}; func delete() {} }
+    private var home: URL { dir.appendingPathComponent("home") }
+    private let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    private var app: URL { home.appendingPathComponent("Applications/PassRat.app") }
+    private var parts: AppDelegate.Parts!
+    private var delegate: AppDelegate!
+    private var updater: Updater?
+    private var mainMenu: NSMenu?
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        mainMenu = NSApplication.shared.mainMenu
+        try copy(at: app)
+        parts = AppDelegate.Parts()
+        parts.folder = dir; parts.app = app
+        var installer = Installer(app: app, home: home); installer.programs = []; installer.shared = dir.appendingPathComponent("Applications"); parts.installer = installer
+        parts.vault = { [vault] _ in vault! }; parts.sharing = { [sharing] _, _ in sharing! }
+        parts.member = { vault, folder in Member(directory: folder, vault: vault, syncKey: P256.KeyAgreement.PrivateKey(), tokens: NoToken(), files: false) { WorkerLine(base: URL(string: "https://\($0)")!, agent: "test") } }
+        parts.phones = { try Phones(directory: $0, line: Silent()) }
+        parts.github = .init(load: { nil }, save: { _ in }, delete: {}, send: { _ in throw GitHubProblem.noToken }, approve: { withApproval($0, $1, done: $2) })
+        parts.updater = { [unowned self] app in
+            var requirement: SecRequirement?; SecRequirementCreateWithString("identifier \"example.passrat\"" as CFString, [], &requirement)
+            updater = Updater(app: app, finder: UpdateFinder(key: P256.Signing.PrivateKey().publicKey, build: 1), requirement: requirement!); return updater
+        }
+        Surroundings.settings.set(version, forKey: "setUp") // the setup page was shown for this version
+    }
+    override func tearDown() {
+        windows.forEach { $0.close() }
+        NSApp.mainMenu = mainMenu; delegate = nil
+        super.tearDown()
+    }
+
+    private func copy(at app: URL) throws {
+        try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents/Resources/extension"), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: app.appendingPathComponent("Contents/Resources/extension/manifest.json"))
+        XCTAssertTrue(NSDictionary(dictionary: ["CFBundleIdentifier": Installer.bundleID]).write(to: app.appendingPathComponent("Contents/Info.plist"), atomically: true))
+    }
+    private func start() { delegate = AppDelegate(parts); delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification)) }
+    /// A phone that gets alerts, so waiting windows are watched.
+    private func addPhone() throws {
+        let phone: [String: Any] = ["id": "p1", "name": "My iPhone", "added": 0, "endpoint": "https://web.push.apple.com/x", "host": "passrat.example.workers.dev",
+                                    "publicKey": P256.KeyAgreement.PrivateKey().publicKey.x963Representation.base64EncodedString(), "auth": Data(count: 16).base64EncodedString(), "key": Data(count: 32).base64EncodedString()]
+        try JSONSerialization.data(withJSONObject: ["sender": P256.Signing.PrivateKey().rawRepresentation.base64EncodedString(), "phones": [phone]]).write(to: dir.appendingPathComponent("phones.json"))
+    }
+    private func shown(_ name: String) -> NSWindow? { windows.last { $0.identifier?.rawValue == name && $0.contentViewController != nil } }
+    private func stage(_ name: String, file: StaticString = #filePath, line: UInt = #line) throws -> Stage { wait(file: file, line: line) { shown(name) != nil }; return Stage(try XCTUnwrap(shown(name), file: file, line: line)) }
+    private func entry(_ title: String) throws -> NSMenuItem { try XCTUnwrap(statusItem.menu?.items.first { $0.title.hasPrefix(title) }, title) }
+    private func choose(_ title: String) throws { let item = try entry(title); XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item)) }
+    private func send(_ action: String, _ change: (inout Request) -> Void = { _ in }) -> Reply? { var request = Request(action: action); change(&request); return away { [request] in Socket.ask(request) } }
+    /// Asks, and lets the test answer in the window meanwhile.
+    private func send(_ action: String, _ change: (inout Request) -> Void, during: () throws -> Void) throws -> Reply {
+        var request = Request(action: action), reply: Reply??; change(&request)
+        DispatchQueue.global().async { [request] in let got = Socket.ask(request); DispatchQueue.main.async { reply = .some(got) } }
+        try during(); wait { reply != nil }
+        return try XCTUnwrap(reply!)
+    }
+
+    // MARK: Starting
+
+    func testStartsAndShowsItsMenu() throws {
+        Surroundings.settings.set("old", forKey: "setUp"); start()
+        XCTAssertEqual(alerts, []); XCTAssertEqual(Surroundings.settings.string(forKey: "setUp"), version)
+        XCTAssertNotNil(shown("main"), "the setup page, once for each version"); XCTAssertTrue(did.contains("dock"))
+        XCTAssertEqual(NSApp.mainMenu?.items.compactMap(\.submenu?.title), ["PassRat", "Edit", "Window"])
+        wait { FileManager.default.fileExists(atPath: self.home.appendingPathComponent("Applications/PassRat Chrome Extension/manifest.json").path) }
+        let menu = try XCTUnwrap(statusItem.menu); delegate.menuNeedsUpdate(menu)
+        XCTAssertTrue(try entry("Lock Now").isHidden); XCTAssertTrue(try entry("Fill In 0").isHidden); XCTAssertTrue(try entry("Version").title.hasPrefix("Version"))
+        for (title, section) in [("Open PassRat…", nil), ("Registration Information…", Section.registration), ("Import…", .importing), ("Setup…", .setup), ("Fill In", .github)] as [(String, Section?)] {
+            try choose(title); if section == .registration { XCTAssertEqual(shown("main")?.sharingType, NSWindow.SharingType.none, "not in screenshots") } else { XCTAssertEqual(shown("main")?.sharingType, .readOnly) }
+        }
+        XCTAssertEqual(windows.filter { $0.identifier?.rawValue == "main" }.count, 1); XCTAssertTrue(delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+        did = []; shown("main")?.close(); XCTAssertEqual(did, ["no dock"])
+        try choose("Add Login…"); XCTAssertTrue(try stage("entry").has("Add a login") || shown("entry")?.title == "Add a login"); XCTAssertEqual(shown("entry")?.sharingType, NSWindow.SharingType.none)
+        delegate.windowWillClose(Notification(name: NSWindow.willCloseNotification)) // not about a window
+    }
+
+    func testLockAndEmptySecretsInTheMenu() throws {
+        start(); let menu = try XCTUnwrap(statusItem.menu)
+        try vault.addWanted(["NEW"], project: project.id, environment: "dev", source: "GitHub")
+        delegate.menuNeedsUpdate(menu); XCTAssertFalse(try entry("Fill In 1 Empty Secret…").isHidden)
+        try choose("Lock Now")
+    }
+
+    func testOpensAgainAfterAnUpdate() throws {
+        Surroundings.settings.set(true, forKey: "reopen"); Surroundings.settings.set(true, forKey: "couldFill"); mayFill = true; start()
+        XCTAssertNotNil(shown("main")); XCTAssertFalse(did.contains("activate"), "without getting in the way"); XCTAssertNil(Surroundings.settings.object(forKey: "reopen")); XCTAssertNil(Surroundings.settings.object(forKey: "couldFill"))
+        // What the updater asks and tells.
+        let updater = try XCTUnwrap(updater); XCTAssertFalse(updater.isBusy()); XCTAssertEqual(updater.folders(), []); cloudDrive = dir.appendingPathComponent("cloud"); XCTAssertEqual(updater.folders().map(\.lastPathComponent), ["PassRat"])
+        updater.leaving(); XCTAssertTrue(Surroundings.settings.bool(forKey: "reopen"))
+        updater.tell("Not installed", "Made-up reason"); XCTAssertTrue(try stage("update").has("Made-up reason")); XCTAssertTrue(updater.isBusy()); shown("update")?.close(); XCTAssertFalse(updater.isBusy())
+    }
+
+    func testAsksForPageFillingAgainWhenItWasLost() { Surroundings.settings.set(true, forKey: "couldFill"); start(); XCTAssertNotNil(shown("main")) }
+
+    func testWorksWithoutPhones() throws { parts.phones = { _ in throw PhoneProblem.badAnswer }; start(); XCTAssertEqual(alerts, []); XCTAssertEqual(send("list")?.logins?.count, 2) }
+
+    func testCanNotStart() throws {
+        parts.vault = { _ in throw PassRatError.notApproved }; start(); XCTAssertEqual(alerts, ["PassRat can't start"]); XCTAssertEqual(did.last, "exit 1")
+        // Another one has the socket.
+        alerts = []; parts.vault = { [vault] _ in vault! }; XCTAssertTrue(Socket.serve { _, _ in Reply(ok: true, message: "") }); start(); XCTAssertEqual(alerts, ["PassRat can't start"]); XCTAssertNil(statusItem)
+        alerts = []; parts.installer = Installer(app: dir.appendingPathComponent("Downloads/PassRat.app"), home: home); start(); XCTAssertEqual(alerts, ["Move PassRat first"])
+    }
+
+    func testOlderCopies() throws {
+        let old = dir.appendingPathComponent("Applications/PassRat.app"); try copy(at: old); var quit = 0, gone = false
+        copies = [.init(place: app, quit: { XCTFail("that is this one") }, isGone: { false }), .init(place: old, quit: { quit += 1; DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { gone = true } }, isGone: { gone })]
+        start(); XCTAssertEqual(quit, 1); XCTAssertTrue(gone); XCTAssertTrue(did.contains("trash PassRat.app")); XCTAssertEqual(alerts, [])
+        copies = [.init(place: nil, quit: {}, isGone: { false })]; did = []; start(); XCTAssertEqual(alerts, ["PassRat can't start"]); XCTAssertEqual(did, ["activate", "exit 1"], "nothing goes in the Trash while it runs")
+    }
+
+    func testLockedFiles() throws {
+        let settings = home.appendingPathComponent(".claude.json"); try Data("{}".utf8).write(to: settings)
+        // Everything belongs to someone else in the eyes of this installer.
+        var installer = Installer(app: dir.appendingPathComponent("Applications/PassRat.app"), home: home, owner: getuid() + 1); installer.shared = dir.appendingPathComponent("Applications"); installer.programs = []; parts.installer = installer
+        confirms = false; start(); XCTAssertEqual(alerts, ["Some PassRat files are locked"]); XCTAssertEqual(did, ["activate", "exit 0"]); XCTAssertEqual(commands, [])
+        confirms = true; alerts = []; start(); XCTAssertEqual(alerts, ["Some PassRat files are locked", "PassRat can't start"]); XCTAssertTrue(commands[0].contains("/usr/sbin/chown")); XCTAssertNil(statusItem)
+        alerts = []; Surroundings.asAdministrator = { [home] _ in try? FileManager.default.removeItem(at: home) }; start(); XCTAssertEqual(alerts, ["Some PassRat files are locked"]); XCTAssertNotNil(statusItem)
+    }
+
+    // MARK: What agents ask for
+
+    func testBoxesForAgents() throws {
+        try addPhone(); try AgentBook(directory: dir).setGrant(agent: Agent.claude, project: project.id, environments: ["dev"]); start()
+        XCTAssertEqual(send("add") { $0.site = "https://new.example"; $0.username = "rat" }?.ok, true); XCTAssertNotNil(shown("entry")); XCTAssertEqual(send("add") { $0.name = "Wi-Fi" }?.ok, false, "one is open already")
+        XCTAssertEqual(send("secret") { $0.project = "Backend"; $0.environment = "dev"; $0.name = "NEW" }?.ok, false); shown("entry")?.close()
+        XCTAssertEqual(send("add") { $0.name = "Wi-Fi" }?.ok, true); shown("entry")?.close()
+        XCTAssertEqual(send("secret") { $0.project = "Backend"; $0.environment = "dev"; $0.name = "NEW" }?.ok, true); XCTAssertEqual(shown("entry")?.title, "Claude asks for a secret"); shown("entry")?.close()
+        let file = dir.appendingPathComponent("made-up.env"); try Data("KEY=made-up-long-value\n".utf8).write(to: file)
+        let ask: (inout Request) -> Void = { $0.project = "Backend"; $0.environment = "dev"; $0.pointers = [Pointer(name: "KEY", file: file.path, key: "KEY", after: nil)]; $0.folder = "/" }
+        XCTAssertEqual(send("import", ask)?.ok, true); XCTAssertNotNil(shown("import")); XCTAssertEqual(send("import", ask)?.ok, false); shown("import")?.close()
+        // Two requests at once: the person keeps reading the first one.
+        for name in ["First", "Second"] { XCTAssertEqual(send("access") { $0.project = name; $0.environment = "dev"; $0.reason = "r" }?.ok, true) }
+        let main = try stage("main"); XCTAssertTrue(main.wait { main.has("First") }); XCTAssertFalse(main.has("Second"))
+        for name in ["Site", "Other"] { XCTAssertEqual(send("link") { $0.claude = "chan_01madeupmadeupmadeup"; $0.name = name }?.ok, true) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    }
+
+    func testCommandNeedsTheWindow() throws {
+        try addPhone(); try AgentBook(directory: dir).setGrant(agent: Agent.claude, project: project.id, environments: ["dev"]); start()
+        let ask: (inout Request) -> Void = { [dir] in $0.project = "Backend"; $0.environment = "dev"; $0.names = ["API_KEY"]; $0.command = ["/bin/echo", "made up"]; $0.folder = dir!.path; $0.path = "/bin" }
+        let ran = try send("run", ask) { try stage("run").press("Allow Once…") }; XCTAssertTrue(ran.ok, ran.message); XCTAssertNil(shown("run"))
+        let denied = try send("run", ask) { wait { self.shown("run") != nil }; shown("run")?.close() }; XCTAssertFalse(denied.ok, "closing the window is a no")
+        let hour = try send("run", ask) { try stage("run").press("Allow for 1 Hour…") }; XCTAssertTrue(hour.ok); XCTAssertEqual(send("run", ask)?.ok, true, "without asking again")
+        // The Mac locks: the hour is over.
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil); parts.patience.run = 0.2
+        XCTAssertFalse(try send("run", ask) { try stage("run").press("Deny") }.ok)
+        delegate.menuNeedsUpdate(try XCTUnwrap(statusItem.menu)); try choose("Lock Now")
+    }
+
+    func testNobodyAnswers() throws {
+        try AgentBook(directory: dir).setGrant(agent: Agent.claude, project: project.id, environments: ["dev"]); askedByChrome = true; parts.patience = (0.3, 0.3, 0.3); start()
+        XCTAssertTrue(try XCTUnwrap(send("run") { $0.project = "Backend"; $0.environment = "dev"; $0.names = ["API_KEY"]; $0.command = ["/bin/ls"]; $0.folder = dir.path; $0.path = "/bin" }).message.contains("within two minutes"))
+        XCTAssertEqual(send("passkeyCreate", passkey)?.code, "cancelled"); XCTAssertEqual(send("register", form)?.code, "cancelled"); XCTAssertNil(shown("signup")); XCTAssertNil(shown("passkey")); XCTAssertEqual(did.filter { $0 == "hide" }.count, 2, "back to the page")
+    }
+
+    private let passkey: (inout Request) -> Void = { $0.site = "https://login.example.com"; $0.from = "Chrome"; $0.passkey = PasskeyAsk(site: "example.com", challenge: "AAAA", account: "cmF0", username: "rat") }
+    private let form: (inout Request) -> Void = { $0.site = "https://new.example"; $0.from = "Chrome"; $0.fields = ["email"] }
+
+    func testPasskeysAndForms() throws {
+        askedByChrome = true; var info = Registration(); info[.email] = "rat@example.com"; try vault.saveRegistration(info); start()
+        XCTAssertEqual(try send("passkeyCreate", passkey) { try stage("passkey").press("Another Way") }.code, "another")
+        XCTAssertTrue(try send("passkeyCreate", passkey) { try stage("passkey").press("Save…") }.ok); XCTAssertEqual(vault.passkeys.count, 1)
+        XCTAssertEqual(try send("passkeyCreate", passkey) { wait { self.shown("passkey") != nil }; shown("passkey")?.close() }.code, "cancelled")
+        XCTAssertEqual(try send("register", form) { try stage("signup").press("Cancel") }.code, "cancelled")
+        XCTAssertEqual(try send("register", form) { wait { self.shown("signup") != nil }; shown("signup")?.close() }.code, "cancelled")
+        // Asked again: the first window makes place.
+        var first: Reply?; var again = Request(action: "register"); form(&again); DispatchQueue.global().async { let got = Socket.ask(again); DispatchQueue.main.async { first = got } }
+        wait { self.shown("signup") != nil }; let one = shown("signup")
+        XCTAssertEqual(try send("register", form) { wait { self.shown("signup") != nil && self.shown("signup") !== one }; try stage("signup").press("Cancel") }.code, "cancelled"); wait { first != nil }; XCTAssertEqual(first?.code, "cancelled")
+    }
+
+    // MARK: Windows of the main window
+
+    func testWindowsFromTheMainWindow() throws {
+        try addPhone(); start(); try choose("Open PassRat…")
+        let model = try XCTUnwrap(delegate.model)
+        model.sendOnce(.typed); XCTAssertEqual(model.section, .links, "it needs a Worker first"); XCTAssertNil(shown("link"))
+        model.addLogin(); shown("entry")?.close(); model.addSecret(project.id, "dev", ""); XCTAssertEqual(shown("entry")?.title, "Add a secret"); shown("entry")?.close()
+        model.newSerial(); XCTAssertNotNil(shown("serial")); shown("serial")?.close(); model.newPhone(); XCTAssertNotNil(shown("phone")); shown("phone")?.close()
+        for value in ["one", "two"] { model.reveal("Title", value); XCTAssertTrue(try stage("value").has(value)) }; try stage("value").press("Close"); XCTAssertNil(shown("value"))
+    }
+
+    func testLinksWithAWorker() throws {
+        try moveToCloud(); start(); delegate.model.sendOnce(.typed); XCTAssertNotNil(shown("link")); XCTAssertEqual(shown("link")?.sharingType, NSWindow.SharingType.none); shown("link")?.close(); XCTAssertNil(shown("link"))
+        // A device that waits brings its page to the front.
+        delegate.sharing.wantsAttention?(.people); XCTAssertEqual(delegate.model.section, .people); XCTAssertNotNil(shown("main"))
+    }
+
+    func testAllowFilling() throws { start(); try choose("Allow Page Filling…"); XCTAssertNil(shown("filling")); mayFill = true; try choose("Allow Page Filling…"); XCTAssertTrue(try stage("filling").has("Page filling is on")) }
+
+    func testShareWithMyMacs() throws {
+        start(); try choose("Share With My Macs"); XCTAssertFalse(sharing.state.isOn, "no iCloud Drive"); cloudDrive = dir.appendingPathComponent("cloud"); try FileManager.default.createDirectory(at: cloudDrive!, withIntermediateDirectories: true)
+        try choose("Share With My Macs"); wait { self.sharing.state.isOn }; try choose("Share With My Macs"); XCTAssertNotNil(shown("main"))
+    }
+
+    func testQuestionsInTheMenu() throws {
+        start(); XCTAssertTrue(try XCTUnwrap(statusItem.menu?.items.first).isHidden)
+        XCTAssertEqual(send("ask") { $0.name = "Which colour?"; $0.names = ["Red", "Blue"]; $0.reason = "Paint" }?.ok, true)
+        wait { self.statusItem.button?.title == "1" }; let item = try XCTUnwrap(statusItem.menu?.items.first); XCTAssertFalse(item.isHidden)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+    }
+}

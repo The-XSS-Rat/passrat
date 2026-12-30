@@ -37,9 +37,9 @@ final class Counter {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private var item: NSStatusItem!
     private var service: Service!
-    private var sharing: ShareModel!
+    private(set) var sharing: ShareModel!
     private var join: JoinModel!
-    private var model: AppModel!
+    private(set) var model: AppModel!
     /// What the app is made of. Tests use their own folder and keys, and an app that isn't really there.
     struct Parts {
         var folder = Socket.folder
@@ -170,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         dropAllowancesWhenAway()
         let service = self.service!
         guard Socket.serve({ [requests] request, pid in
-            requests.during { service.handle(request, fromChrome: request.from == "Chrome" && Browser.chrome.started(pid)) }
+            requests.during { service.handle(request, fromChrome: request.from == "Chrome" && Surroundings.isChrome(pid)) }
         }) else { throw Stop(text: "PassRat is already running, or its folder can't be used.") }
 
         // Without an Edit menu, paste does not work in the entry box.

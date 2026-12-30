@@ -11,8 +11,10 @@ final class Stage {
     private static var wanted: String?
     private static var chosen = false
 
+    /// Whether the window goes when this does.
+    private var isMine = true
     /// A window that PassRat made itself.
-    init(_ window: NSWindow) { Self.prepare; self.window = window; settle() }
+    init(_ window: NSWindow) { Self.prepare; self.window = window; isMine = false; settle() }
     init<V: View>(_ view: V, width: CGFloat = 900, height: CGFloat = 900) {
         Self.prepare
         window = QuietWindow(contentRect: NSRect(x: -20000, y: -20000, width: width, height: height), styleMask: [.titled], backing: .buffered, defer: false)
@@ -21,7 +23,7 @@ final class Stage {
         window.contentView = NSHostingView(rootView: view)
         settle()
     }
-    deinit { window.contentView = nil; window.close() }
+    deinit { guard isMine else { return }; window.contentView = nil; window.close() }
 
     /// Lets SwiftUI draw, and work on other threads report back.
     func settle(_ seconds: TimeInterval = 0.05) {

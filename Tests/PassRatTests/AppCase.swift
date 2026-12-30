@@ -43,6 +43,8 @@ class AppCase: XCTestCase {
     var did: [String] = [], copies: [Surroundings.Copy] = [], commands: [String] = [], statusItem: NSStatusItem!
     /// Where iCloud Drive is, for a test that has one. Never the real one: another PassRat would find made-up Macs there.
     var cloudDrive: URL?
+    /// Whether requests over the socket count as Chrome's.
+    var askedByChrome = false
     var opened: [URL] = [], mayFill = false, browserPID: pid_t?
 
     override func setUpWithError() throws {
@@ -59,6 +61,7 @@ class AppCase: XCTestCase {
         Surroundings.pid = { [unowned self] _ in browserPID }
         Surroundings.filler = { _ in Filler(shellOrigins: [], screen: .init(value: { _, _ in nil }, set: { _, _, _ in false }, pause: { _ in })) }
         Surroundings.wake = { _ in }
+        Surroundings.isChrome = { [unowned self] _ in askedByChrome }
         let appear: (NSWindow) -> Void = { [unowned self] in $0.alphaValue = 0; $0.ignoresMouseEvents = true; if !windows.contains($0) { windows.append($0) } }
         Surroundings.appear = { window, _ in appear(window) }
         Surroundings.float = { window in appear(window); window.orderFrontRegardless() }
