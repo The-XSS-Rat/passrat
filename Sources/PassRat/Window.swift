@@ -3,11 +3,12 @@ import PassRatCore
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case logins = "Logins", registration = "Registration information", projects = "Projects", github = "GitHub", agents = "Agents", links = "Links", people = "Devices", importing = "Import", activity = "Activity", storage = "Storage", setup = "Setup"
+    case logins = "Logins", codes = "Sign-in codes", registration = "Registration information", projects = "Projects", github = "GitHub", agents = "Agents", links = "Links", people = "Devices", importing = "Import", activity = "Activity", storage = "Storage", setup = "Setup"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .logins: return "person.badge.key"
+        case .codes: return "lock.badge.clock"
         case .registration: return "person.text.rectangle"
         case .projects: return "folder"
         case .github: return "arrow.triangle.2.circlepath"
@@ -31,6 +32,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var agents: [Agent] = []
     @Published private(set) var people: [Person] = []
     @Published private(set) var passkeys: [Passkey] = []
+    @Published private(set) var codes: [CodeAccount] = []
     @Published private(set) var activity: [Activity] = []
     @Published private(set) var allowed: [Allowances.Item] = []
     @Published var access: AccessAsk?
@@ -42,6 +44,7 @@ final class AppModel: ObservableObject {
     var vault: Vault { service.vault }
     let github: GitHubModel
     var addLogin: () -> Void = {}
+    var addCodes: () -> Void = {}
     var newSerial: () -> Void = {}
     var newPhone: () -> Void = {}
     var sendOnce: (LinkSource) -> Void = { _ in }
@@ -64,7 +67,7 @@ final class AppModel: ObservableObject {
     }
 
     func reload() {
-        logins = vault.list(); passkeys = vault.passkeys; projects = vault.projects; people = vault.people; agents = service.book.agents; links = service.book.links; activity = service.log.all.reversed(); allowed = service.allowances.all
+        logins = vault.list(); passkeys = vault.passkeys; codes = vault.codes; projects = vault.projects; people = vault.people; agents = service.book.agents; links = service.book.links; activity = service.log.all.reversed(); allowed = service.allowances.all
         if project == nil || !projects.contains(where: { $0.id == project }) { project = projects.first?.id }
     }
 
@@ -126,6 +129,7 @@ struct MainView: View {
                 Group {
                     switch model.section ?? .logins {
                     case .logins: LoginsView(model: model)
+                    case .codes: CodesView(model: model)
                     case .registration: RegistrationView(service: model.service)
                     case .projects: ProjectsView(model: model)
                     case .github: GitHubView(model: model.github, app: model)

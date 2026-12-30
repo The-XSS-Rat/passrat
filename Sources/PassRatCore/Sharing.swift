@@ -529,7 +529,8 @@ public final class Sharing {
                             projects: all.projects?.filter { !out.contains($0.id) }, secrets: all.secrets?.filter { !out.contains($0.project) },
                             name: me.name, people: all.people, exposed: all.exposed, files: all.files?.filter { !out.contains($0.project) }, home: settings.now,
                             passkeys: out.contains(Self.logins) ? nil : all.passkeys, registrations: out.contains(Self.logins) ? nil : all.registrations,
-                            wanted: all.wanted.map { $0.filter { !out.contains($0.project) } }.flatMap { $0.isEmpty ? nil : $0 })
+                            wanted: all.wanted.map { $0.filter { !out.contains($0.project) } }.flatMap { $0.isEmpty ? nil : $0 },
+                            codes: out.contains(Self.logins) ? nil : all.codes)
     }
 
     private func same(_ a: Vault.Shared?, _ b: Vault.Shared) -> Bool { var a = a; a?.at = nil; return a == b }

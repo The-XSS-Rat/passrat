@@ -10,7 +10,7 @@ public enum Backup {
     private struct Folder: Codable { let name: String; let environments: [String]; let secrets: [Value]; var files: [Content]? }
     private struct Content: Codable { let name: String; let data: Data }
     private struct Value: Codable { let environment, name, value: String }
-    private struct Everything: Codable { let logins: [Item]; let projects: [Folder]; var passkeys: [Vault.PlainPasskey]?; var registration: Registration? }
+    private struct Everything: Codable { let logins: [Item]; let projects: [Folder]; var passkeys: [Vault.PlainPasskey]?; var registration: Registration?; var codes: [CodeKey]? }
     /// Version 1 has only logins.
     private struct Envelope: Codable { let passrat: Int; let rounds: Int; let salt: Data; let box: Data }
     static let rounds = 1_000_000
@@ -25,6 +25,7 @@ public enum Backup {
             let opened = try vault.openPassword(id: login.id, context: context)
             return Item(site: login.site, username: login.username, password: opened.password)
         }
+        guard vault.codes.allSatisfy(\.ready) else { throw PassRatError.notReady }
         let projects = try vault.projects.filter { !$0.received }.map { project -> Folder in
             let secrets = vault.secrets(project: project.id).filter { !$0.received }
             guard secrets.allSatisfy({ !$0.twoVersions }) else { throw PassRatError.twoVersions }
@@ -37,7 +38,7 @@ public enum Backup {
             }, files: try kept.map { let opened = try vault.openFile(id: $0.id, context: context); return Content(name: opened.name, data: opened.data) })
         }
         let salt = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
-        let box = try AES.GCM.seal(try JSONEncoder().encode(Everything(logins: items, projects: projects, passkeys: vault.openPasskeys(context: context), registration: vault.hasRegistration ? vault.openRegistration(context: context) : nil)), using: derive(passphrase, salt, rounds)).combined!
+        let box = try AES.GCM.seal(try JSONEncoder().encode(Everything(logins: items, projects: projects, passkeys: vault.openPasskeys(context: context), registration: vault.hasRegistration ? vault.openRegistration(context: context) : nil, codes: vault.openCodes(context: context))), using: derive(passphrase, salt, rounds)).combined!
         return try JSONEncoder().encode(Envelope(passrat: projects.contains { $0.files?.isEmpty == false } ? 3 : 2, rounds: rounds, salt: salt, box: box))
     }
 
@@ -71,6 +72,8 @@ public enum Backup {
         if let registration = all.registration {
             if vault.hasRegistration { skipped += 1 } else { try vault.saveRegistration(registration); added += 1 }
         }
+        let codes = all.codes ?? [], restored = try vault.restoreCodes(codes)
+        added += restored; skipped += codes.count - restored
         return (added, skipped)
     }
 

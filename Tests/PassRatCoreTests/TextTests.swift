@@ -16,7 +16,7 @@ final class TextTests: XCTestCase {
     func testVault() {
         check([.badSite, .badLoginName, .badUsername, .loginExists, .tooManyChanges, .emptyPassword, .vaultDamaged("Why."), .keyMissing, .notFound, .notReady, .twoVersions, .notPaired, .notApproved,
                .fromElsewhere, .wasRemoved, .shortPassphrase, .wrongPassphrase, .badBackup, .badProjectName, .projectExists, .badEnvironment, .badSecretName, .emptySecret, .secretExists,
-               .secretNotFound, .badPersonName, .badFileName, .fileTooLarge, .fileNotHere, .badPasskey, .badRegistration] as [PassRatError])
+               .secretNotFound, .badPersonName, .badFileName, .fileTooLarge, .fileNotHere, .badPasskey, .badRegistration, .badCode, .codeNotFound] as [PassRatError])
         XCTAssertTrue(PassRatError.vaultDamaged("Made-up reason.").localizedDescription.hasSuffix("Made-up reason."))
     }
 

@@ -227,7 +227,7 @@ extension Vault {
         if let new, next.retired.contains(new) || next.logins.contains(where: { $0.id == new }) || next.secrets.contains(where: { $0.id == new }) { return done }
         // The device picks the id. With the one of a Mac, a device, a project, a file or a passkey, deleting the new item again would retire that too.
         if let new, next.mac == new || next.macs.contains(where: { $0.id == new }) || next.people.contains(where: { $0.id == new }) || next.projects.contains(where: { $0.id == new })
-            || next.allFiles.contains(where: { $0.id == new }) || next.allPasskeys.contains(where: { $0.id == new }) { return no(.damaged) }
+            || next.allFiles.contains(where: { $0.id == new }) || next.allPasskeys.contains(where: { $0.id == new }) || next.allCodes.contains(where: { $0.id == new }) { return no(.damaged) }
 
         // Only what is named, never something else with the same site or name. That way two Macs do exactly the same.
         let logins = next.logins.filter { change.replaces.contains($0.id) }, secrets = next.secrets.filter { change.replaces.contains($0.id) }
