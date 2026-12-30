@@ -43,10 +43,7 @@ struct ImportView: View {
         }
         .onChange(of: files.contains { $0.content != nil && $0.result.isEmpty }) { model.hasUnsaved = $1 }
         .onDisappear { model.hasUnsaved = false }
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            for provider in providers { _ = provider.loadObject(ofClass: URL.self) { url, _ in if let url { DispatchQueue.main.async { read([url]) } } } }
-            return true
-        }
+        .onDrop(of: [.fileURL], isTargeted: nil, perform: drop)
         .alert("Delete the export file?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } })) {
             Button("Delete File", role: .destructive) { if let doomed { delete(doomed) } }
             Button("Cancel", role: .cancel) {}
@@ -123,7 +120,7 @@ struct ImportView: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.showsHiddenFiles = true // .env
-        panel.begin { if $0 == .OK { read(panel.urls) } }
+        Surroundings.pickLater(panel, read)
     }
 
     private func read(_ urls: [URL]) {
@@ -163,8 +160,17 @@ struct ImportView: View {
         item.wrappedValue.clean = clean && kept == 0
     }
 
+    /// Files that were dragged into the window.
+    func drop(_ providers: [NSItemProvider]) -> Bool { Self.open(providers, read) }
+    static func open(_ providers: [NSItemProvider], _ read: @escaping ([URL]) -> Void) -> Bool {
+        for provider in providers { _ = provider.loadObject(ofClass: URL.self) { url, _ in if let url { DispatchQueue.main.async { read([url]) } } } }
+        return true
+    }
+
     private func delete(_ id: UUID) {
-        guard let index = files.firstIndex(where: { $0.id == id }) else { return }
+        for index in files.indices where files[index].id == id { delete(at: index) }
+    }
+    private func delete(at index: Int) {
         do { try FileManager.default.removeItem(at: files[index].file); files[index].deleted = true; files[index].content = nil } catch { files[index].problem = "The file could not be deleted. Delete it in Finder." }
     }
 }

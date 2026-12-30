@@ -1,0 +1,11 @@
+{
+  "name": "passrat-extension-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test *.test.js",
+    "coverage": "cd ../.. && node --test --experimental-test-coverage --test-coverage-include='extension/**' --test-coverage-lines=100 Tests/extension/*.test.js"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0"
+  }
+}

@@ -174,6 +174,11 @@ extension Vault {
         return out
     }
 
+    public func open(_ secret: Secret, context: LAContext) throws -> String {
+        guard let value = try openSecrets(ids: [secret.id], context: context)[secret.name] else { throw PassRatError.secretNotFound }
+        return value
+    }
+
     /// Two Macs saved different values. Keeps this one, as a new one, like `keep` does for logins.
     public func keepSecret(id: String, context: LAContext) throws {
         guard let item = contents.allSecrets.first(where: { $0.id == id }) else { throw PassRatError.secretNotFound }

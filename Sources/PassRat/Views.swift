@@ -9,7 +9,7 @@ func withApproval(_ reason: String, _ work: @escaping (LAContext) throws -> Void
     let context = LAContext()
     context.localizedReason = reason
     Unlock.working.start()
-    context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { approved, _ in
+    Surroundings.approve(context, reason) { approved in
         defer { Unlock.working.stop() }
         var problem: String?
         if approved {
@@ -90,8 +90,7 @@ struct EntryView: View {
 
     private func save() {
         do {
-            guard let origin else { return }
-            try vault.save(site: origin, username: user, password: password)
+            try vault.save(site: origin ?? "", username: user, password: password)
             password = ""; again = ""
             close()
         } catch { problem = error.localizedDescription }
@@ -119,7 +118,7 @@ struct NewPasswordField: View {
     /// Goes on typing at the end instead of over everything, and keeps macOS from changing quotes, dashes or words.
     private func settle() {
         DispatchQueue.main.async {
-            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+            guard let editor = Surroundings.editor() else { return }
             editor.isAutomaticQuoteSubstitutionEnabled = false; editor.isAutomaticDashSubstitutionEnabled = false
             editor.isAutomaticTextReplacementEnabled = false; editor.isAutomaticSpellingCorrectionEnabled = false
             editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
@@ -177,12 +176,11 @@ struct BackupView: View {
     private func go() {
         let url: URL?
         if restoring {
-            let panel = NSOpenPanel()
-            url = panel.runModal() == .OK ? panel.url : nil
+            url = Surroundings.pick(NSOpenPanel()).first
         } else {
             let panel = NSSavePanel()
             panel.nameFieldStringValue = "PassRat backup.passrat"
-            url = panel.runModal() == .OK ? panel.url : nil
+            url = Surroundings.pick(panel).first
         }
         guard let url else { return }
         busy = true

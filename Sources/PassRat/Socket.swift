@@ -2,8 +2,9 @@ import Foundation
 
 /// A private socket in the vault folder. Only this Mac user can open it; nothing listens on the network.
 enum Socket {
-    static let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/PassRat")
-    static let path = folder.appendingPathComponent("passrat.sock").path
+    /// Tests use another folder, so they never reach the PassRat that is running.
+    static var folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/PassRat")
+    static var path: String { folder.appendingPathComponent("passrat.sock").path }
 
     private static func open(_ use: (Int32, UnsafePointer<sockaddr>, socklen_t) -> Int32) -> Int32? {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -39,8 +40,8 @@ enum Socket {
                     setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, 4)
                     guard getpeereid(client, &user, &group) == 0, user == getuid(), let line = readLine(client) else { return }
                     var pid = pid_t(), size = socklen_t(MemoryLayout<pid_t>.size)
-                    if getsockopt(client, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) != 0 { pid = 0 }
-                    let reply = (try? JSONDecoder().decode(Request.self, from: line)).map { handle($0, pid) } ?? Reply(ok: false, message: "Bad request.")
+                    let known = getsockopt(client, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0
+                    let reply = (try? JSONDecoder().decode(Request.self, from: line)).map { handle($0, known ? pid : 0) } ?? Reply(ok: false, message: "Bad request.")
                     send(client, reply)
                 }
             }
@@ -56,7 +57,7 @@ enum Socket {
             ?? Reply(ok: false, message: "PassRat closed before answering.")
     }
 
-    private static func send<T: Encodable>(_ fd: Int32, _ value: T) {
+    static func send<T: Encodable>(_ fd: Int32, _ value: T) {
         guard var data = try? JSONEncoder().encode(value) else { return }
         data.append(10)
         data.withUnsafeBytes { raw in
@@ -69,7 +70,7 @@ enum Socket {
         }
     }
 
-    private static func readLine(_ fd: Int32) -> Data? {
+    static func readLine(_ fd: Int32) -> Data? {
         var data = Data(), chunk = [UInt8](repeating: 0, count: 65536)
         while data.count < 4_000_000 {
             let n = read(fd, &chunk, chunk.count)

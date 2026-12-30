@@ -283,7 +283,7 @@ final class QuestionDesk: ObservableObject {
         if new {
             show()
             // An agent that keeps asking can't keep ringing.
-            if Date().timeIntervalSince(rang) > 10 { rang = Date(); NSSound(named: "Ping")?.play() }
+            if Date().timeIntervalSince(rang) > 10 { rang = Date(); Surroundings.ping() }
         } else if panel?.isVisible == true { place() }
     }
 
@@ -295,7 +295,7 @@ final class QuestionDesk: ObservableObject {
         if asked || panel?.isVisible != true { input.shown() }
         if asked { isCentered = true }
         place(on: asked ? NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } : nil)
-        panel?.orderFrontRegardless()
+        if let panel { Surroundings.float(panel) }
     }
     func hide() { panel?.orderOut(nil); isCentered = false }
 
@@ -309,9 +309,10 @@ final class QuestionDesk: ObservableObject {
 
     private func place(on chosen: NSScreen? = nil) {
         DispatchQueue.main.async { [self] in
-            guard let panel, let screen = chosen ?? (panel.isVisible ? panel.screen : nil) ?? NSScreen.main else { return }
-            panel.setContentSize(panel.contentView?.fittingSize ?? panel.frame.size)
-            panel.setFrameTopLeftPoint(Self.corner(of: panel.frame.size, in: screen.visibleFrame, centered: isCentered))
+            if let panel, let screen = chosen ?? (panel.isVisible ? panel.screen : nil) ?? NSScreen.main {
+                panel.setContentSize(panel.contentView?.fittingSize ?? panel.frame.size)
+                panel.setFrameTopLeftPoint(Self.corner(of: panel.frame.size, in: screen.visibleFrame, centered: isCentered))
+            }
         }
     }
 
@@ -357,7 +358,7 @@ private struct QuestionBox: View {
             HStack {
                 if !question.isNote { Button("Don't Answer") { desk.answer(question, nil) } }
                 Spacer()
-                if let link = question.link { Button("Open Thread") { NSWorkspace.shared.open(link) } }
+                if let link = question.link { Button("Open Thread") { Surroundings.open(link) } }
                 Button("Later") { desk.hide() }
                 if question.isNote { Button("OK") { desk.answer(question, "OK, I read it.") } }
             }

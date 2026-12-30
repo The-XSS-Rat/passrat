@@ -100,14 +100,14 @@ final class AppModel: ObservableObject {
 
     func copy(_ title: String, _ read: @escaping (LAContext) throws -> String) {
         open("copy \(title)", read) { [weak self] value in
-            let board = NSPasteboard.general
+            let board = Surroundings.board
             // This Mac only, so it doesn't go to other devices. Clipboard managers that respect the mark skip it.
-            board.prepareForNewContents(with: .currentHostOnly)
+            Surroundings.prepare(board, .currentHostOnly)
             board.setString(value, forType: .string)
             board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
             let mark = board.changeCount
             self?.note = "Copied for 45 seconds. Until then other programs on this Mac can read it, including commands Claude runs."
-            DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Surroundings.pause(45)) {
                 if board.changeCount == mark { board.clearContents() }
                 if self?.note.hasPrefix("Copied") == true { self?.note = "" }
             }
@@ -391,9 +391,9 @@ struct ProjectView: View {
                         }
                         Spacer()
                         if secret.ready {
-                            Button("Copy…") { model.copy(title(secret)) { try open(secret, $0) } }
-                            Button("Show…") { model.show(title(secret)) { try open(secret, $0) } }
-                            Button("Send Once…") { model.sendOnce(.value(title: title(secret)) { try open(secret, $0) }) }
+                            Button("Copy…") { model.copy(title(secret)) { try model.vault.open(secret, context: $0) } }
+                            Button("Show…") { model.show(title(secret)) { try model.vault.open(secret, context: $0) } }
+                            Button("Send Once…") { model.sendOnce(.value(title: title(secret)) { try model.vault.open(secret, context: $0) }) }
                             if secret.twoVersions && !secret.received { Button("Keep This One…") { model.approve("keep \(title(secret)) and drop the other one") { try model.vault.keepSecret(id: secret.id, context: $0) } } }
                         }
                         if !secret.received {
@@ -419,10 +419,6 @@ struct ProjectView: View {
 
     private func old(_ secret: Secret) -> Bool { secret.savedAt < Date().addingTimeInterval(-90 * 86400) }
     private func title(_ secret: Secret) -> String { "\(secret.name) from \(project.name), \(secret.environment)" }
-    private func open(_ secret: Secret, _ context: LAContext) throws -> String {
-        guard let value = try model.vault.openSecrets(ids: [secret.id], context: context)[secret.name] else { throw PassRatError.secretNotFound }
-        return value
-    }
 }
 
 struct SecretView: View {
@@ -486,7 +482,7 @@ struct RevealView: View {
             HStack { Text("Closes after 30 seconds.").foregroundStyle(.secondary); Spacer(); Button("Close", action: close).keyboardShortcut(.defaultAction) }
         }
         .padding(20).roomy()
-        .task { try? await Task.sleep(for: .seconds(30)); if !Task.isCancelled { close() } }
+        .task { try? await Task.sleep(for: .seconds(Surroundings.pause(30))); if !Task.isCancelled { close() } }
     }
 }
 

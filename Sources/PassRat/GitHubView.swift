@@ -143,10 +143,11 @@ private struct TargetPicker: View {
     }
 
     private func choose(_ id: String) {
-        guard let project = app.projects.first(where: { $0.id == id }), var target = model.targets[place] else { return }
-        target.project = id; target.name = project.name
-        if place.environment == nil, !project.environments.contains(target.environment) { target.environment = project.environments.first ?? target.environment }
-        model.targets[place] = target
+        if let project = app.projects.first(where: { $0.id == id }), var target = model.targets[place] {
+            target.project = id; target.name = project.name
+            if place.environment == nil, !project.environments.contains(target.environment) { target.environment = project.environments.first ?? target.environment }
+            model.targets[place] = target
+        }
     }
 }
 
