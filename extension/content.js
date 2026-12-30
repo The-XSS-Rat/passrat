@@ -91,6 +91,25 @@
     return null;
   }
 
+  const CODE = /one.?time|\b(otp|totp|2fa|mfa)|two.?factor|(verif[a-z]*|authenticat[a-z]*|security|login|sign.?in|confirm[a-z]*|access|digit).{0,3}code|^code$|\bpasscode/;
+  /** The box for a sign-in code, or one box for each digit. */
+  function codeBoxes(length) {
+    const all = [...document.querySelectorAll('input')].filter((el) => ['text', 'tel', 'number', 'password'].includes(el.type) && visible(el));
+    const words = (el) => [el.name, el.id, el.placeholder, el.ariaLabel, ...[...(el.labels || [])].map((label) => label.textContent)].filter(Boolean).map((part) => part.trim().toLowerCase());
+    const single = all.filter((el) => el.maxLength === 1);
+    if (single.length === length) return single;
+    const whole = all.filter((el) => !single.includes(el) && el.autocomplete !== 'current-password' && el.autocomplete !== 'new-password');
+    const found = whole.find((el) => el.autocomplete.split(/\s+/).includes('one-time-code')) || whole.find((el) => words(el).some((part) => CODE.test(part)))
+      // The box the person was in, if there is nothing in it.
+      || whole.find((el) => el === document.activeElement && el.type !== 'password' && !el.value);
+    return found ? [found] : [];
+  }
+  function fillCode(code) {
+    const into = codeBoxes(code.length);
+    if (into.length === 1) type(into[0], code); else into.forEach((el, n) => type(el, code[n]));
+    return into.length > 0;
+  }
+
   function put(el, value) {
     if (el.tagName !== 'SELECT') { type(el, value); return; }
     const same = (text) => text.trim().toLowerCase() === value.toLowerCase(), option = [...el.options].find((o) => same(o.value) || same(o.text));
@@ -257,8 +276,10 @@
   addEventListener('scroll', place, { capture: true, passive: true });
   addEventListener('resize', place, { passive: true });
   addEventListener('focus', () => look(true)); // picks up a login you just saved
-  chrome.runtime.onMessage.addListener((message, sender) => {
+  chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.id !== chrome.runtime.id) return;
+    // From the extension's own window, for the site it named there.
+    if (message.code) respond(message.site === location.origin && fillCode(message.code));
     if (message.login) fill(message.login);
     if (message.framed) { pinned = null; say(TEXT.embedded); } else if (message.menu) make(message.menu, clicked);
   });

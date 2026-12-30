@@ -55,6 +55,13 @@ Name `<owner Mac id>_<device id>.passrat-sync`, encrypted with the pair key as y
 - Up to 45 MB. Treat `name` as untrusted when saving: no folders, no reserved Windows names.
 - `Tests/PassRatCoreTests/file-example.json` is a made-up one.
 
+### Sign-in codes (added 30 Dec 2026, built)
+
+- `codes` can be missing, which means there are none: `[ { "id", "issuer", "account", "savedOn", "savedAt", "seals": { ... } } ]`. `issuer` or `account` can be empty, not both.
+- What is sealed is JSON: `{ "issuer", "account", "secret": <base64>, "algorithm": "SHA1" | "SHA256" | "SHA512", "digits": 6 to 8, "period": 10 to 300 }`. The codes are RFC 6238. The binding is `id`, `code`, `issuer`, `account`.
+- The secret is 1 to 256 bytes. Refuse anything outside these limits. Never show or copy the secret, only the code.
+- The scope is `codes`, for all of them, also later ones. A device can't add, change or delete them.
+
 ## Pinned details
 
 - Dates: seconds since 1 Jan 2001 00:00 UTC, as a JSON number that can have decimals.

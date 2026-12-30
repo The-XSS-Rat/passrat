@@ -124,7 +124,7 @@ final class ConnectionTests: AppCase {
     func testChromesConnection() throws {
         var asked: [Request] = []
         let send: (Request) -> Reply = { asked.append($0); return Reply(ok: true, message: $0.action) }
-        let actions = ["match", "add", "fill", "assign", "create", "register", "passkeyCreate", "passkeyGet", "list"]
+        let actions = ["match", "add", "fill", "assign", "create", "register", "passkeyCreate", "passkeyGet", "codes", "code", "list"]
         let replies = try chrome(actions.map { try framed(["action": $0, "site": "https://one.example", "id": "i", "username": "rat", "fields": ["email"], "mark": "m", "length": 20]) }, send)
         XCTAssertEqual(replies.map(\.message), actions.dropLast() + ["Unknown request."], "the list of all logins is not for a page"); XCTAssertFalse(replies.last!.ok)
         XCTAssertEqual(asked.map(\.action), Array(actions.dropLast())); XCTAssertTrue(asked.allSatisfy { $0.from == "Chrome" && $0.token == nil }); XCTAssertEqual(asked[2].browser, "chrome"); XCTAssertEqual(asked[3].length, 20)

@@ -71,7 +71,7 @@ struct PeopleView: View {
         let projects = app.projects.filter { person.shared.contains($0.id) }.map(\.name), all = person.shared.contains(Sharing.logins)
         // A single item under something shared whole adds nothing.
         let rest = person.shared.filter { scope in scope.contains("/") && !(all && scope.hasPrefix("login/")) && !person.shared.contains(String(scope.prefix { $0 != "/" })) }.count
-        let parts = (all ? ["All logins"] : []) + (projects.isEmpty ? [] : ["All of \(projects.joined(separator: ", "))"]) + (rest == 0 ? [] : ["\(rest) single \(rest == 1 ? "item" : "items")"])
+        let parts = (all ? ["All logins"] : []) + (person.shared.contains(Sharing.codes) ? ["All sign-in codes"] : []) + (projects.isEmpty ? [] : ["All of \(projects.joined(separator: ", "))"]) + (rest == 0 ? [] : ["\(rest) single \(rest == 1 ? "item" : "items")"])
         return parts.isEmpty ? "Nothing shared" : parts.joined(separator: ", and ")
     }
 }
@@ -99,6 +99,8 @@ struct ShareChoice: View {
                 if shared.contains(Sharing.logins) { Text("Also the ones you save later.").font(.caption).foregroundStyle(.secondary).padding(.leading, 20) } else {
                     ForEach(logins) { login in Toggle("\(login.title) \(login.username)", isOn: on("login/\(login.site)/\(login.username)")).padding(.leading, 20) }
                 }
+                Toggle(isOn: on(Sharing.codes)) { Text("All sign-in codes").bold() }
+                if shared.contains(Sharing.codes) { Text("Also the ones you add later. The device can then make them by itself, so share them only with your own.").font(.caption).foregroundStyle(.secondary).padding(.leading, 20) }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }.frame(height: 240)
     }

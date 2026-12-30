@@ -14,6 +14,7 @@ sealed class MemberProblem(message: String) : Exception(message) {
     class WrongOwner : MemberProblem("What answered isn't the Mac that made this serial key, so nothing was shared. Make a new serial key.")
     class TooEarly : MemberProblem("Your Mac approved this phone before it could show its number, so the numbers weren't compared. Remove it on your Mac and make a new serial key.")
     class TooNew : MemberProblem("Your Mac has a newer PassRat. Update PassRat on this phone.")
+    class BadCode : MemberProblem("PassRat can't read this account from an authenticator app.")
 }
 
 /** What this device asks the Worker. */

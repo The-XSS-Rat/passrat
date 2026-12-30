@@ -1,6 +1,6 @@
 # PassRat for Android
 
-Version 0.1.0, for Android 12 and newer. The phone joins with a serial key made on the Mac and gets only the logins and projects you choose. It copies or shows them after a fingerprint, face or the phone's PIN. It can't add, change or delete anything, and doesn't show files. The same rules as the iPhone app.
+Version 0.2.0, for Android 12 and newer. The phone joins with a serial key made on the Mac and gets only the logins, sign-in codes and projects you choose. It copies or shows them after a fingerprint, face or the phone's PIN. It can't add, change or delete anything, and doesn't show files. The same rules as the iPhone app.
 
 ## Install
 

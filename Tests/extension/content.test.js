@@ -356,3 +356,52 @@ test('the message stays up for eight seconds and then the key goes back to the l
   c.tick(1);
   assert.equal(c.note.hidden, true);
 });
+
+// Sign-in codes
+
+/** Sends a code as the popup does, and gives the page's answer. */
+function code(c, digits = '123456', site = 'https://login.example', id = 'ext-id') {
+  let said;
+  c.chrome.runtime.onMessage.fire({ code: digits, site }, { id }, (answer) => { said = answer; });
+  return said;
+}
+
+test('a code goes in the box that asks for one', async () => {
+  for (const box of ['<input id=x autocomplete="one-time-code">', '<input id=x name=otp>', '<input id=x type=tel placeholder="Verification code">', '<label for=x>6-digit code</label><input id=x>', '<input id=x type=number aria-label="Authenticator code">', '<input id=x type=password autocomplete=one-time-code>']) {
+    const c = await open({ body: `<input name=q id=q>${box}<input type=password name=verify_password id=p>` });
+    let told = 0;
+    c.field('x').addEventListener('input', () => { told++; });
+    assert.equal(code(c), true, box);
+    assert.equal(c.field('x').value, '123456', box);
+    assert.equal(told, 1, 'the page hears about it');
+    assert.equal(c.field('q').value + c.field('p').value, '', 'nothing goes anywhere else');
+  }
+});
+
+test('a code goes over one box for each digit', async () => {
+  const c = await open({ body: '<input name=q id=q>' + '<input class=d maxlength=1>'.repeat(6) });
+  assert.equal(code(c), true);
+  assert.equal([...c.doc.querySelectorAll('.d')].map((el) => el.value).join(), '1,2,3,4,5,6');
+  assert.equal(c.field('q').value, '');
+});
+
+test('without such a box, a code goes only in the empty box the person was in', async () => {
+  const c = await open({ body: '<input name=q id=q><input type=password id=p>' });
+  assert.equal(code(c), false);
+  c.field('p').focus();
+  assert.equal(code(c), false, 'never in a password box');
+  c.field('q').focus();
+  assert.equal(code(c), true);
+  assert.equal(c.field('q').value, '123456');
+  assert.equal(code(c, '999999'), false, 'and never over what is there');
+  assert.equal(c.field('q').value, '123456');
+});
+
+test('a code never goes in a hidden box, on another site, or for another extension', async () => {
+  const hidden = await open({ body: '<input id=x name=otp style="opacity:0">' });
+  assert.equal(code(hidden), false);
+  const c = await open({ body: '<input id=x name=otp>' });
+  assert.equal(code(c, '123456', 'https://other.example'), false, 'the tab went on to another site');
+  assert.equal(code(c, '123456', 'https://login.example', 'other-ext'), undefined);
+  assert.equal(c.field('x').value, '');
+});

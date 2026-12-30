@@ -15,6 +15,7 @@ final class PhoneTests: XCTestCase {
         try vault.save([.init(site: "one.example", username: "rat", password: "made-up-1"), .init(site: "never.example", username: "rat", password: "never-shared")])
         let project = try vault.addProject(name: "Test project")
         try vault.saveSecrets([.init(name: "API_KEY", value: "made-up-3")], project: project.id, environment: "dev")
+        for (name, key) in [("Test shop", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"), ("Other shop", "GEZDGNBVGY3TQOJQ")] { _ = try vault.addCodes([try XCTUnwrap(CodeKey(name: name, typed: key))], context: ok) }
         let sharing = Sharing(vault: vault, directory: folder, syncKey: P256.KeyAgreement.PrivateKey())
         let place = R2Place(endpoint: URL(string: "http://127.0.0.1:\(port)")!, bucket: "passrat")
         _ = try sharing.moveToCloud(place, store: R2Store(place: place, key: R2Key(id: "test-id", secret: "test-secret")), leaveOut: [], tidy: false)
@@ -29,7 +30,7 @@ final class PhoneTests: XCTestCase {
             try? FileManager.default.removeItem(at: url)
             return true
         }
-        func mint() throws { say("SERIAL \(try sharing.makeSerial(name: "My iPhone", shared: [login, project.id], edits: false))") }
+        func mint() throws { say("SERIAL \(try sharing.makeSerial(name: "My iPhone", shared: [login, project.id, Sharing.codes], edits: false))") }
         try mint()
         while !asked("done") {
             sharing.sync()
@@ -41,7 +42,7 @@ final class PhoneTests: XCTestCase {
                 if asked("remove") { try sharing.remove(person: phone.id); say("REMOVED") }
             }
             if asked("again") { try mint() }
-            let line = "MAC numbers \(sharing.state.serials.map { $0.number ?? "-" }); people \(vault.people.map(\.name)); logins \(try vault.list().map { "\($0.title) \($0.username) \(try vault.openPassword(id: $0.id, context: ok).password)" }); secrets \(try vault.openSecrets(ids: vault.secrets(project: project.id).map(\.id), context: ok)); problem \(sharing.state.problem ?? "none")"
+            let line = "MAC numbers \(sharing.state.serials.map { $0.number ?? "-" }); people \(vault.people.map(\.name)); logins \(try vault.list().map { "\($0.title) \($0.username) \(try vault.openPassword(id: $0.id, context: ok).password)" }); secrets \(try vault.openSecrets(ids: vault.secrets(project: project.id).map(\.id), context: ok)); codes \(try vault.codes.map { "\($0.title) \(try vault.code(id: $0.id, context: ok).now)" }); problem \(sharing.state.problem ?? "none")"
             if line != before { say(line); before = line }
             Thread.sleep(forTimeInterval: 1)
         }

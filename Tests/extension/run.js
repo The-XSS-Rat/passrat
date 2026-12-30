@@ -12,6 +12,7 @@ const PAGES = {
     <input type=password id=p class=big autocomplete=new-password><input type=password id=p2><button>Sign up</button></form>`,
   '/change': '<form><input type=password name=current_password id=p0><input type=password name=new1 id=p><input type=password name=new2 id=p2><button>Save</button></form>',
   '/webauthn': '<input id=u name=username autocomplete="username webauthn">',
+  '/code': '<label for=q>Search</label><input id=q><label for=k>Enter the 6-digit code</label><input id=k inputmode=numeric maxlength=6>',
   '/none': '<p>nothing</p><input name=q>',
   '/framed': '<iframe src="http://localhost:PORT/login" width=500 height=300></iframe>',
 };
@@ -172,5 +173,23 @@ setTimeout(() => { console.log('TIMEOUT'); process.exit(2); }, 120000).unref();
   ok('popup asks for a login page first', /Open a login page/.test(await page.textContent('#note')));
   const reached = await page.evaluate((s) => chrome.runtime.sendMessage({ action: 'match', site: s }), site);
   ok('popup can list logins', reached.logins?.length === 2);
+
+  // Sign-in codes: the popup in a tab of its own, told that the page is the tab in front.
+  ok('popup shows accounts without a page', await page.locator('#codes button').count() === 2);
+  await open(site + '/code');
+  const pop = await ctx.newPage();
+  await pop.addInitScript((url) => {
+    const all = chrome.tabs.query.bind(chrome.tabs);
+    chrome.tabs.query = async () => { const me = await chrome.tabs.getCurrent(); return [{ id: (await all({ index: me.index - 1 }))[0].id, url }]; };
+  }, site + '/code');
+  await pop.goto(`chrome-extension://${ID}/popup.html`);
+  await rest(500); if (process.env.SHOTS) { await pop.setViewportSize({ width: 280, height: 420 }); await pop.screenshot({ path: path.join(process.env.SHOTS, 'codes.png') }); }
+  await pop.click('#codes button:nth-child(2)'); await rest(400);
+  ok('says when a code was not approved', /wasn't approved/.test(await pop.textContent('#said')));
+  await pop.click('#codes button:nth-child(1)'); await rest(400);
+  if (process.env.SHOTS) await pop.screenshot({ path: path.join(process.env.SHOTS, 'code.png') });
+  ok('shows the code', await pop.textContent('#digits') === '012 345' && await val('k') === '', await pop.textContent('#digits'));
+  await pop.click('#put'); await rest(400);
+  ok('fills the code in on the page', await val('k') === '012345' && await val('q') === '' && pop.isClosed(), await val('k'));
   console.log('DONE', bad); await ctx.close(); srv.close(); fs.rmSync(work, { recursive: true, force: true }); process.exit(bad ? 1 : 0);
 })();

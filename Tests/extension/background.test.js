@@ -79,6 +79,20 @@ test('the popup may not ask for passkeys or for the page fill and sign-up action
   assert.equal(w.ports.length, 0);
 });
 
+test('sign-in codes are only for the popup, never for a page', async () => {
+  const w = worker();
+  for (const action of ['codes', 'code']) {
+    assert.equal((await ask(w, { action, id: 'c1' }, PAGE)).keep, undefined, action);
+    assert.equal(w.ports.length, 0, 'the app is not asked');
+  }
+  for (const action of ['codes', 'code']) {
+    const { keep, port } = await ask(w, { action, id: 'c1' }, POPUP);
+    assert.equal(keep, true, action);
+    assert.equal(port.posted[0].action, action);
+    assert.equal(port.posted[0].id, 'c1');
+  }
+});
+
 test('installing or starting the browser adds the three right-click items for web pages', () => {
   const w = worker();
   w.chrome.runtime.onInstalled.fire();

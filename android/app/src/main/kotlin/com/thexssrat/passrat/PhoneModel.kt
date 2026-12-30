@@ -12,6 +12,9 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.thexssrat.passrat.core.Code
+import com.thexssrat.passrat.core.CodeKey
+import com.thexssrat.passrat.core.Digits
 import com.thexssrat.passrat.core.Item
 import com.thexssrat.passrat.core.Member
 import com.thexssrat.passrat.core.MemberProblem
@@ -109,6 +112,8 @@ class PhoneModel(private val app: Application) {
     }
 
     fun open(item: Item): String = member!!.open(item)
+    /** The code of the moment after the approval, not of when it was asked. */
+    fun digits(code: Code): Digits = CodeKey.read(open(code)).at(System.currentTimeMillis())
 
     // Sync
 

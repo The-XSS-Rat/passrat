@@ -18,6 +18,7 @@ struct RootView: View {
         } else if model.state == .joined {
             TabView {
                 NavigationStack { LoginsView(model: model) }.tabItem { Label("Logins", systemImage: "key") }
+                NavigationStack { CodesView(model: model) }.tabItem { Label("Codes", systemImage: "lock.badge.clock") }
                 NavigationStack { ProjectsView(model: model) }.tabItem { Label("Projects", systemImage: "folder") }
                 NavigationStack { DeviceView(model: model) }.tabItem { Label("This iPhone", systemImage: "iphone") }
             }
@@ -222,6 +223,84 @@ struct SecretSection: View {
         } footer: { if ready { Text("A copied \(what) is cleared after 45 seconds. Until then other apps can paste it.") } }
         .task(id: shown) { if shown != nil { try? await Task.sleep(for: .seconds(30)); if !Task.isCancelled { shown = nil } } }
         .task(id: copied) { if copied { try? await Task.sleep(for: .seconds(3)); copied = false } }
+    }
+}
+
+// MARK: Sign-in codes
+
+/// The accounts from an authenticator app that the Mac shares with this iPhone. It makes the codes itself, also without internet.
+struct CodesView: View {
+    @ObservedObject var model: PhoneModel
+    @State private var search = ""
+
+    private var shown: [CodeAccount] { search.isEmpty ? model.codes : model.codes.filter { "\($0.issuer) \($0.account)".localizedCaseInsensitiveContains(search) } }
+
+    var body: some View {
+        List(shown) { code in
+            NavigationLink { CodeView(model: model, account: code) } label: {
+                VStack(alignment: .leading) {
+                    Text(code.title).font(.headline)
+                    if !code.issuer.isEmpty && !code.account.isEmpty { Text(code.account).foregroundStyle(.secondary) }
+                }
+            }
+        }
+        .overlay {
+            if model.codes.isEmpty {
+                ContentUnavailableView("No sign-in codes yet", systemImage: "lock.badge.clock", description: Text("On your Mac, open Devices, choose Edit next to this iPhone and turn on All sign-in codes."))
+            } else if shown.isEmpty { ContentUnavailableView.search(text: search) }
+        }
+        .searchable(text: $search)
+        .refreshable { model.sync() }
+        .navigationTitle("Sign-in codes")
+    }
+}
+
+/// Shows the code of this moment after Face ID, for 30 seconds.
+struct CodeView: View {
+    @ObservedObject var model: PhoneModel
+    let account: CodeAccount
+    @State private var shown: Digits?
+    @State private var copied = false
+    @Environment(\.dismiss) private var dismiss
+
+    private struct Digits: Equatable {
+        let now: String, seconds: Int, next: String, from = Date()
+        func text(at date: Date) -> String { left(at: date) > 0 ? now : next }
+        func left(at date: Date) -> Int { seconds - Int(date.timeIntervalSince(from)) }
+    }
+
+    var body: some View {
+        Form {
+            if !account.issuer.isEmpty && !account.account.isEmpty { Section { LabeledContent("Account", value: account.account) } }
+            Section {
+                if let shown {
+                    TimelineView(.periodic(from: shown.from, by: 1)) { time in
+                        let text = shown.text(at: time.date), left = shown.left(at: time.date)
+                        VStack(alignment: .leading) {
+                            Text(text.count == 6 ? "\(text.prefix(3)) \(text.suffix(3))" : text).font(.system(size: 44, weight: .semibold, design: .monospaced)).privacySensitive()
+                                .accessibilityLabel(text.map(String.init).joined(separator: " "))
+                            Text(left > 0 ? "Changes in \(left) second\(left == 1 ? "" : "s")" : "New code").foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                }
+                Button(copied ? "Copied" : "Copy Code") {
+                    if let shown { PhoneModel.copy(shown.text(at: Date())); copied = true } else { open("copy") { PhoneModel.copy($0.now); copied = true } }
+                }
+                Button(shown == nil ? "Show Code" : "Hide Code") { if shown == nil { open("show") { shown = $0 } } else { shown = nil } }
+            } footer: { Text("A copied code is cleared after 45 seconds. If a site says the code is wrong, check that this iPhone sets its clock automatically.") }
+            Problem(model: model)
+        }
+        .navigationTitle(account.title).navigationBarTitleDisplayMode(.inline)
+        .task(id: shown) { if shown != nil { try? await Task.sleep(for: .seconds(30)); if !Task.isCancelled { shown = nil } } }
+        .task(id: copied) { if copied { try? await Task.sleep(for: .seconds(3)); copied = false } }
+        .onChange(of: model.codes) { _, now in if !now.contains(where: { $0.id == account.id }) { dismiss() } }
+    }
+
+    private func open(_ what: String, _ then: @escaping (Digits) -> Void) {
+        var made: Digits?
+        model.approve("\(what) the sign-in code for \(account.title)") {
+            if let code = try model.vault?.code(id: account.id, context: $0) { made = Digits(now: code.now, seconds: code.seconds, next: code.next) }
+        } done: { if $0, let made { then(made) } }
     }
 }
 

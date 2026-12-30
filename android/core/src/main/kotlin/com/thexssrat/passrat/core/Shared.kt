@@ -25,6 +25,15 @@ class Secret(override val id: String, val project: String, val environment: Stri
     val isValid get() = Rules.SECRET.matches(name) && Rules.ENVIRONMENT.matches(environment) && Rules.isShowable(savedOn) && Rules.isShowable(project)
 }
 
+/** An account from an authenticator app. What is sealed is the key that makes its codes, see [CodeKey]. */
+class Code(override val id: String, val issuer: String, val account: String, override val savedOn: String, override val savedAt: Double, override val seal: Seal) : Item {
+    override val binding get() = bind(id, "code", issuer, account)
+    val title get() = issuer.ifEmpty { account }
+    /** Empty when the title already says it. */
+    val detail get() = if (issuer.isEmpty()) "" else account
+    val isValid get() = title.isNotEmpty() && Rules.isShowable(issuer) && Rules.isShowable(account) && Rules.isShowable(savedOn)
+}
+
 class Project(val id: String, val name: String, val environments: List<String>) {
     val isValid get() = Rules.isName(name) && environments.size <= 50 && environments.all(Rules.ENVIRONMENT::matches)
 }
@@ -39,7 +48,7 @@ class Owner(val id: String, val publicKey: ByteArray, val syncKey: ByteArray?) {
 }
 
 /** Everything that is shared with this device, as it was in one file. It replaces the one before it. */
-class Shared(val at: Double, val owners: List<Owner>, val logins: List<Login>, val projects: List<Project>, val secrets: List<Secret>) {
+class Shared(val at: Double, val owners: List<Owner>, val logins: List<Login>, val projects: List<Project>, val secrets: List<Secret>, val codes: List<Code>) {
     /** Two Macs saved different passwords for the same login. */
     fun hasTwo(login: Login) = logins.count { it.site == login.site && it.username == login.username } > 1
     fun hasTwo(secret: Secret) = secrets.count { it.project == secret.project && it.environment == secret.environment && it.name == secret.name } > 1
@@ -65,6 +74,8 @@ class Shared(val at: Double, val owners: List<Owner>, val logins: List<Login>, v
                 all("secrets") { item ->
                     seal(item)?.let { Secret(item.getString("id"), item.getString("project"), item.getString("environment"), item.getString("name"), item.getString("savedOn"), item.getDouble("savedAt"), it) }
                 }.filter { it.isValid }.distinctBy { it.id }.sortedWith(compareBy({ it.environment }, { it.name }, { it.savedAt }, { it.id })),
+                all("codes") { item -> seal(item)?.let { Code(item.getString("id"), item.getString("issuer"), item.getString("account"), item.getString("savedOn"), item.getDouble("savedAt"), it) } }
+                    .filter { it.isValid }.distinctBy { it.id }.sortedWith(compareBy({ it.title.lowercase() }, { it.account }, { it.savedAt }, { it.id })),
             )
         }
     }

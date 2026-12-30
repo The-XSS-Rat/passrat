@@ -32,6 +32,28 @@ final class CodesViewTests: AppCase {
         let waiting = page(); XCTAssertTrue(waiting.has("Waiting for approval on your other Mac.")); XCTAssertFalse(waiting.has("Copy Code…"))
     }
 
+    func testFromAnotherDevice() throws {
+        let item = SealedCode(id: "made-up", issuer: "Shop", account: "rat", savedOn: "Mac", savedAt: Date(), seals: ["here": Seal(encapsulatedKey: Data([1]), ciphertext: Data([1]))])
+        var file = Vault.Shared(logins: [], retired: []); file.kind = "member"; file.format = 1; file.at = Date(); file.codes = [item]; XCTAssertTrue(try vault.receive(file, as: "here"))
+        let stage = page(); XCTAssertTrue(stage.has("Shared by another device.")); XCTAssertTrue(stage.has("Copy Code…")); XCTAssertFalse(stage.has("Delete…"))
+    }
+
+    /// The extension's own window. The process that asks was checked before this.
+    func testCodesForChrome() throws {
+        _ = try vault.addCodes([XCTUnwrap(CodeScan(shop)?.keys.first), XCTUnwrap(CodeKey(name: "Bank", typed: "GEZDGNBV")), XCTUnwrap(CodeScan("otpauth://totp/me?secret=GEZDGNBA")?.keys.first)], context: LAContext())
+        func ask(_ action: String, id: String? = nil, from: String? = "Chrome", real: Bool = true) -> Reply { away { [service] in service!.handle(Request(action: action, id: id, from: from), fromChrome: real) } }
+        // Not for an agent, nor for a program that only says it is Chrome.
+        for reply in [ask("codes", real: false), ask("codes", from: nil), ask("code", id: vault.codes[0].id, real: false)] { XCTAssertFalse(reply.ok); XCTAssertEqual(reply.code, "none"); XCTAssertNil(reply.codes); XCTAssertNil(reply.digits) }
+        XCTAssertEqual(asked, [])
+        let list = try XCTUnwrap(ask("codes").codes); XCTAssertEqual(list.map { "\($0.title)|\($0.account)" }, ["Bank|", "me|", "Shop|rat@example.com"]); XCTAssertEqual(asked, [], "names need no approval")
+        approves = false; XCTAssertEqual(ask("code", id: list[2].id).code, "notApproved"); XCTAssertEqual(service.log.all.last?.ok, false)
+        approves = true; let digits = try XCTUnwrap(ask("code", id: list[2].id).digits); XCTAssertEqual(digits.now.count, 6); XCTAssertEqual(digits.next.count, 6); XCTAssertTrue((1...30).contains(digits.seconds))
+        XCTAssertTrue(asked.last?.contains("the sign-in code for Shop, rat@example.com in Google Chrome") == true); XCTAssertEqual(service.log.all.last?.what, "Sign-in code for Shop, rat@example.com")
+        let before = asked.count; XCTAssertTrue(ask("code", id: list[0].id).ok); XCTAssertEqual(asked.count, before, "one approval lasts, like for a fill")
+        XCTAssertEqual(ask("code", id: "none").code, "notFound"); XCTAssertEqual(ask("code").code, "notFound")
+        service.filling.lock(); XCTAssertEqual(ask("code", id: list[0].id).code, "busy"); service.filling.unlock()
+    }
+
     private func window(_ close: @escaping () -> Void = {}) -> Stage { Stage(AddCodesView(vault: vault, unlock: service.unlock, close: close)) }
 
     func testAddsFromPicturesAndByHand() throws {

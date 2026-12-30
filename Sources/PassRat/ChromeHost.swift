@@ -3,7 +3,8 @@ import PassRatCore
 
 /// The connection the Chrome extension talks to. It can ask which logins fit a page, open the entry
 /// box and ask for a fill. The app fills the page itself, so no password ever passes through here. The person's own registration
-/// details do, but only what they chose in PassRat's window for that one page.
+/// details do, but only what they chose in PassRat's window for that one page. So does a sign-in code that they picked in the
+/// extension's window, after Touch ID, but never the key that makes the codes.
 enum ChromeHost {
     static let extensionOrigin = "chrome-extension://ohfjiaiiepdidgibfijgkmmdipomolhb/"
 
@@ -19,6 +20,7 @@ enum ChromeHost {
             case "add": reply = send(Request(action: "add", site: ask.site, username: ask.username, from: "Chrome"))
             case "fill": reply = send(Request(action: "fill", site: ask.site, id: ask.id, browser: "chrome", from: "Chrome"))
             case "assign", "create", "register": reply = send(Request(action: ask.action, site: ask.site, username: ask.username, from: "Chrome", fields: ask.fields, mark: ask.mark, length: ask.length))
+            case "codes", "code": reply = send(Request(action: ask.action, id: ask.id, from: "Chrome"))
             case "passkeyCreate", "passkeyGet": reply = send(Request(action: ask.action, site: ask.site, id: ask.id, from: "Chrome", passkey: ask.passkey))
             default: reply = Reply(ok: false, message: "Unknown request.")
             }

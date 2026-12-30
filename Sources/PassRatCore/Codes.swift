@@ -8,6 +8,8 @@ public struct CodeAccount: Equatable, Identifiable {
     public let savedAt: Date
     /// False until another Mac has approved this one.
     public let ready: Bool
+    /// Shared with this device by another one. It can be used here, but only deleted there.
+    public var received = false
     public var title: String { issuer.isEmpty ? account : issuer }
 }
 
@@ -170,21 +172,21 @@ public struct CodeScan: Equatable {
     }
 }
 
-/// It never goes to a device with a serial key. Two accounts can have the same name, so a new one never replaces another.
+/// It goes to a device with a serial key only when the owner shares all sign-in codes with it. Two accounts can have the same name, so a new one never replaces another.
 struct SealedCode: Sealed {
     let id, issuer, account, savedOn: String
     let savedAt: Date
     var seals: [String: Seal]
     func isSame(as other: SealedCode) -> Bool { id == other.id && issuer == other.issuer && account == other.account }
     var boundParts: [String] { [id, "code", issuer, account] }
-    var scopes: [String] { [] }
+    var scopes: [String] { [Sharing.codes] }
     var isValid: Bool { Vault.isShowable(issuer) && Vault.isShowable(account) && !(issuer + account).isEmpty && Vault.isShowable(savedOn) }
 }
 
 extension Vault {
     public var codes: [CodeAccount] {
         let file = contents
-        return file.allCodes.map { CodeAccount(id: $0.id, issuer: $0.issuer, account: $0.account, savedAt: $0.savedAt, ready: $0.seals[file.mac] != nil) }
+        return file.usableCodes.map { CodeAccount(id: $0.id, issuer: $0.issuer, account: $0.account, savedAt: $0.savedAt, ready: $0.seals[file.mac] != nil, received: file.isReceived($0.id)) }
             .sorted { ($0.title.lowercased(), $0.account, $0.savedAt, $0.id) < ($1.title.lowercased(), $1.account, $1.savedAt, $1.id) }
     }
 
@@ -224,14 +226,17 @@ extension Vault {
     /// The code of this moment, how many seconds it still works, and the one after it. The key itself stays here.
     public func code(id: String, at date: Date? = nil, context: LAContext) throws -> (now: String, seconds: Int, next: String) {
         let file = contents
-        guard let item = file.allCodes.first(where: { $0.id == id }) else { throw PassRatError.codeNotFound }
+        guard let item = file.usableCodes.first(where: { $0.id == id }) else { throw PassRatError.codeNotFound }
         let key = try openCode(item, file.mac, context)
         // The approval can take a while, so this looks at the clock after it.
         let date = date ?? Date()
         return (key.code(at: date), key.period - Int(max(0, date.timeIntervalSince1970)) % key.period, key.code(at: date.addingTimeInterval(TimeInterval(key.period))))
     }
 
-    public func deleteCode(id: String) throws { try change { next in retire(&next, \.allCodes) { $0.id == id } } }
+    public func deleteCode(id: String) throws {
+        try refuseReceived(id)
+        try change { next in retire(&next, \.allCodes) { $0.id == id } }
+    }
 
     /// For the backup and for comparing. Leaves out what still waits for approval on another Mac.
     func openCodes(context: LAContext) throws -> [CodeKey] {

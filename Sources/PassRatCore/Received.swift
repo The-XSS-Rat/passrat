@@ -7,12 +7,14 @@ struct Received: Codable, Equatable {
     let logins: [SealedLogin]; let projects: [Project]; let secrets: [SealedSecret]; let files: [SealedFile]
     /// Set when this device may change things, and the Macs to seal them for.
     var edits: Edits?; var owners: [Owner]?
+    /// Left out when none are shared.
+    var codes: [SealedCode]?
 }
 
 extension Vault.File {
     func isReceived(_ id: String) -> Bool {
         guard let received else { return false }
-        return receivedLogins.contains { $0.id == id } || receivedSecrets.contains { $0.id == id } || received.files.contains { $0.id == id }
+        return receivedLogins.contains { $0.id == id } || receivedSecrets.contains { $0.id == id } || received.files.contains { $0.id == id } || (received.codes ?? []).contains { $0.id == id }
             || (received.projects.contains { $0.id == id } && !projects.contains { $0.id == id })
     }
 }
@@ -39,8 +41,9 @@ extension Vault {
                 }
             }
             var seen: Set<String> = []
+            let codes = mine(shared.codes ?? [], not: next.allCodes)
             next.received = Received(at: at, logins: mine(shared.logins, not: next.logins), projects: (shared.projects ?? []).filter { $0.isValid && seen.insert($0.id).inserted },
-                                     secrets: mine(shared.secrets ?? [], not: next.secrets), files: mine(shared.files ?? [], not: next.files), edits: shared.edits, owners: shared.owners)
+                                     secrets: mine(shared.secrets ?? [], not: next.secrets), files: mine(shared.files ?? [], not: next.files), edits: shared.edits, owners: shared.owners, codes: codes.isEmpty ? nil : codes)
             next.settle(shared.edits?.answers ?? [])
         }
         return taken
