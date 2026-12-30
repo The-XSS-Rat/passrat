@@ -11,7 +11,8 @@ enum Browser: String, CaseIterable {
     /// Claude's own window can sit around its built-in browser.
     var filler: Filler { Filler(shellOrigins: self == .claude ? ["https://claude.ai"] : []) }
 
-    var pid: pid_t? {
+    /// The running browser, once its signature is right. `Surroundings.pid` is what the rest of PassRat asks.
+    var genuine: pid_t? {
         NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(\.processIdentifier).first(where: isGenuine)
     }
 

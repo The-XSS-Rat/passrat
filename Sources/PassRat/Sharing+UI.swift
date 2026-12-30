@@ -217,7 +217,7 @@ struct SetupView: View {
     @ObservedObject var setup: SetupModel
     let allowFilling: () -> Void
     let share: () -> Void
-    @State private var canFill = AXIsProcessTrusted()
+    @State private var canFill = Surroundings.mayFill()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -230,7 +230,7 @@ struct SetupView: View {
             words("PassRat lives behind the key icon in the menu bar. It keeps running when you close this window.").foregroundStyle(.secondary)
         }
         .padding(20).frame(maxWidth: 560, alignment: .leading)
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in canFill = AXIsProcessTrusted() }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in canFill = Surroundings.mayFill() }
     }
 
     private var claudeText: String {
@@ -277,5 +277,5 @@ final class SetupModel: ObservableObject {
         }
     }
 
-    func showExtension() { NSWorkspace.shared.activateFileViewerSelecting([installer.extensionFolder]) }
+    func showExtension() { Surroundings.show(installer.extensionFolder) }
 }

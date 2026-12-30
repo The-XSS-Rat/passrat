@@ -61,8 +61,8 @@ final class Updater {
             return refuse(found.file, .cantReplace, mark: nil)
         }
         // The new version opens its setup window only when page filling was lost on the way.
-        UserDefaults.standard.set(version, forKey: "setUp")
-        UserDefaults.standard.set(AXIsProcessTrusted(), forKey: "couldFill")
+        Surroundings.settings.set(version, forKey: "setUp")
+        Surroundings.settings.set(Surroundings.mayFill(), forKey: "couldFill")
         leaving()
         // Right after the old one quit, macOS may still count it as running and open nothing. So it tries again until PassRat is there.
         let opener = Process()
@@ -77,8 +77,8 @@ final class Updater {
     /// Says it once for each file, also after a restart.
     private func refuse(_ file: URL, _ problem: Update.Problem, mark: String?) {
         if let mark {
-            guard UserDefaults.standard.string(forKey: "refused") != mark else { return }
-            UserDefaults.standard.set(mark, forKey: "refused")
+            guard Surroundings.settings.string(forKey: "refused") != mark else { return }
+            Surroundings.settings.set(mark, forKey: "refused")
         }
         tell("PassRat didn't install an update", "\(file.lastPathComponent) in \(file.deletingLastPathComponent().path) was not used. \(problem.localizedDescription)\n\nYour current version and logins are unchanged."
             + (problem == .notSigned ? " If you didn't put that file there, delete it." : ""))

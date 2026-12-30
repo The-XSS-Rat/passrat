@@ -6,15 +6,6 @@ import XCTest
 @testable import PassRat
 @testable import PassRatCore
 
-private struct SoftKey: VaultKey {
-    let key = P256.KeyAgreement.PrivateKey()
-    var publicKey: P256.KeyAgreement.PublicKey { key.publicKey }
-    func open(encapsulatedKey: Data, ciphertext: Data, binding: Data, context: LAContext) throws -> Data {
-        var r = try HPKE.Recipient(privateKey: key, ciphersuite: Scheme.suite, info: Scheme.info, encapsulatedKey: encapsulatedKey)
-        return try r.open(ciphertext, authenticating: binding)
-    }
-}
-
 /// The app's parts with a made-up vault in a temporary folder. No window is ever put on screen.
 final class AppTests: XCTestCase {
     var dir: URL!, service: Service!, project: Project!

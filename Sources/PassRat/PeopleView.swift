@@ -196,8 +196,8 @@ struct NewSerialView: View {
                 Button(made.isEmpty ? "Cancel" : "Close", action: close).keyboardShortcut(.cancelAction)
                 if made.isEmpty { Button("Make Key") { model.makeSerial(name, shared, edits: edits) { made = $0 } }.keyboardShortcut(.defaultAction).disabled(name.isEmpty || shared.isEmpty) } else {
                     Button(copied ? "Copied" : "Copy") {
-                        NSPasteboard.general.prepareForNewContents(with: .currentHostOnly)
-                        NSPasteboard.general.setString(made, forType: .string)
+                        Surroundings.board.prepareForNewContents(with: .currentHostOnly)
+                        Surroundings.board.setString(made, forType: .string)
                         copied = true
                     }.keyboardShortcut(.defaultAction)
                 }

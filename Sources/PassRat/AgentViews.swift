@@ -201,7 +201,7 @@ private struct AddAgentView: View {
     private func code(_ text: String) -> some View {
         HStack(alignment: .top) {
             Text(text).font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-            Button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
+            Button("Copy") { Surroundings.board.clearContents(); Surroundings.board.setString(text, forType: .string) }
         }.padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
     }
 

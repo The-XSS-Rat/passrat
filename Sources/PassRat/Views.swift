@@ -8,7 +8,7 @@ extension Notification.Name { static let vaultChanged = Notification.Name("vault
 func withApproval(_ reason: String, _ work: @escaping (LAContext) throws -> Void, done: @escaping (String?) -> Void) {
     let context = LAContext()
     context.localizedReason = reason
-    context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { approved, _ in
+    Surroundings.approve(context, reason) { approved in
         var problem: String?
         if approved {
             do { try work(context) } catch let error as PassRatError { problem = error.localizedDescription } catch let error as StoreProblem { problem = error.localizedDescription } catch { problem = "That did not work. Nothing was changed on this Mac." }
@@ -175,12 +175,11 @@ struct BackupView: View {
     private func go() {
         let url: URL?
         if restoring {
-            let panel = NSOpenPanel()
-            url = panel.runModal() == .OK ? panel.url : nil
+            url = Surroundings.pick(NSOpenPanel()).first
         } else {
             let panel = NSSavePanel()
             panel.nameFieldStringValue = "PassRat backup.passrat"
-            url = panel.runModal() == .OK ? panel.url : nil
+            url = Surroundings.pick(panel).first
         }
         guard let url else { return }
         busy = true

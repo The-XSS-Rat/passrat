@@ -18,7 +18,7 @@ final class Unlock {
     var ask: (LAContext, String) -> Bool = { context, reason in
         let done = DispatchSemaphore(value: 0)
         var approved = false
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in approved = ok; done.signal() }
+        Surroundings.approve(context, reason) { approved = $0; done.signal() }
         if done.wait(timeout: .now() + 120) == .timedOut { context.invalidate(); done.wait() }
         return approved
     }

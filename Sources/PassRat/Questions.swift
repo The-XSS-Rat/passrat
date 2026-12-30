@@ -357,7 +357,7 @@ private struct QuestionBox: View {
             HStack {
                 if !question.isNote { Button("Don't Answer") { desk.answer(question, nil) } }
                 Spacer()
-                if let link = question.link { Button("Open Thread") { NSWorkspace.shared.open(link) } }
+                if let link = question.link { Button("Open Thread") { Surroundings.open(link) } }
                 Button("Later") { desk.hide() }
                 if question.isNote { Button("OK") { desk.answer(question, "OK, I read it.") } }
             }

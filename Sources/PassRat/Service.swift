@@ -70,14 +70,14 @@ final class Service {
         case "match": // the Chrome extension, for the page the person is on
             guard let site = Origin.normalize(request.site ?? "") else { return Reply(ok: false, message: PassRatError.badSite.localizedDescription, code: "badSite") }
             let logins = vault.list().filter { $0.site == site }
-            if !logins.isEmpty, AXIsProcessTrusted(), let pid = Browser.chrome.pid { Filler.wake(pid: pid) }
+            if !logins.isEmpty, Surroundings.mayFill(), let pid = Surroundings.pid(.chrome) { Surroundings.wake(pid) }
             let passkeys = request.passkey.map { vault.passkeys(for: $0, page: site) }
             return Reply(ok: true, message: "", logins: logins, passkeys: passkeys)
         case "passkeyCreate", "passkeyGet": return passkey(request, fromChrome: fromChrome)
         case "assign", "create", "register": return signUp(request, fromChrome: fromChrome)
         case "list":
             // Only once allowed: asking earlier would pop up a system question out of nowhere.
-            if AXIsProcessTrusted() { for browser in Browser.allCases { if let pid = browser.pid { Filler.wake(pid: pid) } } }
+            if Surroundings.mayFill() { for browser in Browser.allCases { if let pid = Surroundings.pid(browser) { Surroundings.wake(pid) } } }
             let logins = vault.list()
             return Reply(ok: true, message: logins.isEmpty ? "The vault is empty." : "\(logins.count) saved.", logins: logins)
         case "add": return add(request)
@@ -111,11 +111,11 @@ final class Service {
         if let site = request.site, site != login.site { return Reply(ok: false, message: "That login belongs to another site.", code: "noPage") }
         guard login.ready else { return Reply(ok: false, message: PassRatError.notReady.localizedDescription, code: "notReady") }
         guard let browser = Browser(rawValue: request.browser ?? "claude") else { return Reply(ok: false, message: "browser must be claude or chrome.") }
-        guard AXIsProcessTrusted() else {
+        guard Surroundings.mayFill() else {
             return Reply(ok: false, message: "PassRat is not allowed to fill pages yet. The person can turn it on from the PassRat menu: Allow Page Filling.", code: "notAllowed")
         }
-        guard let pid = browser.pid else { return Reply(ok: false, message: "\(browser.title) is not running, or its signature could not be confirmed.", code: "noBrowser") }
-        let before = browser.filler.check(pid: pid, site: login.site)
+        guard let pid = Surroundings.pid(browser) else { return Reply(ok: false, message: "\(browser.title) is not running, or its signature could not be confirmed.", code: "noBrowser") }
+        let before = Surroundings.filler(browser).check(pid: pid, site: login.site)
         guard before == .ready else { return explain(before, login, browser) }
 
         let who = login.username.isEmpty ? "" : " for \(login.username)", reason = "fill the password\(who) on \(login.site) in \(browser.title)"
@@ -137,7 +137,7 @@ final class Service {
             return Reply(ok: false, message: "Not filled: the person did not approve it within two minutes, or this login could not be opened. Ask them before trying again.", code: "notApproved")
         }
         guard opened.login == login else { return Reply(ok: false, message: "The login changed while waiting. Nothing was filled.", code: "notFound") }
-        return explain(browser.filler.fill(pid: pid, site: opened.login.site, password: opened.password), login, browser)
+        return explain(Surroundings.filler(browser).fill(pid: pid, site: opened.login.site, password: opened.password), login, browser)
     }
 
     func explain(_ outcome: FillOutcome, _ login: Login, _ browser: Browser) -> Reply {

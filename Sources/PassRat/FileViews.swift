@@ -46,17 +46,18 @@ struct FilesView: View {
     private func add() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
-        guard panel.runModal() == .OK else { return }
-        let names = Set(model.vault.files(project: project.id).map(\.name)), again = panel.urls.map(\.lastPathComponent).filter(names.contains)
+        let urls = Surroundings.pick(panel)
+        guard !urls.isEmpty else { return }
+        let names = Set(model.vault.files(project: project.id).map(\.name)), again = urls.map(\.lastPathComponent).filter(names.contains)
         if !again.isEmpty {
             let alert = NSAlert()
             alert.messageText = "Replace \(again.joined(separator: ", "))?"
             alert.informativeText = "This project already has a file with that name. The saved one is deleted."
             alert.addButton(withTitle: "Replace"); alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard Surroundings.confirm(alert) else { return }
         }
         model.attempt {
-            for url in panel.urls {
+            for url in urls {
                 // Checked before reading, so a huge file isn't read into memory.
                 if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > Vault.largestFile { throw PassRatError.fileTooLarge }
                 try model.vault.addFile(Data(contentsOf: url), name: url.lastPathComponent, project: project.id)
@@ -68,7 +69,7 @@ struct FilesView: View {
     private func save(_ file: StoredFile) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = file.name
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let url = Surroundings.pick(panel).first else { return }
         model.approve("save an open copy of \(file.name)") { context in
             try model.vault.openFile(id: file.id, context: context).data.write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
