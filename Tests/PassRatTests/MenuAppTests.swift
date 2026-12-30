@@ -239,7 +239,7 @@ final class MenuAppTests: AppCase {
 
     /// What PassRat really asks this Mac, as far as that shows and changes nothing.
     func testTheRealSurroundings() throws {
-        let real = Self.real; XCTAssertEqual(real.cloudDrive().map { $0.lastPathComponent == "com~apple~CloudDocs" } ?? true, true); XCTAssertFalse(real.isChrome(getpid())); _ = real.mayFill(); _ = real.copies(); _ = real.camera(); _ = real.editor()
+        let real = Self.real; XCTAssertEqual(real.cloudDrive().map { $0.lastPathComponent == "com~apple~CloudDocs" } ?? true, true); XCTAssertFalse(real.isChrome(getpid())); _ = real.mayFill(); _ = real.copies(); _ = real.camera(); _ = real.editor(); XCTAssertEqual(real.pause(3), 3)
         var may: Bool?? = nil; Task { may = .some(await real.mayUseCamera()) }; wait { may != nil }; XCTAssertEqual(may, .some(nil), "tests have no camera")
         for browser in Browser.allCases { _ = real.pid(browser); XCTAssertEqual(real.filler(browser).shellOrigins, browser.filler.shellOrigins) }
         real.wake(999_999); real.trash(dir.appendingPathComponent("nothing")); XCTAssertTrue(FileManager.default.fileExists(atPath: dir.path))

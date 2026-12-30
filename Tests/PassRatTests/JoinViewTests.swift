@@ -148,4 +148,9 @@ final class JoinViewTests: AppCase {
         let join = JoinModel(member); try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path); defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
         var fine: Bool?; join.join(serial) { fine = $0 }; XCTAssertTrue(wait { fine != nil }); XCTAssertEqual(fine, false); XCTAssertEqual(join.note, "That did not work.")
     }
+
+    func testASyncThatFailsIsSaid() throws {
+        let serial = try macWithSerial(), (_, _, join) = try device(); var fine: Bool?; join.join(serial) { fine = $0 }; XCTAssertTrue(wait { fine != nil })
+        line.problem = MemberProblem.keychain; join.sync(); XCTAssertTrue(wait { join.note == MemberProblem.keychain.localizedDescription })
+    }
 }

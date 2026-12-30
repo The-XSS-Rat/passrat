@@ -243,4 +243,19 @@ final class PhoneViewsTests: AppCase {
         online = true; model.look(); XCTAssertTrue(wait { model.number != nil }); online = false
         model.allow("My iPhone") { XCTFail("not added") }; XCTAssertTrue(wait { !model.busy }); XCTAssertNil(model.code); XCTAssertNil(model.number); XCTAssertFalse(model.note.isEmpty); XCTAssertTrue(phones.all.isEmpty)
     }
+
+    func testAWindowThatClosesWhileItLooksShowsNoNumber() throws {
+        let model = try waiting(try keepPhones([], in: dir, line: line)) { self.bucket }; model.look(); model.stop(); RunLoop.main.run(until: Date().addingTimeInterval(0.3)); XCTAssertNil(model.number); XCTAssertNil(model.code)
+    }
+
+    func testAPhoneIsAddedAlsoWhenItsFirstAlertFails() throws {
+        let phones = try keepPhones([], in: dir, line: line), model = try waiting(phones) { self.bucket }; model.look(); XCTAssertTrue(wait { model.number != nil })
+        line.status = nil; var done = false; model.allow("My iPhone") { done = true }; XCTAssertTrue(wait { done }); XCTAssertEqual(phones.all.count, 1); XCTAssertTrue(model.note.hasPrefix("My iPhone is added, but its first alert didn't go out."))
+    }
+
+    func testAnApprovalAfterTheWindowIsGoneTellsNobody() throws {
+        var answer: ((Bool) -> Void)?; Surroundings.approve = { _, _, done in answer = done }
+        var model: PhoneModel? = try waiting(try keepPhones([], in: dir, line: line)) { self.bucket }; model?.look(); XCTAssertTrue(wait { model?.number != nil })
+        model?.allow("My iPhone") { XCTFail("nobody to tell") }; weak var gone = model; model = nil; XCTAssertTrue(wait { gone == nil }); XCTAssertTrue(wait { answer != nil }); answer?(false); RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    }
 }

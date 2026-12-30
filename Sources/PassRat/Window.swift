@@ -389,9 +389,9 @@ struct ProjectView: View {
                         }
                         Spacer()
                         if secret.ready {
-                            Button("Copy…") { model.copy(title(secret)) { try open(secret, $0) } }
-                            Button("Show…") { model.show(title(secret)) { try open(secret, $0) } }
-                            Button("Send Once…") { model.sendOnce(.value(title: title(secret)) { try open(secret, $0) }) }
+                            Button("Copy…") { model.copy(title(secret)) { try model.vault.open(secret, context: $0) } }
+                            Button("Show…") { model.show(title(secret)) { try model.vault.open(secret, context: $0) } }
+                            Button("Send Once…") { model.sendOnce(.value(title: title(secret)) { try model.vault.open(secret, context: $0) }) }
                             if secret.twoVersions && !secret.received { Button("Keep This One…") { model.approve("keep \(title(secret)) and drop the other one") { try model.vault.keepSecret(id: secret.id, context: $0) } } }
                         }
                         if !secret.received {
@@ -417,10 +417,6 @@ struct ProjectView: View {
 
     private func old(_ secret: Secret) -> Bool { secret.savedAt < Date().addingTimeInterval(-90 * 86400) }
     private func title(_ secret: Secret) -> String { "\(secret.name) from \(project.name), \(secret.environment)" }
-    private func open(_ secret: Secret, _ context: LAContext) throws -> String {
-        guard let value = try model.vault.openSecrets(ids: [secret.id], context: context)[secret.name] else { throw PassRatError.secretNotFound }
-        return value
-    }
 }
 
 struct SecretView: View {

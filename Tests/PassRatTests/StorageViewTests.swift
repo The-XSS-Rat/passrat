@@ -191,4 +191,24 @@ final class StorageViewTests: AppCase {
         let stage = Stage(StorageView(model: share, app: model))
         for name in ["Save Backup…", "Restore Backup…"] { stage.press(name); try stage.sheet().close(with: "Close") }
     }
+
+    // MARK: What it says about other Macs
+
+    func testWhatIsStillGoingOnIsSaid() throws {
+        try moveToCloud(); let air = Mac(id: "made-up", name: "Air", publicKey: Data(), syncKey: nil), stage = Stage(StorageView(model: share, app: model)); var state = share.state
+        func shows(_ words: String, line: UInt = #line) { share.state = state; XCTAssertTrue(stage.wait { stage.has(words) }, words, line: line) }
+        state.problem = "Made-up problem"; shows("Made-up problem"); share.note = "Made-up note"; XCTAssertTrue(stage.wait { stage.has("Made-up note") })
+        state.leaveOut = [Sharing.logins, project.id]; shows("Only on this Mac: all logins, Backend.")
+        state.moving = true; state.waitingFor = [air]; shows("Your other Mac uses iCloud Drive"); shows("Waiting for Air")
+        state.home = .folder; shows("Your other Mac still uses R2")
+        stage.press("Remove…"); XCTAssertTrue(stage.has("Remove Air?")); stage.press("Cancel")
+        state.waitingFor = []; state.sharedWith = [air]; state.looking = false; shows("Shared with Air"); shows("Add Another Mac")
+        let out = Stage(MoveFromCloudView(model: share, people: true, close: {})); XCTAssertTrue(out.has("Devices with a serial key get no more changes")); out.press("This Mac only"); XCTAssertTrue(out.has("the two no longer share changes"))
+    }
+
+    func testLookingAgainAndCancellingAPanel() throws {
+        cloudDrive = nil; let stage = Stage(StorageView(model: share, app: model)); stage.press("Choose Folder…"); XCTAssertFalse(share.state.isOn)
+        cloudDrive = dir.appendingPathComponent("iCloud"); share.share(in: ShareModel.usual); XCTAssertTrue(wait { self.share.state.isOn && !self.share.busy })
+        var state = share.state; state.looking = false; share.state = state; stage.settle(); stage.press("Look Again"); XCTAssertTrue(stage.wait { self.share.state.looking })
+    }
 }

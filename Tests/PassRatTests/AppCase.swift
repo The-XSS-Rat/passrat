@@ -63,7 +63,7 @@ class AppCase: XCTestCase {
 
     /// The real steps that only look at this Mac or do nothing to it, kept before the first test replaces them.
     static let real = (cloudDrive: Surroundings.cloudDrive, pid: Surroundings.pid, filler: Surroundings.filler, isChrome: Surroundings.isChrome, wake: Surroundings.wake, copies: Surroundings.copies,
-                       trash: Surroundings.trash, appear: Surroundings.appear, float: Surroundings.float, mayFill: Surroundings.mayFill, camera: Surroundings.camera, mayUseCamera: Surroundings.mayUseCamera, editor: Surroundings.editor, bucket: Surroundings.bucket, ask: Surroundings.ask, line: Surroundings.line)
+                       trash: Surroundings.trash, appear: Surroundings.appear, float: Surroundings.float, mayFill: Surroundings.mayFill, camera: Surroundings.camera, mayUseCamera: Surroundings.mayUseCamera, editor: Surroundings.editor, bucket: Surroundings.bucket, ask: Surroundings.ask, line: Surroundings.line, pause: Surroundings.pause)
     override func setUpWithError() throws {
         _ = Self.real
         dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

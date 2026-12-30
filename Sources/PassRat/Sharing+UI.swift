@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Sharing as the windows see it. Syncing happens on its own queue.
 final class ShareModel: ObservableObject {
-    @Published private(set) var state: Sharing.State
+    @Published var state: Sharing.State
     @Published var note = ""
     @Published private(set) var busy = false
     @Published private(set) var worker: String?

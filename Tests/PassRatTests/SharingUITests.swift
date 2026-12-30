@@ -108,7 +108,10 @@ final class DeviceLine: MemberLine {
         token = (UUID().uuidString, id, device)
         return (token!.text, serial.owner, liar ? Data(serial.proof.reversed()) : serial.proof)
     }
+    /// Something else that goes wrong at the Worker.
+    var problem: Error?
     private func check(_ text: String) throws -> String {
+        if let problem { throw problem }
         guard let token, token.text == text, bucket.files["serial-\(token.serial).json"] != nil else { throw MemberProblem.cutOff }
         return token.device
     }

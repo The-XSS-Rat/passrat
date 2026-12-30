@@ -64,6 +64,7 @@ final class CodesViewTests: AppCase {
         let reader = try XCTUnwrap(films.first?.reader as? CameraPicture.Reader); reader.saw(["otpauth://totp/Made%20up:rat?secret=JBSWY3DPEHPK3PXP&issuer=Made%20up"])
         XCTAssertTrue(stage.wait { stage.has("Made up") })
         // What the camera hands over: something that isn't a code is skipped.
-        let output = AVCaptureMetadataOutput(); reader.metadataOutput(output, didOutput: [], from: AVCaptureConnection(inputPorts: [], output: output))
+        let output = AVCaptureMetadataOutput(); let code = try XCTUnwrap(NSClassFromString("AVMetadataMachineReadableCodeObject") as? NSObject.Type).init() as! AVMetadataObject
+        reader.metadataOutput(output, didOutput: [code], from: AVCaptureConnection(inputPorts: [], output: output))
     }
 }

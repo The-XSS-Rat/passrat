@@ -251,6 +251,10 @@ final class GitHubModelTests: AppCase {
         XCTAssertTrue(hub.paths.isEmpty); XCTAssertTrue(service.questions.all.isEmpty)
     }
 
+    func testTheWatchLooksByItselfOnceADay() throws {
+        hurry(); try lookWasLongAgo(); let model = makeModel(); model.start(); XCTAssertTrue(wait { !self.hub.paths.isEmpty && !model.busy }); XCTAssertFalse(model.book.isDue())
+    }
+
     // MARK: To GitHub
 
     func testEnvironmentsOfARepoComeFromGitHub() {

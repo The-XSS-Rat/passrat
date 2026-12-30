@@ -432,4 +432,10 @@ final class WindowTests: AppCase {
         let stage = Stage(ProjectView(model: model, project: project, edit: {})), id = try XCTUnwrap(vault.secrets(project: project.id).first?.id)
         try vault.deleteSecret(id: id); stage.press("Show…"); XCTAssertTrue(stage.wait { self.model.note == PassRatError.secretNotFound.localizedDescription })
     }
+
+    func testAPasskeyFromAnotherMacWaitsForApproval() throws {
+        _ = try vault.makePasskey(PasskeyAsk(site: "passkey.example", challenge: "bWFkZS11cA", account: "YWNjb3VudA", username: "rat@example.com"), page: "https://passkey.example/login")
+        try vault.change { $0.passkeys = $0.allPasskeys.map { var key = $0; key.seals = [:]; return key } }; model.reload()
+        XCTAssertTrue(Stage(LoginsView(model: model)).has("Waiting for approval on your other Mac."))
+    }
 }

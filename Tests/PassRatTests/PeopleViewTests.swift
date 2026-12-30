@@ -157,4 +157,10 @@ final class PeopleViewTests: AppCase {
     func testANewSerialKeySaysWhatWentWrong() throws {
         try moveToCloud(); let stage = Stage(NewSerialView(model: share, app: model, close: {})); share.note = "Made up"; XCTAssertTrue(stage.wait { stage.has("Made up") })
     }
+
+    func testWhatIsSharedCanBeTakenBackAndTooMuchTextMakesNoCode() throws {
+        try moveToCloud(); let stage = Stage(NewSerialView(model: share, app: model, close: {}, name: "Sam")); stage.press("All of Backend"); XCTAssertTrue(stage.isEnabled("Make Key"))
+        stage.press("All of Backend"); XCTAssertFalse(stage.isEnabled("Make Key"))
+        XCTAssertNotNil(qrCode("made up")); XCTAssertNil(qrCode(String(repeating: "a", count: 5000)))
+    }
 }
