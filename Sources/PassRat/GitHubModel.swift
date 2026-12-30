@@ -17,7 +17,7 @@ enum GitHubKeychain {
         guard Surroundings.keychain.find(query.and([kSecReturnData: true]) as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
         return String(decoding: data, as: UTF8.self)
     }
-    static func delete() { SecItemDelete(query as CFDictionary) }
+    static func delete() { _ = Surroundings.keychain.delete(query as CFDictionary) }
 }
 
 /// Sends secrets to GitHub when the person approves, and looks which names GitHub has that have no value here.

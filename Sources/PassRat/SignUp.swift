@@ -301,7 +301,9 @@ struct RegistrationView: View {
     }
 
     private func save() {
-        let next = (info ?? saved).tidy
-        do { try service.vault.saveRegistration(next); info = next; saved = next; note = "Saved." } catch { note = error.localizedDescription }
+        // Nothing to save once the page is locked.
+        if let info {
+            do { try service.vault.saveRegistration(info); self.info = info.tidy; saved = info.tidy; note = "Saved." } catch { note = error.localizedDescription }
+        }
     }
 }

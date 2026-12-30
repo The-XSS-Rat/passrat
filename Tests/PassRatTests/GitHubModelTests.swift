@@ -252,7 +252,7 @@ final class GitHubModelTests: AppCase {
     }
 
     func testTheWatchLooksByItselfOnceADay() throws {
-        hurry(); try lookWasLongAgo(); let model = makeModel(); model.start(); XCTAssertTrue(wait { !self.hub.paths.isEmpty && !model.busy }); XCTAssertFalse(model.book.isDue())
+        hurry(); try lookWasLongAgo(); let model = makeModel(); model.start(); XCTAssertTrue(wait { !self.hub.paths.isEmpty && !model.busy }); XCTAssertFalse(model.book.isDue()); XCTAssertEqual(waited, [1800, 60])
     }
 
     // MARK: To GitHub

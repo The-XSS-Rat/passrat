@@ -79,8 +79,10 @@ final class RequestTests: AppCase {
     }
 
     func testTouchIDStaysOpenTooLong() throws {
+        XCTAssertEqual(service.patience.fill, 120); XCTAssertEqual(service.patience.run, 60); XCTAssertEqual(service.unlock.patience, 120)
+        let parts = AppDelegate.Parts().patience; XCTAssertEqual([parts.run, parts.passkey, parts.signUp], [120, 120, 600])
         canFill(); page.show(page.page(site, page.box())); service.patience = (0.05, 0.05); SoftKey.pause = 0.2
-        service.bell = PhoneBell(hasPhones: { true }, ring: { _ in nil }); _ = fill(); try allow(); service.askToRun = { _ in .once }; _ = run(["ls"])
+        service.bell = PhoneBell(hasPhones: { true }, ring: { _ in nil }); XCTAssertEqual(fill().code, "notApproved"); XCTAssertEqual(page.filled, []); try allow(); service.askToRun = { _ in .once }; let late = run(["ls"]); XCTAssertFalse(late.ok); XCTAssertTrue(late.message.contains("Touch ID was not given"), late.message)
         XCTAssertEqual(service.handleLogins(Request(action: "made up"), fromChrome: false).message, "Unknown request.")
     }
 

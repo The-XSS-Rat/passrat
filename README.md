@@ -292,7 +292,7 @@ swift test
 cd worker && npm test
 ```
 
-`./coverage.sh` runs the Swift tests and shows how many statements and branches they reach, for each file. It fails when a statement of `PassRatCore` never ran, and names the line, or when the Mac app is under 98%. `./coverage.sh --all` also lists what is missed in the Mac app, and every branch that was never taken. It needs Xcode, and a Mac with a Secure Enclave to reach everything.
+`./coverage.sh` runs the Swift tests and shows how many statements and branches they reach, for each file. It fails when a statement of `PassRatCore` never ran, and names the line, or when the Mac app misses one that isn't excused in `coverage.sh`. `./coverage.sh --all` also lists what is missed in the Mac app, and every branch that was never taken. It needs Xcode, and a Mac with a Secure Enclave to reach everything.
 
 What is left in the Mac app is what a test must not do: `Surroundings.swift` holds the real steps, such as Touch ID, the camera, panels, opening things and quitting, and `main.swift` ends with the start of the app. Everything else goes through `Surroundings`, so a test can put something else there. The tests press the real buttons in windows nobody sees, with made-up data.
 
@@ -301,7 +301,7 @@ The other parts have their own command. Each fails when a line never ran, and sh
 ```bash
 cd worker && npm ci && npm run coverage
 cd Tests/extension && npm ci && npm run coverage
-cd android && ./gradlew :core:coverage   # the report is in core/reports/jacoco of the build folder
+cd android && ./gradlew :core:coverage   # also needs passrat-windows next to this repo, for its made-up examples
 ```
 
 Swift's own report has no branches, so `Tools/coverage` counts them: both sides of an `if`, a `guard` and `? :`, each `case` and `catch`, a loop that runs, and whether `&&`, `||` and `??` look at their right side. Optional chaining and `try?` don't count. An `if` without `else` whose condition throws counts as false. There is no minimum for branches. The scripts inside the Worker's pages run only in the browser tests, and don't count. The iPhone app and the screens of the Android app aren't measured yet.

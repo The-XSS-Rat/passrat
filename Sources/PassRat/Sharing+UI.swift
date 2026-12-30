@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Sharing as the windows see it. Syncing happens on its own queue.
 final class ShareModel: ObservableObject {
-    @Published var state: Sharing.State
+    @Published private(set) var state: Sharing.State
     @Published var note = ""
     @Published private(set) var busy = false
     @Published private(set) var worker: String?
@@ -43,7 +43,7 @@ final class ShareModel: ObservableObject {
         queue.async { [weak self] in self?.sharing.sync(); DispatchQueue.main.async { self?.refresh() } }
     }
 
-    private func refresh() {
+    func refresh() {
         if state != sharing.state { state = sharing.state }
         // The person just clicked Share on both Macs, so the approval can follow by itself, once.
         if !busy, let found = state.found.first(where: { !asked.contains($0.id) }) {
@@ -198,7 +198,7 @@ enum R2Keychain {
         guard Surroundings.keychain.find(query(place).and([kSecReturnData: true]) as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
         return try? JSONDecoder().decode(R2Key.self, from: data)
     }
-    static func delete(_ place: R2Place) { SecItemDelete(query(place) as CFDictionary) }
+    static func delete(_ place: R2Place) { _ = Surroundings.keychain.delete(query(place) as CFDictionary) }
     static func open(_ place: R2Place) throws -> SyncStore {
         guard let key = load(place) else { throw StoreProblem.noKey }
         return Surroundings.bucket(place, key)

@@ -39,9 +39,9 @@ final class Service {
     let questions: QuestionBook
     /// Alerts the person's phone. Nothing when no phone can be alerted.
     var bell: PhoneBell?
-    /// Shows a site's question about a passkey and waits for the answer.
     /// How long Touch ID stays open for a fill, and for a command that was allowed.
     var patience: (fill: TimeInterval, run: TimeInterval) = (120, 60)
+    /// Shows a site's question about a passkey and waits for the answer.
     var askPasskey: ((PasskeyQuestion) -> PasskeyChoice)?
     /// Shows what a page's sign-up form gets and waits for the answer.
     var askSignUp: ((SignUpAsk) -> SignUpChoice?)?

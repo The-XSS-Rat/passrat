@@ -87,7 +87,7 @@ final class LinkViewsTests: AppCase {
 
         stage.press("Copy Link")
         XCTAssertTrue(stage.has("Copied"))
-        XCTAssertTrue(Surroundings.board.string(forType: .string)?.hasPrefix("https://passrat.example.workers.dev/l/") ?? false)
+        XCTAssertTrue(Surroundings.board.string(forType: .string)?.hasPrefix("https://passrat.example.workers.dev/l/") ?? false); XCTAssertEqual(copied, [.currentHostOnly])
         stage.press("Close")
         XCTAssertEqual(closed, 1)
     }

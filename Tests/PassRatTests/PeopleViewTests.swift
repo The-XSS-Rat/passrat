@@ -123,7 +123,7 @@ final class PeopleViewTests: AppCase {
         stage.press("Copy")
         XCTAssertTrue(stage.has("Copied"))
         let copied = Surroundings.board.string(forType: .string) ?? ""
-        XCTAssertTrue(copied.hasPrefix("PR1"), "the key is on the clipboard for the person to paste")
+        XCTAssertTrue(copied.hasPrefix("PR1"), "the key is on the clipboard for the person to paste"); XCTAssertEqual(self.copied, [.currentHostOnly])
         stage.press("Close")
         XCTAssertEqual(closed, 1)
     }

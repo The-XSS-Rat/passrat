@@ -100,7 +100,7 @@ final class AppModel: ObservableObject {
         open("copy \(title)", read) { [weak self] value in
             let board = Surroundings.board
             // This Mac only, so it doesn't go to other devices. Clipboard managers that respect the mark skip it.
-            board.prepareForNewContents(with: .currentHostOnly)
+            Surroundings.prepare(board, .currentHostOnly)
             board.setString(value, forType: .string)
             board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
             let mark = board.changeCount

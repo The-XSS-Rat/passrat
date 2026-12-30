@@ -113,7 +113,7 @@ struct SendOnceView: View {
                 Button(made.isEmpty ? "Cancel" : "Close", action: close).keyboardShortcut(.cancelAction)
                 if made.isEmpty { Button("Make Link", action: make).keyboardShortcut(.defaultAction).disabled(empty) } else {
                     Button(copied ? "Copied" : "Copy Link") {
-                        Surroundings.board.prepareForNewContents(with: .currentHostOnly)
+                        Surroundings.prepare(Surroundings.board, .currentHostOnly)
                         Surroundings.board.setString(made, forType: .string)
                         copied = true
                     }.keyboardShortcut(.defaultAction)

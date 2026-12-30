@@ -13,6 +13,8 @@ struct SoftKey: VaultKey {
     static var pause: TimeInterval = 0
     func open(encapsulatedKey: Data, ciphertext: Data, binding: Data, context: LAContext) throws -> Data {
         if Self.pause > 0 { Thread.sleep(forTimeInterval: Self.pause) }
+        // Like the chip: an approval that was taken back opens nothing.
+        var problem: NSError?; if !context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &problem), problem?.code == LAError.invalidContext.rawValue { throw LAError(.invalidContext) }
         var r = try HPKE.Recipient(privateKey: key, ciphersuite: Scheme.suite, info: Scheme.info, encapsulatedKey: encapsulatedKey)
         return try r.open(ciphertext, authenticating: binding)
     }
@@ -33,8 +35,32 @@ final class MemoryBucket: SyncStore {
     func has(_ name: String) throws -> Bool { try check(); return files[name] != nil }
 }
 
+/// A Keychain in memory, for the calls PassRat makes.
+final class MemoryKeychain {
+    private var items: [String: Data] = [:]; private let lock = NSLock()
+    private func name(_ query: CFDictionary) -> String { let query = query as NSDictionary; return "\(query[kSecAttrService] ?? "") \(query[kSecAttrAccount] ?? "")" }
+    private func data(_ query: CFDictionary) -> Data? { (query as NSDictionary)[kSecValueData] as? Data }
+    var keychain: Surroundings.Keychain {
+        .init(update: { [self] query, new in lock.withLock { guard items[name(query)] != nil else { return errSecItemNotFound }; items[name(query)] = data(new); return errSecSuccess } },
+              add: { [self] item, _ in lock.withLock { guard items[name(item)] == nil else { return errSecDuplicateItem }; items[name(item)] = data(item); return errSecSuccess } },
+              find: { [self] query, found in lock.withLock { guard let item = items[name(query)] else { return errSecItemNotFound }; found?.pointee = item as CFData; return errSecSuccess } },
+              delete: { [self] query in lock.withLock { items.removeValue(forKey: name(query)) == nil ? errSecItemNotFound : errSecSuccess } })
+    }
+}
+
+/// Settings in memory, so no test leaves a file in the Preferences folder.
+final class MemorySettings: UserDefaults {
+    private var held: [String: Any] = [:]
+    override func object(forKey key: String) -> Any? { held[key] }
+    override func string(forKey key: String) -> String? { held[key] as? String }
+    override func bool(forKey key: String) -> Bool { held[key] as? Bool ?? false }
+    override func set(_ value: Any?, forKey key: String) { held[key] = value }
+    override func set(_ value: Bool, forKey key: String) { held[key] = value }
+    override func removeObject(forKey key: String) { held[key] = nil }
+}
+
 /// A made-up vault in a temporary folder, and a stand-in for everything PassRat uses of this Mac. No test that starts here can
-/// ask for Touch ID, open a panel, change the clipboard or settings, or look at a real browser.
+/// ask for Touch ID, open a panel, change the clipboard, the Keychain or settings, fill the Trash, or look at a real browser.
 class AppCase: XCTestCase {
     var dir: URL!, vault: Vault!, service: Service!, model: AppModel!, bucket: MemoryBucket!, sharing: Sharing!, share: ShareModel!, project: Project!
     /// What the person was asked to approve, and what they say.
@@ -58,12 +84,16 @@ class AppCase: XCTestCase {
     /// What was asked of a server, and what it says.
     var requests: [URLRequest] = [], answer: Data?
     /// Every wait takes a moment, for what happens after minutes.
-    func hurry() { Surroundings.pause = { _ in 0.05 } }
+    func hurry() { Surroundings.pause = { [unowned self] in waited.append($0); return 0.05 } }
+    /// How many seconds each wait would have taken.
+    var waited: [TimeInterval] = []
+    /// Where each copied text may go.
+    var copied: [NSPasteboard.ContentsOptions] = []
     var opened: [URL] = [], mayFill = false, browserPID: pid_t?
 
     /// The real steps that only look at this Mac or do nothing to it, kept before the first test replaces them.
     static let real = (cloudDrive: Surroundings.cloudDrive, pid: Surroundings.pid, filler: Surroundings.filler, isChrome: Surroundings.isChrome, wake: Surroundings.wake, copies: Surroundings.copies,
-                       trash: Surroundings.trash, appear: Surroundings.appear, float: Surroundings.float, mayFill: Surroundings.mayFill, camera: Surroundings.camera, mayUseCamera: Surroundings.mayUseCamera, editor: Surroundings.editor, bucket: Surroundings.bucket, ask: Surroundings.ask, line: Surroundings.line, pause: Surroundings.pause)
+                       trash: Surroundings.trash, appear: Surroundings.appear, float: Surroundings.float, mayFill: Surroundings.mayFill, camera: Surroundings.camera, mayUseCamera: Surroundings.mayUseCamera, editor: Surroundings.editor, bucket: Surroundings.bucket, ask: Surroundings.ask, line: Surroundings.line, pause: Surroundings.pause, prepare: Surroundings.prepare)
     override func setUpWithError() throws {
         _ = Self.real
         dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -71,6 +101,8 @@ class AppCase: XCTestCase {
         Surroundings.approve = { [unowned self] _, reason, done in asked.append(reason); done(approves) }
         Surroundings.board = NSPasteboard.withUniqueName()
         Surroundings.pick = { [unowned self] _ in picks }
+        Surroundings.pickLater = { [unowned self] _, done in if !picks.isEmpty { done(picks) } }
+        Surroundings.prepare = { [unowned self] board, options in copied.append(options); Self.real.prepare(board, options) }
         Surroundings.confirm = { [unowned self] in alerts.append($0.messageText); return confirms }
         Surroundings.cloudDrive = { [unowned self] in cloudDrive }
         Surroundings.camera = { nil }
@@ -84,7 +116,7 @@ class AppCase: XCTestCase {
         Surroundings.pid = { [unowned self] _ in browserPID }
         Surroundings.filler = { _ in Filler(shellOrigins: [], screen: .init(value: { _, _ in nil }, set: { _, _, _ in false }, pause: { _ in })) }
         Surroundings.wake = { _ in }
-        Surroundings.keychain = .init(); Surroundings.pause = { $0 }
+        Surroundings.keychain = MemoryKeychain().keychain; Update.trash = { [unowned self] in did.append("trash \($0.lastPathComponent)") }; Surroundings.pause = { $0 }
         // Nothing here may reach a real bucket or server.
         Surroundings.bucket = { [unowned self] _, _ in bucket }
         Surroundings.ask = { [unowned self] in requests.append($0); return answer }
@@ -107,7 +139,7 @@ class AppCase: XCTestCase {
         // Short, because the address of a socket can't be long.
         Socket.folder = URL(fileURLWithPath: "/tmp/passrat-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: Socket.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        Surroundings.settings = UserDefaults(suiteName: "PassRatTests.\(dir.lastPathComponent)")!
+        Surroundings.settings = MemorySettings()
 
         vault = try Vault(directory: dir, key: SoftKey(), name: "Test Mac")
         service = Service(vault: vault, book: AgentBook(directory: dir), log: ActivityLog(directory: dir))
@@ -131,7 +163,6 @@ class AppCase: XCTestCase {
         SoftKey.pause = 0
         if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
         try? FileManager.default.removeItem(at: Socket.folder)
-        Surroundings.settings.removePersistentDomain(forName: "PassRatTests.\(dir.lastPathComponent)")
         Surroundings.board.releaseGlobally()
         try? FileManager.default.removeItem(at: dir)
     }

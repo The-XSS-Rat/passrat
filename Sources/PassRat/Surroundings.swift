@@ -11,11 +11,15 @@ enum Surroundings {
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { approved, _ in done(approved) }
     }
     static var board = NSPasteboard.general
+    /// Empties the clipboard for something new, and says where that may go.
+    static var prepare: (NSPasteboard, NSPasteboard.ContentsOptions) -> Void = { $0.prepareForNewContents(with: $1) }
     /// What was picked, or nothing when the person cancelled.
     static var pick: (NSSavePanel) -> [URL] = { panel in
         guard panel.runModal() == .OK else { return [] }
         return (panel as? NSOpenPanel)?.urls ?? [panel.url].compactMap { $0 }
     }
+    /// The same, while the other windows keep working. Says nothing when the person cancels.
+    static var pickLater: (NSOpenPanel, @escaping ([URL]) -> Void) -> Void = { panel, done in panel.begin { if $0 == .OK { done(panel.urls) } } }
     /// Whether the person clicked the first button.
     static var confirm: (NSAlert) -> Bool = { $0.runModal() == .alertFirstButtonReturn }
     /// The folder of iCloud Drive, when it's on for this Mac.
@@ -57,7 +61,7 @@ enum Surroundings {
     static var settings = UserDefaults.standard
     /// The login Keychain.
     static var keychain = Keychain()
-    struct Keychain { var update = SecItemUpdate, add = SecItemAdd, find = SecItemCopyMatching }
+    struct Keychain { var update = SecItemUpdate, add = SecItemAdd, find = SecItemCopyMatching, delete = SecItemDelete }
     static var bucket: (R2Place, R2Key) -> SyncStore = { R2Store(place: $0, key: $1) }
     /// The Worker at this address, for a PassRat of this version.
     static var line: (String, String) -> MemberLine = { WorkerLine(base: URL(string: "https://\($0)")!, agent: "PassRat-Mac/\($1)") }

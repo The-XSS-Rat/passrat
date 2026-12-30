@@ -74,7 +74,7 @@ struct MemberKeychain: TokenPlace {
         if status == errSecItemNotFound { status = Surroundings.keychain.add(query.and([kSecValueData: data, kSecAttrLabel: "PassRat device token"]) as CFDictionary, nil) }
         guard status == errSecSuccess else { throw MemberProblem.keychain }
     }
-    func delete() { SecItemDelete(query as CFDictionary) }
+    func delete() { _ = Surroundings.keychain.delete(query as CFDictionary) }
 }
 
 /// Uses a serial key on this Mac, and shows how that goes.

@@ -150,7 +150,7 @@ final class MenuAppTests: AppCase {
         let ran = try send("run", ask) { try stage("run").press("Allow Once…") }; XCTAssertTrue(ran.ok, ran.message); XCTAssertNil(shown("run"))
         let denied = try send("run", ask) { wait { self.shown("run") != nil }; shown("run")?.close() }; XCTAssertFalse(denied.ok, "closing the window is a no")
         let hour = try send("run", ask) { try stage("run").press("Allow for 1 Hour…") }; XCTAssertTrue(hour.ok); XCTAssertEqual(send("run", ask)?.ok, true, "without asking again")
-        // Something else in the vault changes: that hour goes on. The secret goes: it ends.
+        // Something else in the vault changes: that hour goes on.
         try vault.save(site: "name:Other", username: "", password: "x"); RunLoop.main.run(until: Date().addingTimeInterval(0.1)); XCTAssertEqual(send("run", ask)?.ok, true)
         // The Mac locks: the hour is over.
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil); parts.patience.run = 0.2
@@ -178,6 +178,17 @@ final class MenuAppTests: AppCase {
         var first: Reply?; var again = Request(action: "register"); form(&again); DispatchQueue.global().async { let got = Socket.ask(again); DispatchQueue.main.async { first = got } }
         wait { self.shown("signup") != nil }; let one = shown("signup")
         XCTAssertEqual(try send("register", form) { wait { self.shown("signup") != nil && self.shown("signup") !== one }; try stage("signup").press("Cancel") }.code, "cancelled"); wait { first != nil }; XCTAssertEqual(first?.code, "cancelled")
+    }
+
+    /// Any program can say it is Chrome. What counts is which process asks.
+    func testOnlyTheRealChromeCountsAsChrome() throws {
+        let page = MadeUpPage(), mail = try XCTUnwrap(vault.list().first { $0.site == "https://mail.example" }); mayFill = true; browserPID = 42; page.show(page.page("https://mail.example", page.box())); Surroundings.filler = { _ in page.filler }
+        var pids: [pid_t] = [], real = false; let lock = NSLock(); Surroundings.isChrome = { pid in lock.withLock { pids.append(pid); return real } }; start()
+        XCTAssertEqual(send("passkeyCreate", passkey)?.code, "none"); XCTAssertEqual(send("register", form)?.code, "none"); XCTAssertNil(shown("passkey")); XCTAssertNil(shown("signup"))
+        XCTAssertEqual(pids, [getpid(), getpid()], "the process that asks is looked at")
+        let fill: (inout Request) -> Void = { $0.id = mail.id; $0.browser = "chrome"; $0.from = "Chrome"; $0.site = mail.site }
+        _ = send("fill", fill); XCTAssertEqual(asked, [], "it doesn't get the approval that lasts 24 hours"); XCTAssertFalse(delegate.model.service.unlock.isOpen)
+        real = true; _ = send("fill", fill); XCTAssertEqual(asked.count, 1); XCTAssertTrue(delegate.model.service.unlock.isOpen)
     }
 
     func testDetailsCanBeChangedFromTheForm() throws {

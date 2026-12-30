@@ -118,7 +118,7 @@ struct ImportView: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.showsHiddenFiles = true // .env
-        read(Surroundings.pick(panel))
+        Surroundings.pickLater(panel, read)
     }
 
     private func read(_ urls: [URL]) {

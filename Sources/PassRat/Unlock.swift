@@ -16,7 +16,8 @@ final class Unlock {
     // For tests, which can't touch a sensor or wait a day.
     var now: () -> UInt64 = { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) } // keeps counting during sleep, and nobody can set it back
     var patience: TimeInterval = 120
-    lazy var ask: (LAContext, String) -> Bool = { [unowned self] context, reason in
+    var ask: ((LAContext, String) -> Bool)?
+    private func touch(_ context: LAContext, _ reason: String) -> Bool {
         let done = DispatchSemaphore(value: 0)
         var approved = false
         Surroundings.approve(context, reason) { approved = $0; done.signal() }
@@ -35,7 +36,7 @@ final class Unlock {
         }
         let context = LAContext()
         context.localizedReason = reason
-        guard ask(context, reason) else { throw PassRatError.notApproved }
+        guard (ask ?? touch)(context, reason) else { throw PassRatError.notApproved }
         let result = try work(context)
         // From here on it may never put up a question by itself, which would show an old reason. Then it fails, and this asks again.
         context.interactionNotAllowed = true

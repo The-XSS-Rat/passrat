@@ -156,6 +156,6 @@ enum MCP {
 }
 
 extension Dictionary {
-    /// These and some more, under other names.
-    func and(_ more: Self) -> Self { Self(uniqueKeysWithValues: Array(self) + Array(more)) }
+    /// These and some more.
+    func and(_ more: Self) -> Self { var all = self; for (key, value) in more { all[key] = value }; return all }
 }

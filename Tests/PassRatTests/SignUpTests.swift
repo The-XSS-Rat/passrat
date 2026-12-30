@@ -391,6 +391,6 @@ final class SignUpTests: AppCase {
         hurry()
         var now: UInt64 = 1; service.unlock.now = { now }; _ = try service.registration.open()
         let stage = Stage(RegistrationView(service: service)); XCTAssertTrue(stage.wait { stage.fields.count == Registration.Kind.typed.count })
-        now += 3_600_000_000_000; XCTAssertTrue(stage.wait { stage.has("Locked") })
+        now += 3_600_000_000_000; XCTAssertTrue(stage.wait { stage.has("Locked") }); XCTAssertEqual(Set(waited), [20])
     }
 }

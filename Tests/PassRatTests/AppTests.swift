@@ -7,19 +7,11 @@ import XCTest
 @testable import PassRatCore
 
 /// The app's parts with a made-up vault in a temporary folder. No window is ever put on screen.
-final class AppTests: XCTestCase {
-    var dir: URL!, service: Service!, project: Project!
-
+final class AppTests: AppCase {
     override func setUpWithError() throws {
-        dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        service = Service(vault: try Vault(directory: dir, key: SoftKey(), name: "Test Mac"), book: AgentBook(directory: dir), log: ActivityLog(directory: dir))
-        project = try service.vault.addProject(name: "Backend")
-        try service.vault.saveSecrets([.init(name: "API_KEY", value: "made-up-value"), .init(name: "DB_URL", value: "made-up-url")], project: project.id, environment: "dev")
-        try service.vault.saveSecrets([.init(name: "API_KEY", value: "made-up-prod")], project: project.id, environment: "prod")
-        try service.vault.save([.init(site: "https://mail.example", username: "rat@example.com", password: "pw-1"), .init(site: "https://bank.example", username: "rat", password: "pw-2")])
+        try super.setUpWithError()
+        try vault.saveSecrets([.init(name: "API_KEY", value: "made-up-prod")], project: project.id, environment: "prod")
     }
-    override func tearDown() { try? FileManager.default.removeItem(at: dir) }
 
     func run(_ words: [String], _ names: [String] = ["API_KEY"], environment: String = "dev", token: String? = nil) -> Reply {
         service.handle(Request(action: "run", token: token, project: "backend", environment: environment, names: names, command: words, folder: dir.path, path: "/usr/bin:/bin"))

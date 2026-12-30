@@ -48,7 +48,9 @@ final class UpdateTests: XCTestCase {
         let update = try Update(file: sealed, key: key.publicKey)
         XCTAssertEqual(update.build, 2)
         let new = try update.unpack(toReplace: old, requirement: requirement("identifier \"example.passrat\""))
-        try Update.replace(old, with: new)
+        let trash = Update.trash; defer { Update.trash = trash }; var trashed: [String] = []; Update.trash = { trashed.append($0.path) }
+        try Update.replace(old, with: new); XCTAssertEqual(trashed, [new.path], "the old one goes to the Trash")
+        XCTAssertThrowsError(try trash(folder.appendingPathComponent("nothing")))
         XCTAssertEqual(NSDictionary(contentsOf: old.appendingPathComponent("Contents/Info.plist"))?["CFBundleVersion"] as? String, "2")
         XCTAssertFalse(FileManager.default.fileExists(atPath: new.deletingLastPathComponent().path))
         // Someone can still open the same file by hand.

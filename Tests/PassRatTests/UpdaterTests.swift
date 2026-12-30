@@ -35,8 +35,8 @@ final class UpdaterTests: AppCase {
         let old = try app(1, in: "installed"), updater = updater(old); try put(2)
         var busy = true, asked = 0; updater.isBusy = { asked += 1; return busy }; mayFill = true
         updater.start(every: 0.05); wait { updater.waiting }; XCTAssertEqual(version(old), "1"); XCTAssertEqual(did, [], "it waits while PassRat is in use")
-        busy = false; wait { !self.did.isEmpty }
-        XCTAssertEqual(version(old), "2"); XCTAssertEqual(did, ["quit"]); XCTAssertEqual(left, 1); XCTAssertEqual(told, [])
+        busy = false; wait { self.did.contains("quit") }
+        XCTAssertEqual(version(old), "2"); XCTAssertEqual(did, ["trash PassRat.app", "quit"]); XCTAssertEqual(left, 1); XCTAssertEqual(told, [])
         XCTAssertEqual(Surroundings.settings.string(forKey: "setUp"), "1.2"); XCTAssertTrue(Surroundings.settings.bool(forKey: "couldFill"))
         XCTAssertEqual(openers.first?.arguments?.dropFirst(2).first, "sh"); XCTAssertEqual(openers.first?.arguments?.last, old.path); XCTAssertGreaterThan(asked, 1)
         try? FileManager.default.removeItem(at: drive)

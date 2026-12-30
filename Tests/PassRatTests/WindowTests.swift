@@ -417,6 +417,7 @@ final class WindowTests: AppCase {
 
     func testACopiedValueLeavesTheClipboard() {
         hurry(); model.copy("made up") { _ in "blue" }; wait { Surroundings.board.string(forType: .string) == "blue" }
+        XCTAssertEqual(copied, [.currentHostOnly], "it never goes to another device"); XCTAssertEqual(waited, [45])
         wait { Surroundings.board.string(forType: .string) == nil }; XCTAssertEqual(model.note, "")
         // Something copied since then stays.
         model.copy("made up") { _ in "blue" }; wait { Surroundings.board.string(forType: .string) == "blue" }
@@ -425,7 +426,7 @@ final class WindowTests: AppCase {
     }
 
     func testAShownValueClosesByItself() {
-        hurry(); var closed = 0; let stage = Stage(RevealView(title: "made up", value: "blue", close: { closed += 1 })); XCTAssertTrue(stage.wait { closed == 1 })
+        hurry(); var closed = 0; let stage = Stage(RevealView(title: "made up", value: "blue", close: { closed += 1 })); XCTAssertTrue(stage.wait { closed == 1 }); XCTAssertEqual(waited, [30])
     }
 
     func testASecretThatIsGoneIsSaid() throws {

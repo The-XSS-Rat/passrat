@@ -153,8 +153,9 @@ final class StorageViewTests: AppCase {
     }
 
     func testWhileTheVaultMovesTheWindowIsBusyAndThenWorks() throws {
-        // A made-up R2 on this Mac takes a moment, so the window is busy while the move runs.
-        let cloud = StandInBucket(), server = try StandInServer(cloud.answer)
+        // A made-up R2 on this Mac answers once the window was looked at.
+        Surroundings.bucket = Self.real.bucket; let looked = DispatchGroup(); looked.enter()
+        let cloud = StandInBucket(), server = try StandInServer { looked.wait(); return cloud.answer($0) }
         defer { server.stop() }
         let place = R2Place(endpoint: server.url, bucket: "passrat"), key = R2Key(id: "made-up-id", secret: "made-up-secret")
         defer { R2Keychain.delete(place) }
@@ -162,7 +163,7 @@ final class StorageViewTests: AppCase {
         share.moveToCloud(place, key, leaveOut: [], tidy: false) { done = $0 }
         XCTAssertTrue(share.busy)
         let stage = Stage(StorageView(model: share, app: model))
-        XCTAssertFalse(stage.isEnabled("Save Backup…"), "the window is off while busy")
+        XCTAssertTrue(stage.wait(5) { !stage.isEnabled("Save Backup…") }, "the window is off while busy"); looked.leave()
         wait { done != nil }
         XCTAssertEqual(done, true)
         XCTAssertTrue(stage.wait { stage.isEnabled("Save Backup…") })
@@ -196,7 +197,7 @@ final class StorageViewTests: AppCase {
 
     func testWhatIsStillGoingOnIsSaid() throws {
         try moveToCloud(); let air = Mac(id: "made-up", name: "Air", publicKey: Data(), syncKey: nil), stage = Stage(StorageView(model: share, app: model)); var state = share.state
-        func shows(_ words: String, line: UInt = #line) { share.state = state; XCTAssertTrue(stage.wait { stage.has(words) }, words, line: line) }
+        func shows(_ words: String, line: UInt = #line) { sharing.tell { $0 = state }; share.refresh(); XCTAssertTrue(stage.wait { stage.has(words) }, words, line: line) }
         state.problem = "Made-up problem"; shows("Made-up problem"); share.note = "Made-up note"; XCTAssertTrue(stage.wait { stage.has("Made-up note") })
         state.leaveOut = [Sharing.logins, project.id]; shows("Only on this Mac: all logins, Backend.")
         state.moving = true; state.waitingFor = [air]; shows("Your other Mac uses iCloud Drive"); shows("Waiting for Air")
@@ -209,6 +210,6 @@ final class StorageViewTests: AppCase {
     func testLookingAgainAndCancellingAPanel() throws {
         cloudDrive = nil; let stage = Stage(StorageView(model: share, app: model)); stage.press("Choose Folder…"); XCTAssertFalse(share.state.isOn)
         cloudDrive = dir.appendingPathComponent("iCloud"); share.share(in: ShareModel.usual); XCTAssertTrue(wait { self.share.state.isOn && !self.share.busy })
-        var state = share.state; state.looking = false; share.state = state; stage.settle(); stage.press("Look Again"); XCTAssertTrue(stage.wait { self.share.state.looking })
+        var state = share.state; state.looking = false; sharing.tell { $0 = state }; share.refresh(); stage.settle(); stage.press("Look Again"); XCTAssertTrue(stage.wait { self.share.state.looking })
     }
 }

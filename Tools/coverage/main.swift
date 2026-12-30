@@ -2,7 +2,9 @@
 // so this puts the run counts it does have on the statements and branches in the source.
 // It uses the SwiftSyntax that comes with Xcode, so there is nothing to download. `coverage.sh` builds and runs it.
 //
-//   coverage <codecov.json> <folder> [--all] [--require Target=100]…
+//   coverage <codecov.json> <folder> [--all] [--require Target=100]… [--allow Target/File.swift=7]…
+//
+// --allow is how many statements of a file may be missed without counting for --require, such as real steps no test may do.
 import Foundation
 import SwiftParser
 import SwiftSyntax
@@ -104,7 +106,7 @@ final class Reader: SyntaxVisitor {
     }
 }
 
-var arguments = Array(CommandLine.arguments.dropFirst()), required: [String: Double] = [:], everything = false, plain: [String] = []
+var arguments = Array(CommandLine.arguments.dropFirst()), required: [String: Double] = [:], allowed: [String: Int] = [:], everything = false, plain: [String] = []
 while !arguments.isEmpty {
     let next = arguments.removeFirst()
     switch next {
@@ -113,10 +115,14 @@ while !arguments.isEmpty {
         let parts = arguments.isEmpty ? [] : arguments.removeFirst().split(separator: "=")
         guard parts.count == 2, let least = Double(parts[1]) else { stop("--require needs Target=percentage") }
         required[String(parts[0])] = least
+    case "--allow":
+        let parts = arguments.isEmpty ? [] : arguments.removeFirst().split(separator: "=")
+        guard parts.count == 2, let most = Int(parts[1]) else { stop("--allow needs Target/File.swift=number") }
+        allowed[String(parts[0])] = most
     default: plain.append(next)
     }
 }
-guard plain.count == 2 else { stop("usage: coverage <codecov.json> <folder> [--all] [--require Target=100]") }
+guard plain.count == 2 else { stop("usage: coverage <codecov.json> <folder> [--all] [--require Target=100] [--allow Target/File.swift=7]") }
 guard let raw = FileManager.default.contents(atPath: plain[0]), let report = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
       let data = (report["data"] as? [[String: Any]])?.first, let files = data["files"] as? [[String: Any]] else { stop("There is no coverage report at \(plain[0]).") }
 
@@ -138,10 +144,11 @@ guard !targets.isEmpty else { stop("The report has nothing about \(root).") }
 
 var short = false
 for (target, list) in targets.sorted(by: { $0.key < $1.key }) {
-    var statements = Tally(), branches = Tally()
+    var statements = Tally(), branches = Tally(), excused = 0
     print("\n" + target.padding(toLength: 40, withPad: " ", startingAt: 0) + "          statements            branches")
     for (name, reader) in list.sorted(by: { $0.name < $1.name }) {
         statements.ran += reader.statements.ran; statements.all += reader.statements.all; branches.ran += reader.branches.ran; branches.all += reader.branches.all
+        excused += min(reader.statements.all - reader.statements.ran, allowed.removeValue(forKey: name) ?? 0)
         print("  " + name.padding(toLength: 38, withPad: " ", startingAt: 0) + " " + show(reader.statements) + " " + show(reader.branches))
     }
     print("  " + "Together".padding(toLength: 38, withPad: " ", startingAt: 0) + " " + show(statements) + " " + show(branches))
@@ -149,12 +156,13 @@ for (target, list) in targets.sorted(by: { $0.key < $1.key }) {
     let inside = FileManager.default.enumerator(atPath: root + target)?.compactMap { $0 as? String } ?? []
     let absent = inside.filter { $0.hasSuffix(".swift") && !list.map(\.name).contains("\(target)/\($0)") }.sorted()
     if !absent.isEmpty { print("  Nothing to count in: \(absent.joined(separator: ", "))") }
-    let least = required.removeValue(forKey: target), low = least.map { percent(statements) < $0 } ?? false
+    let least = required.removeValue(forKey: target), low = least.map { percent(Tally(ran: statements.ran + excused, all: statements.all)) < $0 } ?? false
     if low || everything {
         for (name, reader) in list { for line in reader.missedStatements { print("Sources/\(name):\(line): statement never ran") } }
     }
     if everything { for (name, reader) in list { for (line, what) in reader.missedBranches { print("Sources/\(name):\(line): branch never taken: \(what)") } } }
-    if low { short = true; print("\(target) needs \(least!)% of statements.") }
+    if low { short = true; print("\(target) needs \(least!)% of statements\(excused > 0 ? ", apart from the \(excused) that may be missed" : "").") }
 }
+guard allowed.isEmpty else { stop("The report has no file \(allowed.keys.sorted().joined(separator: ", ")).") }
 guard required.isEmpty else { stop("The report has no target \(required.keys.sorted().joined(separator: ", ")).") }
 exit(short ? 1 : 0)
