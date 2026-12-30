@@ -147,6 +147,11 @@ final class CoreTests: XCTestCase {
         func values() throws -> [String: String] { try vault.openSecrets(ids: vault.secrets(project: project, environment: "dev").map(\.id), context: context) }
         try vault.copyLogins([Pick(id: mail.id, name: "MAIL_PASSWORD"), Pick(id: other.id, name: "OTHER")], usernames: true, project: project, environment: "dev", context: context)
         XCTAssertEqual(try values(), ["MAIL_PASSWORD": "one", "MAIL_USERNAME": "rat", "OTHER": "two"])
+        let kept = vault.secrets(project: project, environment: "dev"), first = kept[0], second = kept[1]
+        XCTAssertEqual(try vault.open(first, context: context), try values()[first.name])
+        // The id decides what is opened, and a name that doesn't belong to it gives nothing.
+        let mixed = Secret(id: first.id, project: project, environment: "dev", name: second.name, savedOn: "", savedAt: Date(), ready: true, twoVersions: false, exposed: false)
+        XCTAssertThrowsError(try vault.open(mixed, context: context)) { XCTAssertEqual($0 as? PassRatError, .secretNotFound) }
         // A name that is there, or used twice, changes nothing.
         for bad in [[Pick(id: wifi.id, name: "WIFI"), Pick(id: other.id, name: "MAIL_USERNAME")], [Pick(id: wifi.id, name: "A"), Pick(id: other.id, name: "A")]] {
             XCTAssertThrowsError(try vault.copyLogins(bad, usernames: true, project: project, environment: "dev", context: context)) { XCTAssertEqual($0 as? PassRatError, .secretExists) }

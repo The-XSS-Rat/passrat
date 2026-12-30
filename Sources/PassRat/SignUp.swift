@@ -95,16 +95,16 @@ extension Service {
             }
         } catch { return no((error as? PassRatError) == .notApproved ? "notApproved" : "notSaved") }
 
-        let outcome = Browser.chrome.pid.map { Browser.chrome.filler.fill(pid: $0, site: page, newPassword: password, mark: mark) } ?? .noPage
+        let outcome = Surroundings.pid(.chrome).map { Surroundings.filler(.chrome).fill(pid: $0, site: page, newPassword: password, mark: mark) } ?? .noPage
         let who = login.username.isEmpty ? "" : " for \(login.username)"
         log.add(Activity(agent: "Chrome", what: "\(kind == .assign ? "New password" : "New login")\(who) on \(login.title)\(outcome == .filled ? "" : " (saved, not filled)")", ok: outcome == .filled))
         return Reply(ok: outcome == .filled, message: "", code: outcome == .filled ? nil : "savedNotFilled", username: kind == .assign ? nil : login.username, details: details)
     }
 
     private func notReady(_ page: String, _ mark: String) -> Reply? {
-        guard AXIsProcessTrusted() else { return Reply(ok: false, message: "", code: "notAllowed") }
-        guard let pid = Browser.chrome.pid else { return Reply(ok: false, message: "", code: "noBrowser") }
-        let state = Browser.chrome.filler.check(pid: pid, site: page, mark: mark)
+        guard Surroundings.mayFill() else { return Reply(ok: false, message: "", code: "notAllowed") }
+        guard let pid = Surroundings.pid(.chrome) else { return Reply(ok: false, message: "", code: "noBrowser") }
+        let state = Surroundings.filler(.chrome).check(pid: pid, site: page, mark: mark)
         return state == .ready ? nil : Reply(ok: false, message: "", code: "\(state)")
     }
 }
@@ -286,7 +286,7 @@ struct RegistrationView: View {
         .onAppear { if service.registration.isOpen { open() } }
         .onDisappear { info = nil }
         .onReceive(NotificationCenter.default.publisher(for: RegistrationLock.closed)) { _ in info = nil; note = "" }
-        .onReceive(Timer.publish(every: 20, on: .main, in: .common).autoconnect()) { _ in if info != nil, !service.registration.isOpen { service.registration.close() } }
+        .onReceive(Timer.publish(every: Surroundings.pause(20), on: .main, in: .common).autoconnect()) { _ in if info != nil, !service.registration.isOpen { service.registration.close() } }
     }
 
     private func open() {
@@ -301,7 +301,9 @@ struct RegistrationView: View {
     }
 
     private func save() {
-        guard let info else { return }
-        do { try service.vault.saveRegistration(info); self.info = info.tidy; saved = info.tidy; note = "Saved." } catch { note = error.localizedDescription }
+        // Nothing to save once the page is locked.
+        if let info {
+            do { try service.vault.saveRegistration(info); self.info = info.tidy; saved = info.tidy; note = "Saved." } catch { note = error.localizedDescription }
+        }
     }
 }

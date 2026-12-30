@@ -8,16 +8,16 @@ enum GitHubKeychain {
     private static let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: (Bundle.main.bundleIdentifier ?? "PassRat") + ".github", kSecAttrAccount: "token"]
     static func save(_ token: String) throws {
         let data = Data(token.utf8)
-        var status = SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary)
-        if status == errSecItemNotFound { status = SecItemAdd(query.merging([kSecValueData: data, kSecAttrLabel: "PassRat GitHub token"]) { $1 } as CFDictionary, nil) }
+        var status = Surroundings.keychain.update(query as CFDictionary, [kSecValueData: data] as CFDictionary)
+        if status == errSecItemNotFound { status = Surroundings.keychain.add(query.and([kSecValueData: data, kSecAttrLabel: "PassRat GitHub token"]) as CFDictionary, nil) }
         guard status == errSecSuccess else { throw GitHubProblem.keychain }
     }
     static func load() -> String? {
         var found: CFTypeRef?
-        guard SecItemCopyMatching(query.merging([kSecReturnData: true]) { $1 } as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
+        guard Surroundings.keychain.find(query.and([kSecReturnData: true]) as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
         return String(decoding: data, as: UTF8.self)
     }
-    static func delete() { SecItemDelete(query as CFDictionary) }
+    static func delete() { _ = Surroundings.keychain.delete(query as CFDictionary) }
 }
 
 /// Sends secrets to GitHub when the person approves, and looks which names GitHub has that have no value here.
@@ -165,17 +165,16 @@ final class GitHubModel: ObservableObject {
 
     /// Looks once a day, while PassRat runs, and tells the person when GitHub has something new. It adds nothing by itself.
     func start() {
-        timer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak self] _ in self?.lookIfDue() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in self?.lookIfDue() }
+        timer = Timer.scheduledTimer(withTimeInterval: Surroundings.pause(1800), repeats: true) { [weak self] _ in self?.lookIfDue() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Surroundings.pause(60)) { [weak self] in self?.lookIfDue() }
     }
     func lookIfDue() {
         guard connected, !busy, book.isDue() else { return }
-        run({ try self.lookNow() }) { [weak self] found in
-            guard let self else { return }
-            self.take(found)
-            let new = self.book.checked(self.missing).count, empty = self.vault.wanted().count
+        run({ try self.lookNow() }) { [self] found in
+            take(found)
+            let new = book.checked(missing).count, empty = vault.wanted().count
             guard new > 0 else { return }
-            _ = self.service.questions.add(agent: "PassRat", topic: "GitHub", text: "\(new) new secret \(new == 1 ? "name" : "names") on GitHub \(new == 1 ? "isn't" : "aren't") in PassRat yet.\(empty > 0 ? " \(empty) \(empty == 1 ? "entry is" : "entries are") still empty." : "") Open PassRat and choose GitHub to see which.", options: [])
+            _ = service.questions.add(agent: "PassRat", topic: "GitHub", text: "\(new) new secret \(new == 1 ? "name" : "names") on GitHub \(new == 1 ? "isn't" : "aren't") in PassRat yet.\(empty > 0 ? " \(empty) \(empty == 1 ? "entry is" : "entries are") still empty." : "") Open PassRat and choose GitHub to see which.", options: [])
         }
     }
 
@@ -203,8 +202,7 @@ final class GitHubModel: ObservableObject {
         }) { [self] refused in
             busy = false
             if let refused { note = refused == PassRatError.notApproved.localizedDescription ? "Not approved, so nothing was sent." : refused; done(false); return }
-            if let problem { note = "Nothing was sent. \(problem)"; done(false); return }
-            guard let result else { done(false); return }
+            guard let result else { note = "Nothing was sent. \(problem ?? "")"; done(false); return }
             service.log.add(Activity(agent: "You", what: "Sent \(result.sent) of \(count) to \(place.title) on GitHub: \(secrets.map(\.name).filter { result.failed[$0] == nil }.joined(separator: ", "))", project: project.name, environment: environment, ok: result.failed.isEmpty))
             note = result.failed.isEmpty ? "GitHub has the new \(result.sent == 1 ? "value" : "values") in \(place.title). Workflows that start from now on use \(result.sent == 1 ? "it" : "them")."
                 : "\(result.sent) sent. Not sent: " + result.failed.sorted { $0.key < $1.key }.map { "\($0.key) (\($0.value))" }.joined(separator: " ")

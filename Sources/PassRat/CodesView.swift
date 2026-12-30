@@ -138,8 +138,9 @@ struct AddCodesView: View {
     private func choose() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]; panel.allowsMultipleSelection = true
-        guard panel.runModal() == .OK else { return }
-        let found = panel.urls.flatMap(Self.read)
+        let picked = Surroundings.pick(panel)
+        guard !picked.isEmpty else { return }
+        let found = picked.flatMap(Self.read)
         if found.isEmpty { basket.say("There is no QR code in that picture that PassRat can read.") }
         for text in found { basket.take(text) }
     }
@@ -184,14 +185,13 @@ private struct CodeCamera: View {
             }
         }
         .task {
-            // macOS ends an app that asks for the camera without saying why in its Info.plist, such as one started by `swift run`.
-            guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil, AVCaptureDevice.default(for: .video) != nil else { access = .missing; return }
-            access = await AVCaptureDevice.requestAccess(for: .video) ? .ready : .refused
+            guard let allowed = await Surroundings.mayUseCamera() else { access = .missing; return }
+            access = allowed ? .ready : .refused
         }
     }
 }
 
-private struct CameraPicture: NSViewRepresentable {
+struct CameraPicture: NSViewRepresentable {
     let read: (String) -> Void
 
     func makeCoordinator() -> Reader { Reader(read) }
@@ -217,32 +217,18 @@ private struct CameraPicture: NSViewRepresentable {
         init(_ read: @escaping (String) -> Void) { self.read = read }
 
         func start() {
-            queue.async { [self] in
-                guard let device = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else { return }
-                let output = AVCaptureMetadataOutput()
-                session.beginConfiguration()
-                // An export of ten accounts is a dense code.
-                if session.canSetSessionPreset(.high) { session.sessionPreset = .high }
-                session.addInput(input)
-                if session.canAddOutput(output) {
-                    session.addOutput(output)
-                    output.setMetadataObjectsDelegate(self, queue: .main)
-                    if output.availableMetadataObjectTypes.contains(.qr) { output.metadataObjectTypes = [.qr] }
-                }
-                session.commitConfiguration()
-                session.startRunning()
-            }
+            queue.async { [self] in Surroundings.film(session, self) }
         }
 
         func stop() { queue.async { [session] in session.stopRunning() } }
 
+        /// The same code is seen many times a second.
+        func saw(_ codes: [String]) {
+            for text in codes where text != last { last = text; read(text) }
+        }
+
         func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject], from connection: AVCaptureConnection) {
-            for case let object as AVMetadataMachineReadableCodeObject in objects {
-                // The same code is seen many times a second.
-                guard let text = object.stringValue, text != last else { continue }
-                last = text
-                read(text)
-            }
+            saw(objects.compactMap { ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue })
         }
     }
 }

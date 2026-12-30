@@ -61,7 +61,7 @@ struct LinksView: View {
         }
         .disabled(model.busy)
         .onAppear { model.note = ""; model.loadLinks() }
-        .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { _ in model.loadLinks() }
+        .onReceive(Timer.publish(every: Surroundings.pause(15), on: .main, in: .common).autoconnect()) { _ in model.loadLinks() }
     }
 
     private func status(_ link: SentLink) -> String {
@@ -71,8 +71,7 @@ struct LinksView: View {
     }
 
     private func choose() {
-        let panel = NSOpenPanel()
-        if panel.runModal() == .OK, let url = panel.url { app.sendOnce(.disk(url)) }
+        if let url = Surroundings.pick(NSOpenPanel()).first { app.sendOnce(.disk(url)) }
     }
 }
 
@@ -114,8 +113,8 @@ struct SendOnceView: View {
                 Button(made.isEmpty ? "Cancel" : "Close", action: close).keyboardShortcut(.cancelAction)
                 if made.isEmpty { Button("Make Link", action: make).keyboardShortcut(.defaultAction).disabled(empty) } else {
                     Button(copied ? "Copied" : "Copy Link") {
-                        NSPasteboard.general.prepareForNewContents(with: .currentHostOnly)
-                        NSPasteboard.general.setString(made, forType: .string)
+                        Surroundings.prepare(Surroundings.board, .currentHostOnly)
+                        Surroundings.board.setString(made, forType: .string)
                         copied = true
                     }.keyboardShortcut(.defaultAction)
                 }

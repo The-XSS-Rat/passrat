@@ -11,3 +11,4 @@ vault*.json
 .env*
 .dev.vars*
 local.properties
+node_modules/

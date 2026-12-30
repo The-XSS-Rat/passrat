@@ -17,15 +17,17 @@ final class Updater {
     private let queue = DispatchQueue(label: "update")
     private var working = false
 
-    init?(app: URL) {
-        guard let build = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String).flatMap(Int.init), let requirement = Update.ownRequirement() else { return nil }
-        self.app = app.standardizedFileURL
-        self.requirement = requirement
-        finder = UpdateFinder(key: releasePublicKey, build: build)
+    convenience init?(app: URL, info: [String: Any]? = Bundle.main.infoDictionary) {
+        guard let build = (info?["CFBundleVersion"] as? String).flatMap(Int.init), let requirement = Update.ownRequirement() else { return nil }
+        self.init(app: app, finder: UpdateFinder(key: releasePublicKey, build: build), requirement: requirement)
     }
+    init(app: URL, finder: UpdateFinder, requirement: SecRequirement) { self.app = app.standardizedFileURL; self.finder = finder; self.requirement = requirement }
 
-    func start() {
-        Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.check() }
+    /// Starts a program that opens the new version once this one is gone. Tests don't.
+    var open: (Process) -> Void = { try? $0.run() }
+
+    func start(every pause: TimeInterval = 20) {
+        Timer.scheduledTimer(withTimeInterval: pause, repeats: true) { [weak self] _ in self?.check() }
         check()
     }
 
@@ -61,15 +63,15 @@ final class Updater {
             return refuse(found.file, .cantReplace, mark: nil)
         }
         // The new version opens its setup window only when page filling was lost on the way.
-        UserDefaults.standard.set(version, forKey: "setUp")
-        UserDefaults.standard.set(AXIsProcessTrusted(), forKey: "couldFill")
+        Surroundings.settings.set(version, forKey: "setUp")
+        Surroundings.settings.set(Surroundings.mayFill(), forKey: "couldFill")
         leaving()
         // Right after the old one quit, macOS may still count it as running and open nothing. So it tries again until PassRat is there.
         let opener = Process()
         opener.executableURL = URL(fileURLWithPath: "/bin/sh")
         opener.arguments = ["-c", Self.reopen, "sh", String(getpid()), app.path]
-        try? opener.run()
-        NSApp.terminate(nil)
+        open(opener)
+        Surroundings.quit()
     }
 
     static let reopen = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; for i in 1 2 3 4 5 6 7 8; do sleep 1; /usr/bin/pgrep -f \"^$2/Contents/MacOS/PassRat$\" >/dev/null && exit 0; /usr/bin/open \"$2\"; done"
@@ -77,8 +79,8 @@ final class Updater {
     /// Says it once for each file, also after a restart.
     private func refuse(_ file: URL, _ problem: Update.Problem, mark: String?) {
         if let mark {
-            guard UserDefaults.standard.string(forKey: "refused") != mark else { return }
-            UserDefaults.standard.set(mark, forKey: "refused")
+            guard Surroundings.settings.string(forKey: "refused") != mark else { return }
+            Surroundings.settings.set(mark, forKey: "refused")
         }
         tell("PassRat didn't install an update", "\(file.lastPathComponent) in \(file.deletingLastPathComponent().path) was not used. \(problem.localizedDescription)\n\nYour current version and logins are unchanged."
             + (problem == .notSigned ? " If you didn't put that file there, delete it." : ""))

@@ -201,6 +201,6 @@ struct AddPhoneView: View {
             }
         }
         .padding(20).roomy().disabled(model.busy)
-        .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in model.look() }
+        .onReceive(Timer.publish(every: Surroundings.pause(3), on: .main, in: .common).autoconnect()) { _ in model.look() }
     }
 }

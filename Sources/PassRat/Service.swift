@@ -39,6 +39,8 @@ final class Service {
     let questions: QuestionBook
     /// Alerts the person's phone. Nothing when no phone can be alerted.
     var bell: PhoneBell?
+    /// How long Touch ID stays open for a fill, and for a command that was allowed.
+    var patience: (fill: TimeInterval, run: TimeInterval) = (120, 60)
     /// Shows a site's question about a passkey and waits for the answer.
     var askPasskey: ((PasskeyQuestion) -> PasskeyChoice)?
     /// Shows what a page's sign-up form gets and waits for the answer.
@@ -65,19 +67,19 @@ final class Service {
         return reply
     }
 
-    private func handleLogins(_ request: Request, fromChrome: Bool) -> Reply {
+    func handleLogins(_ request: Request, fromChrome: Bool) -> Reply {
         switch request.action {
         case "match": // the Chrome extension, for the page the person is on
             guard let site = Origin.normalize(request.site ?? "") else { return Reply(ok: false, message: PassRatError.badSite.localizedDescription, code: "badSite") }
             let logins = vault.list().filter { $0.site == site }
-            if !logins.isEmpty, AXIsProcessTrusted(), let pid = Browser.chrome.pid { Filler.wake(pid: pid) }
+            if !logins.isEmpty, Surroundings.mayFill(), let pid = Surroundings.pid(.chrome) { Surroundings.wake(pid) }
             let passkeys = request.passkey.map { vault.passkeys(for: $0, page: site) }
             return Reply(ok: true, message: "", logins: logins, passkeys: passkeys)
         case "passkeyCreate", "passkeyGet": return passkey(request, fromChrome: fromChrome)
         case "assign", "create", "register": return signUp(request, fromChrome: fromChrome)
         case "list":
             // Only once allowed: asking earlier would pop up a system question out of nowhere.
-            if AXIsProcessTrusted() { for browser in Browser.allCases { if let pid = browser.pid { Filler.wake(pid: pid) } } }
+            if Surroundings.mayFill() { for browser in Browser.allCases { if let pid = Surroundings.pid(browser) { Surroundings.wake(pid) } } }
             let logins = vault.list()
             return Reply(ok: true, message: logins.isEmpty ? "The vault is empty." : "\(logins.count) saved.", logins: logins)
         case "add": return add(request)
@@ -111,11 +113,11 @@ final class Service {
         if let site = request.site, site != login.site { return Reply(ok: false, message: "That login belongs to another site.", code: "noPage") }
         guard login.ready else { return Reply(ok: false, message: PassRatError.notReady.localizedDescription, code: "notReady") }
         guard let browser = Browser(rawValue: request.browser ?? "claude") else { return Reply(ok: false, message: "browser must be claude or chrome.") }
-        guard AXIsProcessTrusted() else {
+        guard Surroundings.mayFill() else {
             return Reply(ok: false, message: "PassRat is not allowed to fill pages yet. The person can turn it on from the PassRat menu: Allow Page Filling.", code: "notAllowed")
         }
-        guard let pid = browser.pid else { return Reply(ok: false, message: "\(browser.title) is not running, or its signature could not be confirmed.", code: "noBrowser") }
-        let before = browser.filler.check(pid: pid, site: login.site)
+        guard let pid = Surroundings.pid(browser) else { return Reply(ok: false, message: "\(browser.title) is not running, or its signature could not be confirmed.", code: "noBrowser") }
+        let before = Surroundings.filler(browser).check(pid: pid, site: login.site)
         guard before == .ready else { return explain(before, login, browser) }
 
         let who = login.username.isEmpty ? "" : " for \(login.username)", reason = "fill the password\(who) on \(login.site) in \(browser.title)"
@@ -125,7 +127,7 @@ final class Service {
             let context = LAContext()
             context.localizedReason = reason
             let timeout = DispatchWorkItem { context.invalidate() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 120, execute: timeout)
+            DispatchQueue.global().asyncAfter(deadline: .now() + patience.fill, execute: timeout)
             defer { timeout.cancel(); context.invalidate() }
             let asking = Counter()
             return try asking.during {
@@ -137,7 +139,7 @@ final class Service {
             return Reply(ok: false, message: "Not filled: the person did not approve it within two minutes, or this login could not be opened. Ask them before trying again.", code: "notApproved")
         }
         guard opened.login == login else { return Reply(ok: false, message: "The login changed while waiting. Nothing was filled.", code: "notFound") }
-        return explain(browser.filler.fill(pid: pid, site: opened.login.site, password: opened.password), login, browser)
+        return explain(Surroundings.filler(browser).fill(pid: pid, site: opened.login.site, password: opened.password), login, browser)
     }
 
     func explain(_ outcome: FillOutcome, _ login: Login, _ browser: Browser) -> Reply {

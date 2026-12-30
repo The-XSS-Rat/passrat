@@ -88,9 +88,12 @@ public struct Update {
             discard(new)
             throw Problem.cantReplace
         }
-        try? FileManager.default.trashItem(at: new, resultingItemURL: nil)
+        try? trash(new)
         discard(new)
     }
+
+    /// Tests put something else here, so nothing made up lands in the real Trash.
+    static var trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
 
     public static func discard(_ new: URL) { try? FileManager.default.removeItem(at: new.deletingLastPathComponent()) }
 

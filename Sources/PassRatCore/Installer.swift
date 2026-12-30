@@ -10,6 +10,8 @@ public struct Installer {
     let owner: uid_t
     /// Folders with programs for everyone on this Mac. Tests leave them out.
     var programs = ["/opt/homebrew/bin", "/usr/local/bin"]
+    /// The Applications folder for everyone on this Mac. Tests use their own, so they never see a real PassRat.
+    var shared = URL(fileURLWithPath: "/Applications")
     public init(app: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser, owner: uid_t = getuid()) {
         self.app = app.standardizedFileURL; self.home = home; self.owner = owner
     }
@@ -23,7 +25,7 @@ public struct Installer {
 
     /// Opened from Downloads or a disk image, macOS may run the app from a hidden read-only copy.
     public var isInApplications: Bool {
-        ["/Applications", home.appendingPathComponent("Applications").path].contains(app.deletingLastPathComponent().path)
+        [shared.path, home.appendingPathComponent("Applications").path].contains(app.deletingLastPathComponent().path)
     }
 
     // MARK: Locked files
@@ -58,7 +60,7 @@ public struct Installer {
 
     /// Copies of PassRat in the other Applications folder, from an earlier install.
     public var olderCopies: [URL] {
-        [URL(fileURLWithPath: "/Applications"), home.appendingPathComponent("Applications")].map { $0.appendingPathComponent("PassRat.app") }
+        [shared, home.appendingPathComponent("Applications")].map { $0.appendingPathComponent("PassRat.app") }
             .filter { $0.path != app.path && Bundle(url: $0)?.bundleIdentifier == Self.bundleID }
     }
 

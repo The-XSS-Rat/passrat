@@ -30,9 +30,9 @@ final class Allowances {
 
     func values(_ key: Key) -> [String: String]? { lock.withLock { items[key].flatMap { $0.until > Date() ? $0.values : nil } } }
 
-    func keep(_ key: Key, _ values: [String: String]) {
-        lock.withLock { items[key] = (values, Date().addingTimeInterval(3600)) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 3601) { [weak self] in self?.drop { _, until in until <= Date() } }
+    func keep(_ key: Key, _ values: [String: String], for time: TimeInterval = 3600) {
+        lock.withLock { items[key] = (values, Date().addingTimeInterval(time)) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + time + 1) { [weak self] in self?.drop { _, until in until <= Date() } }
         changed?()
     }
     func drop(where matches: (Key, Date) -> Bool = { _, _ in true }) {
@@ -130,7 +130,7 @@ extension Service {
             let context = LAContext()
             context.localizedReason = "let \(agent.name) run \(URL(fileURLWithPath: command.program).lastPathComponent) with \(names.count == 1 ? names[0] : "\(names.count) secrets") from \(project.name), \(environment)"
             let timeout = DispatchWorkItem { context.invalidate() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: timeout)
+            DispatchQueue.global().asyncAfter(deadline: .now() + patience.run, execute: timeout)
             defer { timeout.cancel(); context.invalidate() }
             guard let opened = try? vault.openSecrets(ids: secrets.map(\.id), context: context) else {
                 note("Not approved", false)

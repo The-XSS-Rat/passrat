@@ -126,7 +126,7 @@ struct StorageView: View {
     private func choose() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let url = Surroundings.pick(panel).first else { return }
         model.share(in: url.lastPathComponent == "PassRat" ? url : url.appendingPathComponent("PassRat"))
     }
 }
