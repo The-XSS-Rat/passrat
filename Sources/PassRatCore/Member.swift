@@ -136,7 +136,7 @@ public final class Member {
                     // The Mac took its card away after approving, so its keys can't be checked any more.
                     if approved, file?.first == nil { try forget(); throw MemberProblem.tooEarly }
                 }
-                if file?.first != nil { try fetch(line, token) }
+                if let now = file, let first = now.first { try fetch(now, first, line, token) }
                 // The Mac may be waiting for this device's next card, also after its own keys were checked.
                 if file?.owners == nil, now.first != nil { try pair(ownerId, line, token) }
                 try sendChanges(line, token)
@@ -193,8 +193,8 @@ public final class Member {
         sentCard = data
     }
 
-    private func fetch(_ line: MemberLine, _ token: String) throws {
-        guard var next = file, let first = next.first else { return }
+    private func fetch(_ now: File, _ first: Owner, _ line: MemberLine, _ token: String) throws {
+        var next = now
         let ending = "_\(next.device).passrat-sync"
         var newest: Vault.Shared?, tooNew = false, seen = tags
         let list = try line.files(token: token)

@@ -36,7 +36,8 @@ public final class Sharing {
         var worker: String?
 
         var now: Home { home ?? .folder }
-        var places: [Home] { leaving == true ? [now, now == .folder ? .cloud : .folder] : [now] }
+        var other: Home { now == .folder ? .cloud : .folder }
+        var places: [Home] { leaving == true ? [now, other] : [now] }
     }
     /// Stands for all logins in the list of what stays on this Mac.
     public static let logins = "logins"
@@ -120,9 +121,7 @@ public final class Sharing {
     public static func chipKey(directory: URL) throws -> SyncKey {
         let url = directory.appendingPathComponent("sync.bin")
         if !FileManager.default.fileExists(atPath: url.path) {
-            var error: Unmanaged<CFError>?
-            guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, .privateKeyUsage, &error)
-            else { throw error!.takeRetainedValue() }
+            let access = try EnclaveKey.access(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, .privateKeyUsage)
             try Vault.writePrivate(SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access).dataRepresentation, to: url)
         }
         return try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: Data(contentsOf: url))
@@ -294,7 +293,7 @@ public final class Sharing {
             // Content first, so nobody hears of a file before it can be fetched.
             for place in settings.places where place == settings.now || !vault.macs.isEmpty { attempt { try moveFiles(in: place) } }
             for place in settings.places { attempt { try publish(in: place) } }
-            if settings.leaving == true, moved, lookingSince == nil, problem == nil { attempt { try leaveOldPlace() } }
+            if settings.leaving == true, moved, lookingSince == nil, problem == nil { attempt { try leaveOldPlace(settings) } }
             let pcs = Set(waitingSerials.compactMap(\.device)), matches = (pairing?.matches ?? []).filter { !pcs.contains($0.mac.id) }, macs = vault.macs
             linked = macs.filter(linked.contains)
             tell {
@@ -399,7 +398,7 @@ public final class Sharing {
         for (mac, content) in outbox(next, next.now) {
             let data = try lockUp(content, for: mac), name = file(from: me.id, to: mac.id)
             try store.write(name, data)
-            guard try store.read(name) == data, mac != me || same(try unlock(data, from: me), content) else {
+            guard try store.read(name) == data, try mac != me || same(unlock(data, from: me), content) else {
                 try? store.delete(name)
                 throw StoreProblem.notArrived
             }
@@ -415,8 +414,9 @@ public final class Sharing {
         return Report(logins: content.logins.count, projects: content.projects?.count ?? 0, secrets: content.secrets?.count ?? 0, files: content.files?.count ?? 0)
     }
 
-    private func leaveOldPlace() throws {
-        guard var next = settings, let old = next.places.last, old != next.now else { return }
+    private func leaveOldPlace(_ settings: Settings) throws {
+        var next = settings
+        let old = next.other
         if next.tidy == true { try removeFiles(in: old, content: true) }
         if old == .folder { next.folder = nil } else { next.cloud = nil }
         next.leaving = nil; next.tidy = nil
