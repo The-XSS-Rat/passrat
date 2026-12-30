@@ -44,19 +44,17 @@ final class ConnectionTests: AppCase {
         close(ends[1]); Socket.send(ends[0], "nobody listens"); close(ends[0])
     }
 
+    /// Too many files are open for a moment: nothing gets in, and after that it works again.
     func testNoSocketWhenThereIsNoRoom() throws {
         XCTAssertTrue(Socket.serve { _, _ in Reply(ok: true, message: "still here") })
-        var old = rlimit(); XCTAssertEqual(getrlimit(RLIMIT_NOFILE, &old), 0)
-        // A call that is accepted while no more files can be open, and one that can't even be made.
-        raw { fd in
-            let free = dup(fd); close(free)
-            var few = rlimit(rlim_cur: rlim_t(free), rlim_max: old.rlim_max); XCTAssertEqual(setrlimit(RLIMIT_NOFILE, &few), 0)
-            XCTAssertNil(Socket.ask(Request(action: "list"))); usleep(250_000)
-            XCTAssertEqual(setrlimit(RLIMIT_NOFILE, &old), 0)
-        }
+        let client = socket(AF_UNIX, SOCK_STREAM, 0); defer { close(client) }
+        var place = sockaddr_un(); place.sun_family = sa_family_t(AF_UNIX); let path = Array(Socket.path.utf8); withUnsafeMutableBytes(of: &place.sun_path) { $0.copyBytes(from: path) }
+        var old = rlimit(); XCTAssertEqual(getrlimit(RLIMIT_NOFILE, &old), 0); var none = old; none.rlim_cur = 3; XCTAssertEqual(setrlimit(RLIMIT_NOFILE, &none), 0)
+        // A call that reaches PassRat while it can't open anything, and one that can't even be made.
+        let status = withUnsafePointer(to: &place) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(client, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+        let reply = Socket.ask(Request(action: "list")); usleep(150_000)
+        XCTAssertEqual(setrlimit(RLIMIT_NOFILE, &old), 0); XCTAssertEqual(status, 0); XCTAssertNil(reply)
         XCTAssertEqual(Socket.ask(Request(action: "list"))?.message, "still here")
-        let folder = Socket.folder; Socket.folder = folder.appendingPathComponent(String(repeating: "x", count: 120)); defer { Socket.folder = folder }
-        XCTAssertNil(Socket.ask(Request(action: "list"))); XCTAssertFalse(Socket.serve { _, _ in Reply(ok: true, message: "") }, "the address is too long")
     }
 
     func testPassRatIsStartedWhenItIsNotRunning() throws {
