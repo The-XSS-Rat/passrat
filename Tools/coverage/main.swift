@@ -68,12 +68,16 @@ final class Reader: SyntaxVisitor {
     override func visit(_ node: IfExprSyntax) -> SyntaxVisitorContinueKind {
         guard let all = count(node), let yes = inside(node.body) else { return .visitChildren }
         branch(node, "if is true", yes)
-        branch(node, "if is false", max(0, all - yes))
+        // A condition that throws is neither true nor false. That only shows when there is an `else`.
+        let no: Int? = switch node.elseBody { case .codeBlock(let body): inside(body); case .ifExpr(let next): count(next); case nil: nil }
+        branch(node, "if is false", no ?? max(0, all - yes))
         return .visitChildren
     }
     override func visit(_ node: GuardStmtSyntax) -> SyntaxVisitorContinueKind {
         guard let all = count(node), let left = inside(node.body) else { return .visitChildren }
-        branch(node, "guard passes", max(0, all - left))
+        // What comes after a guard only runs when it passed, and not when its condition threw.
+        let after = node.parent?.as(CodeBlockItemSyntax.self).flatMap { item in item.parent?.as(CodeBlockItemListSyntax.self).flatMap { list in list.index(of: item).flatMap { list[list.index(after: $0)...].first } } }
+        branch(node, "guard passes", after.flatMap { count($0) } ?? max(0, all - left))
         branch(node, "guard stops", left)
         return .visitChildren
     }
@@ -141,6 +145,10 @@ for (target, list) in targets.sorted(by: { $0.key < $1.key }) {
         print("  " + name.padding(toLength: 38, withPad: " ", startingAt: 0) + " " + show(reader.statements) + " " + show(reader.branches))
     }
     print("  " + "Together".padding(toLength: 38, withPad: " ", startingAt: 0) + " " + show(statements) + " " + show(branches))
+    // Such as a file with only constants. The compiler counts nothing there.
+    let inside = FileManager.default.enumerator(atPath: root + target)?.compactMap { $0 as? String } ?? []
+    let absent = inside.filter { $0.hasSuffix(".swift") && !list.map(\.name).contains("\(target)/\($0)") }.sorted()
+    if !absent.isEmpty { print("  Nothing to count in: \(absent.joined(separator: ", "))") }
     let least = required.removeValue(forKey: target), low = least.map { percent(statements) < $0 } ?? false
     if low || everything {
         for (name, reader) in list { for line in reader.missedStatements { print("Sources/\(name):\(line): statement never ran") } }

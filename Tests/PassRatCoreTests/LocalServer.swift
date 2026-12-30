@@ -11,33 +11,43 @@ final class LocalServer {
     }
 
     let url: URL
-    private let socket: Int32, lock = NSLock(), answer: (Request) -> Answer
-    private var seen: [Request] = []
+    private let lock = NSLock(), answer: (Request) -> Answer
+    private var seen: [Request] = [], stopped = false
     var requests: [Request] { lock.withLock { seen } }
     /// An address where nothing listens.
     static let nobody = URL(string: "http://127.0.0.1:1")!
 
     init(_ answer: @escaping (Request) -> Answer) throws {
         self.answer = answer
-        socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        let listener = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         var place = sockaddr_in(), length = socklen_t(MemoryLayout<sockaddr_in>.size)
         place.sin_family = sa_family_t(AF_INET); place.sin_addr.s_addr = inet_addr("127.0.0.1")
-        let listener = socket
         let status = withUnsafeMutablePointer(to: &place) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, length) == 0 && listen(listener, 16) == 0 && getsockname(listener, $0, &length) == 0 }
         }
         guard status else { throw POSIXError(.EADDRNOTAVAIL) }
         url = URL(string: "http://127.0.0.1:\(UInt16(bigEndian: place.sin_port))")!
         Thread.detachNewThread { [weak self] in
+            // Closed only here, so its number can't go to another server while this one still uses it.
+            defer { close(listener) }
             while true {
                 let client = accept(listener, nil, nil)
                 guard client >= 0 else { return }
-                self?.serve(client)
-                close(client)
+                defer { close(client) }
+                guard let self, !self.lock.withLock({ self.stopped }) else { return }
+                self.serve(client)
             }
         }
     }
-    func stop() { shutdown(socket, SHUT_RDWR); close(socket) }
+    func stop() {
+        lock.withLock { stopped = true }
+        // One last visit, because it is waiting for one.
+        let visit = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        var place = sockaddr_in()
+        place.sin_family = sa_family_t(AF_INET); place.sin_addr.s_addr = inet_addr("127.0.0.1"); place.sin_port = in_port_t(url.port!).bigEndian
+        withUnsafePointer(to: &place) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { _ = connect(visit, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        close(visit)
+    }
 
     private func serve(_ client: Int32) {
         var on: Int32 = 1

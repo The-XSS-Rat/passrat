@@ -67,6 +67,11 @@ public enum Runner {
     ]
 
     public static func run(_ command: Command, secrets: [String: String], timeout: TimeInterval) throws -> Result {
+        try run(command, secrets: secrets, timeout: timeout, disclaimer: "responsibility_spawnattrs_setdisclaim")
+    }
+
+    /// `disclaimer` is the function of macOS that `disclaim` needs. Tests name one that doesn't exist.
+    static func run(_ command: Command, secrets: [String: String], timeout: TimeInterval, disclaimer: String) throws -> Result {
         let own = ProcessInfo.processInfo.environment
         var environment = ["PATH": command.path, "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8", "PWD": command.folder]
         for name in ["USER", "LOGNAME", "SHELL", "TMPDIR"] { environment[name] = own[name] }
@@ -75,7 +80,7 @@ public enum Runner {
         var actions: posix_spawn_file_actions_t?, settings: posix_spawnattr_t?
         posix_spawn_file_actions_init(&actions); posix_spawnattr_init(&settings)
         defer { posix_spawn_file_actions_destroy(&actions); posix_spawnattr_destroy(&settings) }
-        try disclaim(&settings)
+        try disclaim(&settings, with: disclaimer)
         var ends: [Int32] = [0, 0]
         guard pipe(&ends) == 0 else { throw POSIXError(.EMFILE) }
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
@@ -126,7 +131,7 @@ public enum Runner {
     }
 
     /// Without this the command would inherit PassRat's own permissions, such as filling in other apps. When it can't be done, nothing runs.
-    static func disclaim(_ settings: inout posix_spawnattr_t?, with name: String = "responsibility_spawnattrs_setdisclaim") throws {
+    private static func disclaim(_ settings: inout posix_spawnattr_t?, with name: String) throws {
         typealias Disclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name), unsafeBitCast(symbol, to: Disclaim.self)(&settings, 1) == 0 else { throw POSIXError(.ENOTSUP) }
     }

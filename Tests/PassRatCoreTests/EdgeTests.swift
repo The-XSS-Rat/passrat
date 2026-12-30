@@ -98,20 +98,20 @@ final class EdgeTests: XCTestCase {
         XCTAssertThrowsError(try Runner.run(Command(["./broken"], folder: dir.path, path: ""), secrets: [:], timeout: 10)) { XCTAssertEqual(($0 as? POSIXError)?.code, .ENOEXEC) }
     }
 
-    func testNothingRunsWithPassRatsPermissions() {
-        var settings: posix_spawnattr_t?
-        posix_spawnattr_init(&settings); defer { posix_spawnattr_destroy(&settings) }
-        XCTAssertNoThrow(try Runner.disclaim(&settings))
-        XCTAssertThrowsError(try Runner.disclaim(&settings, with: "made_up_function")) { XCTAssertEqual(($0 as? POSIXError)?.code, .ENOTSUP) }
+    func testNothingRunsWithPassRatsPermissions() throws {
+        let command = try Command(["touch", "started"], folder: dir.path, path: "/usr/bin"), file = dir.appendingPathComponent("started").path
+        XCTAssertThrowsError(try Runner.run(command, secrets: [:], timeout: 10, disclaimer: "made_up_function")) { XCTAssertEqual(($0 as? POSIXError)?.code, .ENOTSUP) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file), "when they can't be taken away, it doesn't start")
+        XCTAssertEqual(try Runner.run(command, secrets: [:], timeout: 10).status, 0); XCTAssertTrue(FileManager.default.fileExists(atPath: file))
     }
 
     func testNoRoomForAnotherPipe() throws {
         let command = try Command(["true"], folder: dir.path, path: "/usr/bin")
         var old = rlimit(); getrlimit(RLIMIT_NOFILE, &old)
         var few = old; few.rlim_cur = 0
-        setrlimit(RLIMIT_NOFILE, &few)
+        XCTAssertEqual(setrlimit(RLIMIT_NOFILE, &few), 0)
         let result = Result { try Runner.run(command, secrets: [:], timeout: 10) }
-        setrlimit(RLIMIT_NOFILE, &old)
+        XCTAssertEqual(setrlimit(RLIMIT_NOFILE, &old), 0)
         XCTAssertThrowsError(try result.get()) { XCTAssertEqual(($0 as? POSIXError)?.code, .EMFILE) }
         XCTAssertEqual(try Runner.run(command, secrets: [:], timeout: 10).status, 0)
     }
