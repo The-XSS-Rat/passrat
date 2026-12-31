@@ -7,6 +7,8 @@
   "observability": { "enabled": false },
   // The same private bucket PassRat uses. Put its name here.
   "r2_buckets": [{ "binding": "VAULT", "bucket_name": "keystorage" }],
+  // Email Routing sends the sign-up inbox here. It takes registers@ and registers+name@ at these domains.
+  "vars": { "MAIL_DOMAINS": "hackxpert.com,thexssrat.com" },
   "durable_objects": { "bindings": [{ "name": "ONCE", "class_name": "Once" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Once"] }],
   "ratelimits": [{ "name": "LIMIT", "namespace_id": "7277", "simple": { "limit": 120, "period": 60 } }],
