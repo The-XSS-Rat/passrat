@@ -11,7 +11,7 @@ public struct Person: Codable, Equatable, Identifiable {
     let publicKey: Data
     let syncKey: Data
     /// Whole projects by id, single secrets as `project/environment/name`, files as `project//id`, logins as `login/site/username`,
-    /// all logins, also later ones, as `logins`, and all sign-in codes as `codes`.
+    /// all logins, also later ones, as `logins`, and all sign-in codes as `codes`. `no-mailbox` keeps the sign-up inbox from it.
     public internal(set) var shared: Set<String>
     var changedAt: Date
     var changedOn: String
@@ -32,6 +32,12 @@ struct Owner: Codable, Equatable { let id: String; let publicKey: Data; let sync
 
 extension Vault {
     public var people: [Person] { contents.people.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) } }
+
+    /// The devices that read the sign-up inbox: all of them, except those the owner took out. The Worker takes 50.
+    public var mailReaders: [Mailbox.Reader] {
+        // The Worker knows ids in lower case only. In a fixed order, so the same devices make the same list.
+        Array(contents.people.filter { !$0.shared.contains(Sharing.noMailbox) }.map { Mailbox.Reader(id: $0.id.lowercased(), key: $0.syncKey) }.sorted { $0.id < $1.id }.prefix(50))
+    }
 
     /// How many shared items this person should be able to open but can't yet, because another Mac saved them
     /// before it knew about this person.

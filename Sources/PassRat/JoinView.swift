@@ -6,6 +6,8 @@ final class JoinModel: ObservableObject {
     @Published private(set) var state: Member.State
     @Published private(set) var busy = false
     @Published var note = ""
+    /// The mails in the other Mac's sign-up inbox.
+    @Published private(set) var mails: [Mail] = []
 
     private let member: Member
     private let queue = DispatchQueue(label: "joining")
@@ -52,6 +54,7 @@ final class JoinModel: ObservableObject {
 
     private func refresh(_ problem: String) {
         if state != member.state { state = member.state }
+        if mails != member.mails { mails = member.mails }
         if note != problem { note = problem }
     }
 }

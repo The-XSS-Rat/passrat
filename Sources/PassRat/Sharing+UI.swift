@@ -11,6 +11,8 @@ final class ShareModel: ObservableObject {
     @Published private(set) var links: [SentLink] = []
     /// Called when another Mac or a PC shows up, so the window can come to the front.
     var wantsAttention: ((Section) -> Void)?
+    /// Called after each sync, away from the main thread.
+    var synced: (() -> Void)?
 
     /// Phones that get alerts. Nothing when their file can't be read.
     var phones: PhoneModel?
@@ -40,7 +42,7 @@ final class ShareModel: ObservableObject {
 
     func sync() {
         guard sharing.state.isOn else { return }
-        queue.async { [weak self] in self?.sharing.sync(); DispatchQueue.main.async { self?.refresh() } }
+        queue.async { [weak self] in self?.sharing.sync(); self?.synced?(); DispatchQueue.main.async { self?.refresh() } }
     }
 
     func refresh() {

@@ -194,6 +194,14 @@ extension Service {
     func openMailbox(in folder: URL, _ sharing: ShareModel) {
         mailbox = Mailbox(directory: folder, load: MailKeychain.load, save: MailKeychain.save, delete: MailKeychain.delete)
         mailStore = { try sharing.placeForPhones().store }
+        // Also after each change in the vault, because that starts a sync.
+        sharing.synced = { [weak self] in self?.shareMailbox() }
+    }
+
+    /// Tells the Worker which devices read along, when that changed. What goes wrong is tried again after the next sync, without a message.
+    func shareMailbox() {
+        guard let mailbox, (try? mailbox.share(with: vault.mailReaders, store: mailPlace)) == true else { return }
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .vaultChanged, object: nil) }
     }
 
     func mailPlace() throws -> SyncStore {

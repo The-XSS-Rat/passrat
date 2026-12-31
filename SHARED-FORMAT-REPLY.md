@@ -62,6 +62,19 @@ Name `<owner Mac id>_<device id>.passrat-sync`, encrypted with the pair key as y
 - The secret is 1 to 256 bytes. Refuse anything outside these limits. Never show or copy the secret, only the code.
 - The scope is `codes`, for all of them, also later ones. A device can't add, change or delete them.
 
+### Mails in the sign-up inbox (added 31 Dec 2026, built)
+
+- These aren't in the member's file. The owner's Mac lists its devices in `mail-key.json`: `{ "key": base64, "devices": [ { "id": "<device id>", "key": base64 } ] }`. `key` is a sync key, 65 bytes. The id is in lower case.
+  The Worker uses the first 50. A PC can't read this file. All devices are in it until the owner takes one out.
+- For each mail that comes in, the Worker leaves one file for the PC: `mail-<mail id>-<device id>.bin`. The mail id is 32 characters, 0-9 and a-f. It is in the PC's list of files, and `GET /v1/files/<name>` gives it.
+- The file is a new public key (65 bytes), a nonce (12), the encrypted text and the tag (16). The key is HKDF-SHA256 of the P-256 shared secret of that public key and the PC's sync key, with no salt, 32 bytes,
+  and as info the text `passrat-mail-v1`, the new public key and the PC's public sync key. AES-256-GCM, with `passrat-mail-v1 <mail id>` as extra authenticated data. The device id isn't in it.
+- Inside: `{ "at": <seconds since 1970>, "from", "to", "subject", "text", "links": [text], "attachments": [names] }`. `Tests/PassRatCoreTests/mail-example.json` is a made-up one, with the PC's private key as `privateKey`.
+- The list has no dates and the ids are random. So fetch in the order of the names, at most 20 at each sync, until you have all. Show the newest 100 by `at`. Remember older ones and files that don't open, so you don't fetch them again.
+- After the list came in, delete each mail that isn't in it any more: the owner deleted it, it is older than 30 days, or this PC was taken out. Never do that when the list couldn't be fetched. After `cut_off`, delete all of them.
+- Keep the file as it was fetched, encrypted, and nothing that can be read. A stranger wrote the mail: show it as plain text, load nothing, and don't make links or file names clickable.
+- A PC can't delete mails.
+
 ## Pinned details
 
 - Dates: seconds since 1 Jan 2001 00:00 UTC, as a JSON number that can have decimals.
@@ -96,7 +109,7 @@ Mac controls it by writing and deleting files in the bucket. Deleting `serial-<i
     PUT  /v1/card                                              the PC's pairing card, at most 64 KB
 
 - Everything but `redeem` needs `Authorization: Bearer <token>`. The token has the serial's id in it, so treat it as opaque text.
-- A PC can list and read only `*_<its device id>.passrat-sync` and the card of the Mac that made its serial.
+- A PC can list and read only `*_<its device id>.passrat-sync`, the card of the Mac that made its serial, and its own copies of mails, `mail-<mail id>-<its device id>.bin`.
 - The PC's card is stored under another ending than a Mac's card, so a member's PC can never be offered to the owner as one of their own Macs.
 - `redeem` works once. The same `device` may repeat it and gets a new token, which replaces the old one.
 - Send your own `User-Agent`, such as `PassRat-Windows/1.0`. Cloudflare can refuse the default ones of some libraries with error 1010 before the Worker sees them.

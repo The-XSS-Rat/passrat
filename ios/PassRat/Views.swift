@@ -20,6 +20,7 @@ struct RootView: View {
                 NavigationStack { LoginsView(model: model) }.tabItem { Label("Logins", systemImage: "key") }
                 NavigationStack { CodesView(model: model) }.tabItem { Label("Codes", systemImage: "lock.badge.clock") }
                 NavigationStack { ProjectsView(model: model) }.tabItem { Label("Projects", systemImage: "folder") }
+                NavigationStack { MailboxView(model: model) }.tabItem { Label("Mailbox", systemImage: "envelope") }
                 NavigationStack { DeviceView(model: model) }.tabItem { Label("This iPhone", systemImage: "iphone") }
             }
         } else {
@@ -225,6 +226,54 @@ struct SecretSection: View {
         .task(id: copied) { if copied { try? await Task.sleep(for: .seconds(3)); copied = false } }
     }
 }
+
+// MARK: Sign-up inbox
+
+/// The mails in the Mac's sign-up inbox. Strangers write them, so all of it is plain text: nothing loads or opens.
+struct MailboxView: View {
+    @ObservedObject var model: PhoneModel
+
+    var body: some View {
+        List(model.mails) { mail in
+            NavigationLink { MailView(mail: mail) } label: {
+                VStack(alignment: .leading) {
+                    Text(verbatim: mail.title).font(.headline).lineLimit(2)
+                    Text(verbatim: mail.from).foregroundStyle(.secondary).lineLimit(1)
+                    Text(verbatim: mail.at.formatted(date: .abbreviated, time: .shortened)).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .overlay {
+            if model.mails.isEmpty { ContentUnavailableView("No mails yet", systemImage: "envelope", description: Text("New ones appear while PassRat is open.")) }
+        }
+        .refreshable { model.sync() }
+        .navigationTitle("Mailbox")
+    }
+}
+
+struct MailView: View {
+    let mail: Mail
+
+    /// `verbatim`, so nothing in a mail turns into a link or other markup.
+    var body: some View {
+        List {
+            Section {
+                LabeledContent("From") { Text(verbatim: mail.from) }
+                LabeledContent("To") { Text(verbatim: mail.to) }
+                LabeledContent("Date") { Text(verbatim: mail.at.formatted(date: .abbreviated, time: .shortened)) }
+                Text(verbatim: mail.title).font(.headline)
+            }
+            Section { Text(verbatim: mail.text) }
+            if !mail.links.isEmpty { Section("Links") { ForEach(Array(mail.links.enumerated()), id: \.offset) { link in Text(verbatim: link.element).font(.callout) } } }
+            if !mail.attachments.isEmpty { Section("Attachments, not kept") { ForEach(Array(mail.attachments.enumerated()), id: \.offset) { name in Text(verbatim: name.element) } } }
+        }
+        .textSelection(.enabled)
+        .navigationTitle("Mail")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private extension Mail { var title: String { subject.isEmpty ? "No subject" : subject } }
 
 // MARK: Sign-in codes
 
