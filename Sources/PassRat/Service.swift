@@ -89,7 +89,7 @@ final class Service {
         case "assign", "create", "register": return signUp(request, fromChrome: fromChrome)
         case "list":
             // Only once allowed: asking earlier would pop up a system question out of nowhere.
-            if Surroundings.mayFill() { for browser in Browser.allCases { if let pid = Surroundings.pid(browser) { Surroundings.wake(pid) } } }
+            if Surroundings.mayFill() { for browser in Browser.allCases where browser.needsWaking { if let pid = Surroundings.pid(browser) { Surroundings.wake(pid) } } }
             let logins = vault.list()
             return Reply(ok: true, message: logins.isEmpty ? "The vault is empty." : "\(logins.count) saved.", logins: logins)
         case "add": return add(request)
@@ -137,7 +137,8 @@ final class Service {
         // The extension also says which page it is on. It must be the login's own site.
         if let site = request.site, site != login.site { return Reply(ok: false, message: "That login belongs to another site.", code: "noPage") }
         guard login.ready else { return Reply(ok: false, message: PassRatError.notReady.localizedDescription, code: "notReady") }
-        guard let browser = Browser(rawValue: request.browser ?? "claude") else { return Reply(ok: false, message: "browser must be claude or chrome.") }
+        guard let browser = Browser(rawValue: request.browser ?? "claude") else { return Reply(ok: false, message: "browser must be claude, chrome or xmode.") }
+        guard browser.mayGet(login.site) else { return Reply(ok: false, message: "X mode only gets the password for its own page.", code: "noPage") }
         guard Surroundings.mayFill() else {
             return Reply(ok: false, message: "PassRat is not allowed to fill pages yet. The person can turn it on from the PassRat menu: Allow Page Filling.", code: "notAllowed")
         }

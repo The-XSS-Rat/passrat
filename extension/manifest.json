@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PassRat",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "Fills logins, passkeys, sign-in codes and sign-up forms from the PassRat app on this Mac, after you approve with Touch ID.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtmtrcqPDMcY0K2FLIgYQzJrMH0Q31mkO2i6TlSW0jb5a9oPg92GO8xX+R7+yXFEg4jKong2JBAQOxNeHATBgKN8Tls+yA7ArWRnWdaWWPYk5Ff/sRbsIK+QoA9UOCD2SWfo6B4W4HF64TeWJzHGXZLqN19n6qYlymKPcupPS0wbDd+uyk5o0M2tCh3WgsHpQbZrmjq6TDPa2n6LBbP33S9Eo8vLWo5HvXJb7h9QL0XLvtsKSc+iPejjeqg+5CgbT7A/jspYFeE18dppajEvZkAJru9DKjnKxu6HaEk0650rIMPJIGLPLLBbv1224rd3XgOBkYubKvbAkTH7SAyLroQIDAQAB",
   "minimum_chrome_version": "116",

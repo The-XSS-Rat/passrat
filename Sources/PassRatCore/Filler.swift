@@ -11,8 +11,10 @@ public struct Filler {
     /// Origins of the browser app's own interface, which may wrap a page without being a website around it.
     let shellOrigins: Set<String>
     let screen: Screen
-    public init(shellOrigins: Set<String> = []) { self.init(shellOrigins: shellOrigins, screen: .real) }
-    init(shellOrigins: Set<String>, screen: Screen) { self.shellOrigins = shellOrigins; self.screen = screen }
+    /// Whether the app only shows its pages after it is asked to, as Chromium does.
+    let wakes: Bool
+    public init(shellOrigins: Set<String> = [], wakes: Bool = true) { self.init(shellOrigins: shellOrigins, screen: .real, wakes: wakes) }
+    init(shellOrigins: Set<String>, screen: Screen, wakes: Bool = true) { self.shellOrigins = shellOrigins; self.screen = screen; self.wakes = wakes }
 
     /// The Mac's accessibility interface. Tests put a made-up page in its place.
     struct Screen {
@@ -82,7 +84,7 @@ public struct Filler {
     private func search(_ pid: pid_t, _ site: String, _ mark: String? = nil) -> Found {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 2)
-        wake(app)
+        if wakes { wake(app) }
         var last = Found()
         for _ in 0..<16 {
             last = Found()

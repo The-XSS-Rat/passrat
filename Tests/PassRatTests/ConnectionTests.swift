@@ -150,7 +150,8 @@ final class ConnectionTests: AppCase {
         // This test wasn't started by Chrome, and no process has these numbers.
         var apple: SecRequirement?, other: SecRequirement?; SecRequirementCreateWithString("anchor apple generic" as CFString, [], &apple); SecRequirementCreateWithString("identifier \"made.up\"" as CFString, [], &other)
         XCTAssertTrue(Browser.fits(1, apple!), "macOS itself"); XCTAssertFalse(Browser.fits(1, other!)); XCTAssertFalse(Browser.fits(-1, apple!)); XCTAssertFalse(Browser.fits(1, nil))
+        XCTAssertFalse(Browser.isHardened(-1)); _ = Browser.isHardened(getpid())
         for browser in Browser.allCases { XCTAssertFalse(browser.started(getpid())); XCTAssertFalse(browser.started(-1)) }
-        XCTAssertEqual(Browser.allCases.map(\.title), ["Claude", "Google Chrome"]); XCTAssertEqual(Browser.claude.filler.shellOrigins, ["https://claude.ai"]); XCTAssertEqual(Browser.chrome.filler.shellOrigins, [])
+        XCTAssertEqual(Browser.allCases.map(\.title), ["Claude", "Google Chrome", "X mode"]); XCTAssertEqual(Browser.claude.filler.shellOrigins, ["https://claude.ai"]); XCTAssertEqual(Browser.chrome.filler.shellOrigins, [])
     }
 }
