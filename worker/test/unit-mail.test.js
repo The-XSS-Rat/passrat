@@ -1,6 +1,6 @@
 // The sign-up inbox: which mail is taken, what of it is kept, and that only the Mac's private key opens it. Made-up mails and keys.
 import assert from "node:assert/strict";
-import { createDecipheriv, createECDH, hkdfSync, randomBytes } from "node:crypto";
+import { createDecipheriv, createECDH, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { context, has, makeEnv, put, read, worker } from "./unit-support.js";
@@ -33,8 +33,8 @@ const mixed = (...parts) => lines("From: noreply@lab.example", "To: registers@ha
 
 /** A made-up message the way Cloudflare's Email Routing hands it over. */
 function message(raw, { to = "registers@hackxpert.com", from = "bounce@lab.example", rawSize } = {}) {
-  const bytes = Buffer.from(raw), sent = { to, from, rawSize: rawSize ?? bytes.length, headers: new Headers(), rejected: null, read: false };
-  Object.defineProperty(sent, "raw", { get() { sent.read = true; return new Blob([bytes]).stream(); } });
+  const bytes = Buffer.from(raw), sent = { to, from, rawSize: rawSize ?? bytes.length, headers: new Headers(), rejected: null, reads: 0 };
+  Object.defineProperty(sent, "raw", { get() { sent.reads++; return new Blob([bytes]).stream(); } });
   sent.setReject = (reason) => { sent.rejected = reason; };
   return sent;
 }
@@ -87,7 +87,7 @@ test("a mail over 5 MB is refused without reading it", async () => {
   const { env } = await inbox();
   const big = await deliver(env, message(plain("hi"), { rawSize: 5 * 1024 * 1024 + 1 }));
   assert.equal(big.rejected, "Too large");
-  assert.ok(!big.read, "not read");
+  assert.equal(big.reads, 0, "not read");
   assert.deepEqual(stored(env), []);
   assert.equal((await deliver(env, message(plain("hi"), { rawSize: 5 * 1024 * 1024 }))).rejected, null, "exactly 5 MB is fine");
 });
@@ -99,7 +99,7 @@ test("without the Mac's key the inbox is off", async () => {
     if (key !== undefined) await put(env, "mail-key.json", key);
     const sent = await deliver(env, message(plain("hi")));
     assert.equal(sent.rejected, "This inbox is off", JSON.stringify(key));
-    assert.ok(!sent.read, "not read");
+    assert.equal(sent.reads, 0, "not read");
     assert.deepEqual(stored(env), []);
   }
 });
@@ -239,6 +239,113 @@ test("the recipient is the To header's address when it is this inbox, else the e
 test("a mail with no headers to speak of still arrives, with the envelope's addresses", async () => {
   const mail = await taken("X-Nothing: here\r\n\r\n");
   assert.deepEqual({ ...mail, at: 0 }, { at: 0, from: "bounce@lab.example", to: "registers@hackxpert.com", subject: "", text: "", links: [], attachments: [] });
+});
+
+/** A made-up device on the Mac's list: its entry, and its side of the key. */
+function device(id = randomUUID()) {
+  const pair = keyPair();
+  return { id, pair, entry: { id, key: pair.getPublicKey().toString("base64") } };
+}
+/** The inbox on, with these entries under `devices`. */
+async function shared(devices) {
+  const { env, mac } = await inbox();
+  await put(env, "mail-key.json", { key: mac.getPublicKey().toString("base64"), devices });
+  return { env, mac };
+}
+/** Delivers one mail that must be taken, and gives the Mac's id of it and the ids of the devices that got a copy. */
+async function copies(env) {
+  const sent = await deliver(env, message(plain("The code is 424242.")));
+  assert.equal(sent.rejected, null);
+  const macs = stored(env).filter((name) => /^mail-[0-9a-f]{32}\.bin$/.test(name));
+  assert.equal(macs.length, 1, "the Mac's copy");
+  const id = macs[0].slice(5, -4), others = stored(env).filter((name) => name !== macs[0]);
+  for (const name of others) assert.ok(name.startsWith(`mail-${id}-`) && name.endsWith(".bin"), name);
+  return { id, devices: others.map((name) => name.slice(38, -4)).sort() };
+}
+
+test("each listed device gets its own copy, and each copy opens only with its own key", async () => {
+  const one = device(), two = device(), { env, mac } = await shared([one.entry, two.entry]), sent = message(plain("The code is 424242."));
+  await deliver(env, sent);
+  assert.equal(sent.reads, 1, "the mail is read once, for all its copies");
+  const names = stored(env), own = names.find((name) => name.length === 41), id = own.slice(5, -4);
+  assert.deepEqual(names.sort(), [own, `mail-${id}-${one.id}.bin`, `mail-${id}-${two.id}.bin`].sort());
+  const readers = [[own, mac], [`mail-${id}-${one.id}.bin`, one.pair], [`mail-${id}-${two.id}.bin`, two.pair]];
+  const boxes = await Promise.all(readers.map(([name]) => read(env, name))), mail = open(boxes[0], id, mac);
+  assert.equal(mail.text, "The code is 424242.");
+  for (const [i, box] of boxes.entries()) {
+    assert.ok(!box.includes("424242") && !box.includes("lab.example"), "nothing readable in the bucket");
+    for (const [j, [, pair]] of readers.entries()) {
+      if (i === j) assert.deepEqual(open(box, id, pair), mail, "the same words for everyone");
+      else assert.throws(() => open(box, id, pair), `box ${i} with key ${j}`);
+    }
+  }
+  assert.equal(new Set(boxes.map((box) => box.subarray(0, 65).toString("hex"))).size, 3, "an ephemeral key each");
+  assert.equal(new Set(boxes.map((box) => box.subarray(65, 77).toString("hex"))).size, 3, "an iv each");
+});
+
+test("a bad entry in the list of devices is skipped, and the mail still arrives", async () => {
+  const good = device(), last = device(), { key } = good.entry;
+  const offCurve = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]).toString("base64");
+  const compressed = createECDH("prime256v1").generateKeys("base64", "compressed");
+  const bad = [null, 7, "text", {}, { id: randomUUID() }, { key }, { id: "not-a-uuid", key }, { id: randomUUID().toUpperCase(), key }, { id: [randomUUID()], key },
+    { id: "../" + randomUUID(), key }, { id: randomUUID(), key: "***" }, { id: randomUUID(), key: 42 }, { id: randomUUID(), key: randomBytes(64).toString("base64") },
+    { id: randomUUID(), key: offCurve }, { id: randomUUID(), key: compressed }];
+  for (const entry of bad) {
+    const { env } = await shared([entry, last.entry]);
+    assert.deepEqual((await copies(env)).devices, [last.id], JSON.stringify(entry));
+  }
+  const { env } = await shared([...bad, good.entry, last.entry]);
+  assert.deepEqual((await copies(env)).devices, [good.id, last.id].sort());
+});
+
+test("an id listed twice gets one copy, for the first good key under it", async () => {
+  const first = device(), again = device(first.id), { env } = await shared([{ id: first.id, key: "***" }, first.entry, again.entry]);
+  const { id, devices } = await copies(env);
+  assert.deepEqual(devices, [first.id]);
+  assert.equal(open(await read(env, `mail-${id}-${first.id}.bin`), id, first.pair).text, "The code is 424242.");
+});
+
+test("the first 50 good devices get a copy, and bad entries take no place among them", async () => {
+  const many = Array.from({ length: 52 }, () => device()), entries = many.map((d) => d.entry);
+  const { env } = await shared([{ id: "bad", key: "bad" }, entries[0], ...entries]);
+  assert.deepEqual((await copies(env)).devices, many.slice(0, 50).map((d) => d.id).sort());
+});
+
+test("without a list of devices only the Mac gets the mail", async () => {
+  for (const devices of [undefined, null, [], {}, "text", 7]) {
+    const { env } = await shared(devices);
+    assert.deepEqual((await copies(env)).devices, [], JSON.stringify(devices));
+  }
+});
+
+test("a copy that can't be stored or sealed leaves the Mac's mail and the other copies", async () => {
+  for (const fail of ["store", "seal"]) {
+    const one = device(), two = device(), { env, mac } = await shared([one.entry, two.entry]), put = env.VAULT.put, order = [];
+    const encrypt = crypto.subtle.encrypt;
+    let sealed = 0;
+    env.VAULT.put = async (key, value) => {
+      order.push(key);
+      if (fail === "store" && key.includes(one.id)) throw new Error("made-up failure");
+      return put(key, value);
+    };
+    if (fail === "seal") crypto.subtle.encrypt = function (...args) { if (++sealed === 2) throw new Error("made-up failure"); return encrypt.apply(this, args); };
+    try {
+      const { id, devices } = await copies(env);
+      assert.deepEqual(devices, [two.id], fail);
+      assert.equal(order[0], `passrat/mail-${id}.bin`, "the Mac's copy goes first");
+      assert.equal(open(await read(env, `mail-${id}.bin`), id, mac).text, "The code is 424242.");
+    } finally { crypto.subtle.encrypt = encrypt; }
+  }
+});
+
+test("the devices' copies don't count towards the 500 mails", async () => {
+  const one = device(), { env } = await shared([one.entry]);
+  for (let i = 0; i < 499; i++) {
+    const id = String(i).padStart(32, "0");
+    await put(env, `mail-${id}.bin`, "sealed"); await put(env, `mail-${id}-${one.id}.bin`, "sealed");
+  }
+  assert.equal((await deliver(env, message(plain("hi")))).rejected, null, "the 500th mail");
+  assert.equal((await deliver(env, message(plain("hi")))).rejected, "This inbox is full");
 });
 
 // The Mac's tests open this file, so it holds what this code made with a fixed made-up key: the bytes 1 to 32.

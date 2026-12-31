@@ -94,6 +94,23 @@ test("a PC lists and reads only its own files, and a saved file by its id", asyn
   assert.equal((await send(env, "GET", "/v1/files/" + saved)).status, 401);
 });
 
+test("a device lists and reads its own copies of the mail, and nothing else of the inbox", async () => {
+  const env = makeEnv(), { access } = await makeSerial(env), device = randomUUID(), other = randomUUID(), mail = randomBytes(16).toString("hex"), next = randomBytes(16).toString("hex");
+  const { token } = await (await redeemSerial(env, access, device)).json();
+  const mine = [`mail-${mail}-${device}.bin`, `mail-${next}-${device}.bin`];
+  const hidden = [`mail-${mail}.bin`, "mail-key.json", `mail-${mail}-${other}.bin`, `mail-${mail.slice(1)}-${device}.bin`, `mail-${mail}0-${device}.bin`, `mail-${mail.slice(1)}g-${device}.bin`,
+    `mail-${mail}-${device}.json`, `mail-${mail}-${device}.bin.bak`, `post-${mail}-${device}.bin`, `mail-${mail}_${device}.bin`, `mail-${other}-${device}.bin`];
+  for (const name of [...mine, ...hidden]) await put(env, name, name);
+  const listed = (await (await send(env, "GET", "/v1/files", { token })).json()).files;
+  assert.deepEqual(listed.map((f) => f.name).sort(), [...mine].sort());
+  for (const name of mine) {
+    const one = await send(env, "GET", "/v1/files/" + name, { token });
+    assert.equal(one.status, 200); assert.equal(await one.text(), name); assertSafe(assert, one);
+  }
+  for (const name of hidden) assert.equal((await send(env, "GET", "/v1/files/" + name, { token })).status, 404, name);
+  assert.equal((await send(env, "GET", "/v1/files/" + mine[0])).status, 401, "no token, no mail");
+});
+
 test("the list walks every page of the bucket", async () => {
   const env = makeEnv({ VAULT: bucket({ pageSize: 2 }) }), { access, owner } = await makeSerial(env), device = randomUUID();
   const { token } = await (await redeemSerial(env, access, device)).json();

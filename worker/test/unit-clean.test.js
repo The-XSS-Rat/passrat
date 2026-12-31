@@ -78,3 +78,12 @@ test("the nightly cleanup removes mail older than 30 days, and never the inbox's
   assert.ok(await has(env, fresh), "newer stays");
   assert.ok(await has(env, "mail-key.json"), "the key stays, or the inbox would turn itself off");
 });
+
+test("the nightly cleanup removes the devices' copies of mail after 30 days too", async () => {
+  const env = makeEnv(), device = "00000000-0000-4000-8000-000000000001", old = `mail-${hexId(16)}-${device}.bin`, fresh = `mail-${hexId(16)}-${device}.bin`;
+  await put(env, old, "sealed"); await ago(env, old, 31 * DAY);
+  await put(env, fresh, "sealed"); await ago(env, fresh, 29 * DAY);
+  await night(env);
+  assert.ok(!(await has(env, old)), "older than 30 days");
+  assert.ok(await has(env, fresh), "newer stays");
+});
