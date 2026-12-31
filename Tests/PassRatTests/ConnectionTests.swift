@@ -100,13 +100,14 @@ final class ConnectionTests: AppCase {
         var asked: [Request] = []; let lock = NSLock()
         XCTAssertTrue(Socket.serve { request, _ in lock.withLock { asked.append(request) }; return Reply(ok: true, message: "ok") })
         let all: [String: Any] = ["claude_project_id": "chan_1", "claude_project_name": "Site", "project": "Shop", "environment": "dev", "secrets": ["A"], "command": ["ls"], "seconds": 5, "name": "N", "reason": "why", "link": "l", "question": "q", "options": ["a", "b"], "thread": "t",
-                                  "message": "m", "question_id": "id", "site": "s", "username": "u", "login_id": "i", "browser": "chrome"]
+                                  "message": "m", "question_id": "id", "site": "s", "username": "u", "login_id": "i", "browser": "chrome", "recipient": "registers+a@hackxpert.com", "mail_id": "mm"]
         let names = try XCTUnwrap((try talk([["id": 1, "method": "tools/list"]])[0]["result"] as? [String: Any])?["tools"] as? [[String: Any]]).map { $0["name"] as! String }
         for name in names { _ = try talk([["id": name, "method": "tools/call", "params": ["name": name, "arguments": name == "import_secrets" ? ["project": "Shop", "environment": "dev", "secrets": [["name": "A", "file": "~/x", "key": "K", "after": "Bearer"], [:]]] : all]]]) }
-        XCTAssertEqual(asked.map(\.action), ["list", "add", "fill", "projects", "link", "secrets", "run", "secret", "import", "access", "ask", "notify", "answer", "withdraw"]); XCTAssertEqual(names.count, 14)
+        XCTAssertEqual(asked.map(\.action), ["list", "add", "fill", "projects", "link", "secrets", "run", "secret", "import", "access", "ask", "notify", "answer", "withdraw", "mails", "mail"]); XCTAssertEqual(names.count, 16)
         let run = try XCTUnwrap(asked.first { $0.action == "run" }); XCTAssertEqual(run.command, ["ls"]); XCTAssertEqual(run.names, ["A"]); XCTAssertEqual(run.seconds, 5); XCTAssertEqual(run.folder, FileManager.default.currentDirectoryPath)
         XCTAssertEqual(asked.first { $0.action == "import" }?.pointers, [Pointer(name: "A", file: "~/x", key: "K", after: "Bearer"), Pointer(name: "", file: "", key: nil, after: nil)])
         XCTAssertEqual(asked.first { $0.action == "fill" }?.id, "i"); XCTAssertEqual(asked.first { $0.action == "ask" }?.names, ["a", "b"])
+        XCTAssertEqual(asked.first { $0.action == "mails" }?.name, "registers+a@hackxpert.com"); XCTAssertEqual(asked.first { $0.action == "mail" }?.id, "mm")
     }
 
     // MARK: Chrome

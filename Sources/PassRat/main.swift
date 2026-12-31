@@ -96,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         service = Service(vault: try parts.vault(folder), book: AgentBook(directory: folder), log: ActivityLog(directory: folder), questions: QuestionBook(directory: folder))
         sharing = ShareModel(try parts.sharing(service.vault, folder))
         join = JoinModel(try parts.member(service.vault, folder))
+        service.openMailbox(in: folder, sharing)
         // Without its file PassRat works as before, only without alerts.
         if let phones = try? parts.phones(folder) {
             sharing.phones = PhoneModel(phones) { [sharing] in try sharing!.placeForPhones() }

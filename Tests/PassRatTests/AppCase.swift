@@ -150,6 +150,8 @@ class AppCase: XCTestCase {
         bucket = MemoryBucket()
         sharing = Sharing(vault: vault, directory: dir, syncKey: P256.KeyAgreement.PrivateKey()) { [bucket] _ in bucket! }
         share = ShareModel(sharing)
+        // Its key goes in the Keychain in memory.
+        service.openMailbox(in: dir, share)
     }
     /// Everything in the vault, as if another device shared it with this one.
     func fromElsewhere() throws {

@@ -3,12 +3,13 @@ import PassRatCore
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case logins = "Logins", codes = "Sign-in codes", registration = "Registration information", projects = "Projects", github = "GitHub", agents = "Agents", links = "Links", people = "Devices", importing = "Import", activity = "Activity", storage = "Storage", setup = "Setup"
+    case logins = "Logins", codes = "Sign-in codes", mailbox = "Mailbox", registration = "Registration information", projects = "Projects", github = "GitHub", agents = "Agents", links = "Links", people = "Devices", importing = "Import", activity = "Activity", storage = "Storage", setup = "Setup"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .logins: return "person.badge.key"
         case .codes: return "lock.badge.clock"
+        case .mailbox: return "envelope"
         case .registration: return "person.text.rectangle"
         case .projects: return "folder"
         case .github: return "arrow.triangle.2.circlepath"
@@ -132,6 +133,7 @@ struct MainView: View {
                     switch model.section ?? .logins {
                     case .logins: LoginsView(model: model)
                     case .codes: CodesView(model: model)
+                    case .mailbox: MailboxView(model: model)
                     case .registration: RegistrationView(service: model.service)
                     case .projects: ProjectsView(model: model)
                     case .github: GitHubView(model: model.github, app: model)
