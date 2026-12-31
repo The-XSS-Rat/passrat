@@ -2,7 +2,7 @@
 // Nothing readable goes to the bucket and nothing goes to a log. The Mac alone has the key that opens mail-<id>.bin.
 import PostalMime from "postal-mime";
 
-const FOLDER = "passrat/", LARGEST = 5 * 1024 * 1024, WAITING = 500, CURVE = { name: "ECDH", namedCurve: "P-256" };
+const FOLDER = "passrat/", LARGEST = 5 * 1024 * 1024, WAITING = 500, PAGE = 1024 * 1024, CURVE = { name: "ECDH", namedCurve: "P-256" };
 const LOCAL = /^registers(\+[a-z0-9._-]{1,40})?$/;
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', nbsp: " " };
 
@@ -46,7 +46,7 @@ async function full(env) {
 /** registers@ or registers+anything@, at one of our domains. */
 function ours(address, env) {
   const [local, domain, more] = String(address ?? "").toLowerCase().split("@");
-  return more === undefined && LOCAL.test(local) && (env.MAIL_DOMAINS ?? "").toLowerCase().split(",").includes(domain);
+  return more === undefined && LOCAL.test(local) && !!domain && (env.MAIL_DOMAINS ?? "").toLowerCase().split(",").map((name) => name.trim()).includes(domain);
 }
 
 const decode = (text) => text.replace(/&(?:#x([0-9a-f]+)|#([0-9]+)|(amp|lt|gt|quot|nbsp));/gi, (_, hex, decimal, name) => {
@@ -68,12 +68,12 @@ function tagEnd(html, from) {
   return -1;
 }
 
-/** The address of a link, when it is a web address. */
+/** The address of a link, when it is a web address. As a browser reads it, so what is kept can't be read another way elsewhere. */
 function webAddress(tag) {
   for (const [, name, double, single, bare] of tag.matchAll(/([^\s"'=<>\/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
     if (name.toLowerCase() !== "href") continue;
     const address = decode(double ?? single ?? bare ?? "").trim();
-    try { return ["http:", "https:"].includes(new URL(address).protocol) ? cut(address, 2000) : null; } catch { return null; }
+    try { const url = new URL(address); return ["http:", "https:"].includes(url.protocol) ? cut(url.href, 2000) : null; } catch { return null; }
   }
   return null;
 }
@@ -117,13 +117,15 @@ function fromHTML(html) {
   return { text, links };
 }
 
-/** What the Mac gets to see of a mail. Attachments are dropped, only their names stay. */
+/** What the Mac gets to see of a mail. Attachments are dropped, only their names stay.
+ * The text of an HTML mail is always made here, because the parser's own text of it shows links of every kind.
+ * Only the first megabyte of HTML is read, so no mail can use up the Worker's memory. */
 async function contents(message, env) {
-  const mail = await PostalMime.parse(message.raw), page = fromHTML(mail.html ?? "");
+  const mail = await PostalMime.parse(message.raw), page = fromHTML((mail.html ?? "").slice(0, PAGE));
   const to = (mail.to ?? []).flatMap((entry) => entry.group ?? [entry]).find((entry) => ours(entry.address, env))?.address ?? message.to;
   return {
     at: Math.floor(Date.now() / 1000), from: cut(mail.from?.address || message.from, 320), to: cut(to, 320), subject: cut(mail.subject, 500),
-    text: cut(mail.text?.trim() ? mail.text.trim() : page.text, 100000), links: page.links.slice(0, 50),
+    text: cut(page.text || (mail.html ? "" : (mail.text ?? "").trim()), 100000), links: page.links.slice(0, 50),
     attachments: mail.attachments.filter((file) => file.filename).slice(0, 20).map((file) => cut(file.filename, 200)),
   };
 }

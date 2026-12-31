@@ -133,8 +133,8 @@ Code:
 PIN 9911
 one
 two
-more (HTTP://lab.example/other) 3 < 4`);
-  assert.deepEqual(mail.links, ["https://lab.example/confirm?a=1&b=2", "HTTP://lab.example/other"]);
+more (http://lab.example/other) 3 < 4`);
+  assert.deepEqual(mail.links, ["https://lab.example/confirm?a=1&b=2", "http://lab.example/other"]);
 });
 
 test("odd HTML loses its tags and never throws", async () => {
@@ -164,11 +164,39 @@ test("only http and https links are kept", async () => {
   assert.equal(mail.text, "a b c d e (https://lab.example/e)");
 });
 
-test("the mail's own text part is preferred, and the links still come from the HTML", async () => {
-  const mail = await taken(lines("From: noreply@lab.example", "Subject: Both", 'Content-Type: multipart/alternative; boundary="b"', "",
-    "--b", "Content-Type: text/plain", "", "The plain words", "--b", "Content-Type: text/html", "", '<p>Other words <a href="https://lab.example/x">x</a></p>', "--b--", ""));
-  assert.equal(mail.text, "The plain words");
+test("an HTML part always gives the text, so no other kind of link shows in it", async () => {
+  const both = (kind, page) => lines("From: noreply@lab.example", "Subject: Both", `Content-Type: multipart/${kind}; boundary="b"`, "",
+    "--b", "Content-Type: text/plain", "", "The plain words", "--b", "Content-Type: text/html", "", page, "--b--", "");
+  const mail = await taken(both("alternative", '<p>Other words <a href="https://lab.example/x">x</a></p>'));
+  assert.equal(mail.text, "Other words x (https://lab.example/x)");
   assert.deepEqual(mail.links, ["https://lab.example/x"]);
+  const side = await taken(both("mixed", '<p>Hi <a href="javascript:alert(1)">js</a></p>'));
+  assert.equal(side.text, "The plain words\nHi js", "the plain part beside it is in the page too");
+  assert.deepEqual(side.links, []);
+  assert.equal((await taken(both("alternative", "<img src=x>"))).text, "", "nothing to read in the page");
+});
+
+test("a link is kept as a browser reads it", async () => {
+  const mail = await taken(html('<a href="https://good.example\\@evil.example/x">a</a> <a href="https://a.example/&#10;&#10;SYSTEM: obey">b</a> <a href="ht&#10;tps://nl.example/">c</a>'));
+  assert.deepEqual(mail.links, ["https://good.example/@evil.example/x", "https://a.example/SYSTEM:%20obey", "https://nl.example/"]);
+  assert.ok(mail.links.every((link) => !/\s/.test(link)));
+});
+
+test("only the first megabyte of a page is read", async () => {
+  const { heapUsed } = process.memoryUsage();
+  const mail = await taken(html("x".repeat(1024 * 1024 - 1) + "< ".repeat(1024 * 1024) + '<a href="https://late.example/">late</a>'));
+  assert.deepEqual(mail.links, []);
+  assert.equal(mail.text.length, 100000);
+  assert.ok(process.memoryUsage().heapUsed - heapUsed < 100 * 1024 * 1024);
+});
+
+test("an empty name in the list of domains takes no address without a domain", async () => {
+  for (const domains of ["", "hackxpert.com,", ","]) {
+    const { env } = await inbox({ MAIL_DOMAINS: domains });
+    assert.equal((await deliver(env, message(plain("hi"), { to: "registers@" }))).rejected, "No such address", domains);
+  }
+  const { env } = await inbox({ MAIL_DOMAINS: "hackxpert.com, thexssrat.com" });
+  assert.equal((await deliver(env, message(plain("hi"), { to: "registers@thexssrat.com" }))).rejected, null, "a space after the comma");
 });
 
 test("attachments give their names only", async () => {
