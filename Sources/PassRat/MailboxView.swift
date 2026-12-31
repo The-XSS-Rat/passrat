@@ -60,15 +60,17 @@ final class MailboxModel: ObservableObject {
     }
 }
 
-/// The inbox for accounts that agents make. The mails are plain text: nothing in them loads or opens.
+/// The inbox for accounts that agents make. The mails are plain text: nothing in them loads or opens. A Mac that has no inbox
+/// of its own and joined another one with a serial key shows the mails of that one, and can't change anything there.
 struct MailboxView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var join: JoinModel
     @StateObject private var inbox: MailboxModel
     @State private var leaving = false
 
     static let warning = "Use this only for lab and test accounts. Whoever can read this inbox can reset the password of every account registered with it."
 
-    init(model: AppModel) { self.model = model; _inbox = StateObject(wrappedValue: MailboxModel(model)) }
+    init(model: AppModel, join: JoinModel) { self.model = model; self.join = join; _inbox = StateObject(wrappedValue: MailboxModel(model)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -80,6 +82,7 @@ struct MailboxView: View {
                     if model.projects.isEmpty { words("Make a project under Projects first.").foregroundStyle(.secondary) } else {
                         ScrollView { VStack(alignment: .leading, spacing: 6) { ForEach(model.projects) { box($0, mailbox) } }.frame(maxWidth: .infinity, alignment: .leading) }.frame(height: min(CGFloat(model.projects.count) * 26 + 8, 140))
                     }
+                    words(readers(mailbox.readers.count)).foregroundStyle(.secondary)
                     HStack {
                         Button("Refresh") { inbox.refresh() }
                         if inbox.busy { ProgressView().controlSize(.small) }
@@ -88,13 +91,25 @@ struct MailboxView: View {
                     }.disabled(inbox.busy)
                 }.padding(12)
                 Divider()
-                if inbox.mails.isEmpty { Empty(title: "No mails", text: "New mails show up here after Refresh. They go after 30 days.", icon: Section.mailbox.icon) } else { List(inbox.mails) { row($0) } }
+                if inbox.mails.isEmpty { Empty(title: "No mails", text: "New mails show up here after Refresh. They go after 30 days.", icon: Section.mailbox.icon) } else {
+                    List(inbox.mails) { mail in
+                        HStack(alignment: .top) { row(mail); Button("Delete") { inbox.delete(mail) }.disabled(inbox.busy) }
+                    }
+                }
+            } else if join.state == .joined {
+                VStack(alignment: .leading, spacing: 10) {
+                    words("These mails come from the sign-up inbox of the Mac that shares with this one. You can only read them here.")
+                    words(Self.warning).foregroundStyle(.orange)
+                }.padding(12)
+                Divider()
+                if join.mails.isEmpty { Empty(title: "No mails yet", text: "New ones appear while PassRat is open, if that Mac has the inbox on and lets this Mac read it.", icon: Section.mailbox.icon) } else { List(join.mails) { row($0) } }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     words("Agents can make accounts for you in your labs, and read the code or link a site mails to them. Those mails come in here, encrypted for this Mac.")
                     words(Self.warning).foregroundStyle(.orange)
                     words("It needs the vault in R2 and the PassRat Worker, with Email Routing set up for it. The README has the steps.").foregroundStyle(.secondary)
-                    Button("Turn On…") { model.approve("turn on the sign-up inbox") { [service = model.service] _ in try service.mailbox?.turnOn(store: service.mailPlace()) } }
+                    if !model.people.isEmpty { words("Every device with a serial key can read it too. You can turn that off for each one under Devices, with Edit, once the inbox is on.").foregroundStyle(.orange) }
+                    Button("Turn On…") { model.approve("turn on the sign-up inbox") { [service = model.service] _ in try service.mailbox?.turnOn(store: service.mailPlace(), readers: service.vault.mailReaders) } }
                 }.padding(16)
             }
         }
@@ -102,12 +117,16 @@ struct MailboxView: View {
         .alert("Turn off the sign-up inbox?", isPresented: $leaving) {
             Button("Turn Off", role: .destructive) { inbox.turnOff() }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("All mails in it are deleted, no new ones come in, and no agent can read it any more. This also turns it off for another Mac that uses it. This can't be undone.") }
+        } message: { Text("All mails in it are deleted, no new ones come in, and no agent can read it any more. On devices they disappear the next time each one syncs. This also turns it off for another Mac that uses it. This can't be undone.") }
     }
 
     /// A press ticks the box before the person approved. It is made anew after each answer, so it never stays ticked after a no.
     private func box(_ project: Project, _ mailbox: Mailbox) -> some View {
         Toggle(project.name, isOn: Binding(get: { mailbox.projects.contains(project.id) }, set: { inbox.set(project, $0, mailbox) })).id("\(project.id) \(inbox.asked)")
+    }
+
+    private func readers(_ count: Int) -> String {
+        count == 0 ? "No device with a serial key reads along." : "\(count) \(count == 1 ? "device with a serial key reads" : "devices with a serial key read") along. Choose which under Devices, with Edit."
     }
 
     /// `verbatim`, so nothing in a mail turns into a link or other markup.
@@ -121,7 +140,6 @@ struct MailboxView: View {
                 if !mail.attachments.isEmpty { Text(verbatim: "Attachments, not kept: " + mail.attachments.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
             }.textSelection(.enabled)
             Spacer()
-            Button("Delete") { inbox.delete(mail) }.disabled(inbox.busy)
         }.padding(.vertical, 4)
     }
 }

@@ -117,7 +117,7 @@ final class DeviceLine: MemberLine {
     }
     func files(token: String) throws -> [(name: String, tag: String)] {
         let device = try check(token)
-        return bucket.files.filter { $0.key.hasSuffix("_\(device).passrat-sync") }.map { ($0.key, SHA256.hash(data: $0.value).description) }
+        return bucket.files.filter { $0.key.hasSuffix("_\(device).passrat-sync") || ($0.key.hasPrefix("mail-") && $0.key.hasSuffix("-\(device).bin")) }.map { ($0.key, SHA256.hash(data: $0.value).description) }
     }
     func file(_ name: String, token: String) throws -> Data? { _ = try check(token); reads += 1; return bucket.files[name] }
     func put(card: Data, token: String) throws { bucket.files["\(try check(token)).passrat-pc"] = card }

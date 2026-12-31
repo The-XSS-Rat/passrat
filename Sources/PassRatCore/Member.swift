@@ -83,17 +83,22 @@ public final class Member {
     /// Held for a whole operation, which can wait for the network.
     private let lock = NSLock()
     private let shownLock = NSLock()
-    private var shown = State.none, wasCutOff = false
+    private var shown = State.none, shownMails: [Mail] = [], wasCutOff = false
+    /// This device's copies of the mails in the owner's sign-up inbox.
+    private let copies: MailCopies
 
     /// `line` gets the host of the Worker. With `files`, the content of shared files is fetched too.
     public init(directory: URL, vault: Vault, syncKey: SyncKey, tokens: TokenPlace, files: Bool, line: @escaping (String) -> MemberLine) {
         url = directory.appendingPathComponent("member.json"); self.vault = vault; self.syncKey = syncKey; self.tokens = tokens; self.files = files; self.line = line
+        copies = MailCopies(directory: directory, key: syncKey)
         file = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(File.self, from: $0) }
         show()
     }
 
     /// Never waits for the network.
     public var state: State { shownLock.withLock { shown } }
+    /// The newest mails in the owner's sign-up inbox, newest first. The ones that were kept show up with the first sync, also without internet.
+    public var mails: [Mail] { shownLock.withLock { shownMails } }
 
     // MARK: Joining
 
@@ -127,8 +132,11 @@ public final class Member {
     public func sync() throws {
         try lock.withLock {
             guard let now = file, let ownerId = now.ownerId else { return }
+            copies.load(); show()
             guard let token = try tokens.load() else { throw MemberProblem.keychain }
             let line = line(now.host)
+            // Nil until the Worker gave its list, so a problem never looks like an empty one.
+            var names: [String]?
             do {
                 if now.first == nil {
                     let approved = try line.files(token: token).contains { $0.name.hasSuffix("_\(now.device).passrat-sync") }
@@ -136,10 +144,13 @@ public final class Member {
                     // The Mac took its card away after approving, so its keys can't be checked any more.
                     if approved, file?.first == nil { try forget(); throw MemberProblem.tooEarly }
                 }
-                if let now = file, let first = now.first { try fetch(now, first, line, token) }
+                if let now = file, let first = now.first { names = try fetch(now, first, line, token) }
                 // The Mac may be waiting for this device's next card, also after its own keys were checked.
                 if file?.owners == nil, now.first != nil { try pair(ownerId, line, token) }
                 try sendChanges(line, token)
+                // Last, because the rest matters more.
+                defer { show() }
+                if let names { try copies.fetch(names, for: now.device) { try line.file($0, token: token) } }
             } catch MemberProblem.cutOff {
                 wasCutOff = true
                 try forget()
@@ -193,7 +204,8 @@ public final class Member {
         sentCard = data
     }
 
-    private func fetch(_ now: File, _ first: Owner, _ line: MemberLine, _ token: String) throws {
+    /// Gives the names of all files that the Worker has for this device.
+    private func fetch(_ now: File, _ first: Owner, _ line: MemberLine, _ token: String) throws -> [String] {
         var next = now
         let ending = "_\(next.device).passrat-sync"
         var newest: Vault.Shared?, tooNew = false, seen = tags
@@ -223,6 +235,7 @@ public final class Member {
             }
         }
         if tooNew { throw MemberProblem.tooNew }
+        return list.map(\.name)
     }
 
     /// Leaves the changes for the owner's Macs. Once they were all answered, it leaves an empty list.
@@ -266,6 +279,8 @@ public final class Member {
 
     private func forget() throws {
         try vault.forgetReceived()
+        // Before the token goes, so it is tried again when it fails.
+        try copies.forget()
         tokens.delete()
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
         file = nil; pairing = nil; sentCard = nil; sentChanges = nil; answered = false; number = nil; tags = [:]
@@ -274,7 +289,8 @@ public final class Member {
 
     private func show() {
         let state: State = file?.owners != nil ? .joined : file?.ownerId != nil ? .joining(number: number) : wasCutOff ? .cutOff : .none
-        shownLock.withLock { shown = state }
+        let mails = copies.mails
+        shownLock.withLock { shown = state; shownMails = mails }
     }
 }
 

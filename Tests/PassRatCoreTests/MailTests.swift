@@ -11,10 +11,12 @@ final class MailTests: XCTestCase {
         /// A write that fails, though the file arrived.
         var lost: Error?
         var stuck = false
-        func names() throws -> [String] { if let problem { throw problem }; return Array(files.keys) }
-        func read(_ name: String) throws -> Data? { reads.append(name); return gone.contains(name) ? nil : files[name] }
+        /// How often anything was asked, and what was deleted.
+        var asked = 0, deleted: [String] = []
+        func names() throws -> [String] { asked += 1; if let problem { throw problem }; return Array(files.keys) }
+        func read(_ name: String) throws -> Data? { asked += 1; reads.append(name); return gone.contains(name) ? nil : files[name] }
         func write(_ name: String, _ data: Data) throws { if let problem { throw problem }; files[name] = data; if let lost { throw lost } }
-        func delete(_ name: String) throws { if let problem { throw problem }; if stuck { throw StoreProblem.unreachable }; files[name] = nil }
+        func delete(_ name: String) throws { if let problem { throw problem }; if stuck { throw StoreProblem.unreachable }; files[name] = nil; deleted.append(name) }
         func has(_ name: String) throws -> Bool { files[name] != nil }
     }
     /// Where the private key is, in place of the Keychain.
@@ -23,6 +25,10 @@ final class MailTests: XCTestCase {
         struct Content: Decodable { let at: Double; let from, to, subject, text: String; let links, attachments: [String] }
         let privateKey, box: Data; let id: String; let mail: Content
     }
+    /// What the Worker reads.
+    private struct Keys: Codable { struct Device: Codable, Equatable { let id: String; let key: Data }; let key: Data; let devices: [Device] }
+    private func keys() throws -> Keys { try JSONDecoder().decode(Keys.self, from: XCTUnwrap(bucket.files["mail-key.json"])) }
+    private func reader(_ id: String) -> Mailbox.Reader { Mailbox.Reader(id: id, key: P256.KeyAgreement.PrivateKey().publicKey.x963Representation) }
 
     private var root: URL!, place: Place!, bucket: Bucket!
     override func setUpWithError() throws {
@@ -63,8 +69,8 @@ final class MailTests: XCTestCase {
     func testTurningOnGivesTheWorkerTheKey() throws {
         let mailbox = mailbox(); XCTAssertFalse(mailbox.isOn); XCTAssertTrue(try mailbox.mails(store: bucket).isEmpty)
         try mailbox.turnOn(store: bucket); XCTAssertTrue(mailbox.isOn)
-        let saved = try P256.KeyAgreement.PrivateKey(rawRepresentation: XCTUnwrap(place.key)), left = try JSONDecoder().decode([String: Data].self, from: XCTUnwrap(bucket.files["mail-key.json"]))
-        XCTAssertEqual(left, ["key": saved.publicKey.x963Representation]); XCTAssertEqual(left["key"]?.count, 65)
+        let saved = try P256.KeyAgreement.PrivateKey(rawRepresentation: XCTUnwrap(place.key)), left = try keys()
+        XCTAssertEqual(left.key, saved.publicKey.x963Representation); XCTAssertEqual(left.key.count, 65); XCTAssertEqual(left.devices, [])
         // Once more keeps the key, or the mails that wait could never be opened.
         try mailbox.turnOn(store: bucket); XCTAssertEqual(place.key, saved.rawRepresentation)
         XCTAssertTrue(self.mailbox().isOn, "also after a restart")
@@ -108,7 +114,7 @@ final class MailTests: XCTestCase {
     }
 
     func testTurningOffLeavesNothing() throws {
-        let mailbox = mailbox(); try mailbox.turnOn(store: bucket); try mailbox.setProjects(["shop"]); try put(1, "First", at: 100); bucket.files["mail-damaged.bin"] = Data([1]); bucket.files["other.json"] = Data([1])
+        let mailbox = mailbox(); try mailbox.turnOn(store: bucket); try mailbox.setProjects(["shop"]); try put(1, "First", at: 100); bucket.files["mail-damaged.bin"] = Data([1]); bucket.files["mail-\(id(1))-phone.bin"] = Data([1]); bucket.files["other.json"] = Data([1])
         try mailbox.turnOff { bucket }
         XCTAssertEqual(Array(bucket.files.keys), ["other.json"]); XCTAssertNil(place.key); XCTAssertFalse(mailbox.isOn); XCTAssertTrue(mailbox.projects.isEmpty); XCTAssertTrue(try mailbox.mails(store: bucket).isEmpty)
         XCTAssertFalse(self.mailbox().isOn); XCTAssertTrue(self.mailbox().projects.isEmpty, "also after a restart")
@@ -141,5 +147,85 @@ final class MailTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent("mailbox.json").path)[.posixPermissions] as? Int, 0o600)
         // A list that can't be saved doesn't count.
         try FileManager.default.removeItem(at: root); XCTAssertThrowsError(try mailbox.setProjects(["shop"])); XCTAssertEqual(mailbox.projects, ["site"])
+    }
+
+    // MARK: Devices that read along
+
+    func testTheWorkerGetsTheListOfDevices() throws {
+        let first = mailbox(), phone = reader("phone"), other = reader("other"); XCTAssertFalse(try first.share(with: [phone]) { bucket }, "it is off"); XCTAssertEqual(bucket.asked, 0)
+        try first.turnOn(store: bucket, readers: [phone]); XCTAssertEqual(try keys().devices, [.init(id: "phone", key: phone.key)]); XCTAssertEqual(first.readers, [phone])
+        // Nothing changed, also after a restart: no network.
+        for mailbox in [first, self.mailbox()] { XCTAssertFalse(try mailbox.share(with: [phone]) { XCTFail("asked for the bucket"); return bucket }) }
+        let mine = try keys().key; XCTAssertTrue(try first.share(with: [other, phone]) { bucket }); XCTAssertEqual(try keys().devices.map(\.id), ["other", "phone"]); XCTAssertEqual(try keys().key, mine)
+        // Ticking a project keeps the list, and turning it off drops it.
+        try first.setProjects(["shop"]); XCTAssertEqual(self.mailbox().readers, [other, phone]); try first.turnOff { bucket }; XCTAssertEqual(first.readers, [])
+    }
+
+    func testADeviceOffTheListLosesItsCopies() throws {
+        let mailbox = mailbox(), phone = reader("phone"), other = reader("other"); try mailbox.turnOn(store: bucket, readers: [other, phone]); try put(1, "First", at: 100)
+        let copies = ["other", "phone"].map { "mail-\(id(1))-\($0).bin" }; for name in copies { bucket.files[name] = Data([1]) }
+        // The list arrives, but the copy stays, so all of it is done again later.
+        bucket.stuck = true; XCTAssertThrowsError(try mailbox.share(with: [other]) { bucket }); XCTAssertEqual(mailbox.readers, [other, phone]); XCTAssertNotNil(bucket.files[copies[1]])
+        bucket.stuck = false; bucket.problem = StoreProblem.unreachable; XCTAssertThrowsError(try mailbox.share(with: [other]) { throw StoreProblem.needsCloud })
+        bucket.problem = nil; XCTAssertTrue(try mailbox.share(with: [other]) { bucket }); XCTAssertEqual(bucket.deleted, [copies[1]]); XCTAssertEqual(try keys().devices.map(\.id), ["other"]); XCTAssertNotNil(bucket.files[file(1)])
+    }
+
+    /// Before there was a list, `mailbox.json` had none, and the Worker's file neither.
+    func testAnInboxFromBeforeGetsAList() throws {
+        try mailbox().turnOn(store: bucket); let key = try keys().key
+        try Data(#"{"on":true,"projects":["shop"]}"#.utf8).write(to: root.appendingPathComponent("mailbox.json")); bucket.files["mail-key.json"] = try JSONEncoder().encode(["key": key])
+        let mailbox = mailbox(); XCTAssertTrue(mailbox.isOn); XCTAssertEqual(mailbox.readers, []); XCTAssertTrue(try mailbox.share(with: []) { bucket }); XCTAssertEqual(try keys().devices, []); XCTAssertEqual(mailbox.projects, ["shop"])
+        XCTAssertFalse(try mailbox.share(with: []) { bucket })
+    }
+
+    func testTheListOfAnotherMacIsLeftAlone() throws {
+        let mailbox = mailbox(), phone = reader("phone"); try mailbox.turnOn(store: bucket); let copy = "mail-\(id(1))-tablet.bin"; bucket.files[copy] = Data([1])
+        // Turned on there later, and then off there.
+        let theirs = try JSONEncoder().encode(Keys(key: P256.KeyAgreement.PrivateKey().publicKey.x963Representation, devices: []))
+        bucket.files["mail-key.json"] = theirs; XCTAssertTrue(try mailbox.share(with: [phone]) { bucket }); XCTAssertEqual(bucket.files["mail-key.json"], theirs); XCTAssertNotNil(bucket.files[copy])
+        bucket.files["mail-key.json"] = nil; XCTAssertTrue(try mailbox.share(with: []) { bucket }); XCTAssertNil(bucket.files["mail-key.json"], "it stays off")
+    }
+
+    func testDeletingAMailDeletesTheCopies() throws {
+        let mailbox = mailbox(); try mailbox.turnOn(store: bucket); try put(1, "First", at: 100); try put(2, "Second", at: 200)
+        for number in 1...2 { bucket.files["mail-\(id(number))-phone.bin"] = bucket.files[file(number)] }
+        XCTAssertEqual(try mailbox.mails(store: bucket).map(\.subject), ["Second", "First"], "copies aren't mails here"); XCTAssertEqual(bucket.reads.sorted(), [file(1), file(2)])
+        // Copies first, so nothing is left behind when it stops halfway.
+        try mailbox.delete(id: id(1), store: bucket); XCTAssertEqual(bucket.deleted, ["mail-\(id(1))-phone.bin", file(1)]); XCTAssertNotNil(bucket.files["mail-\(id(2))-phone.bin"])
+    }
+
+    // MARK: On a device
+
+    private let device = "0a1b2c3d-0000-4000-8000-000000000001", chip = P256.KeyAgreement.PrivateKey()
+    private func copies() -> MailCopies { let copies = MailCopies(directory: root, key: chip); copies.load(); return copies }
+    private func copy(_ number: Int) -> String { "mail-\(id(number))-\(device).bin" }
+    private func leave(_ number: Int, _ subject: String) throws { bucket.files[copy(number)] = try seal(subject, at: number, id: id(number), for: chip.publicKey) }
+    private func fetch(_ copies: MailCopies) throws { bucket.reads = []; try copies.fetch(Array(bucket.files.keys), for: device) { try bucket.read($0) } }
+
+    func testADeviceKeepsItsCopiesAsTheyWere() throws {
+        let copies = copies(); try leave(1, "First"); try leave(2, "Second"); bucket.files[copy(3)] = Data(repeating: 7, count: 300) // damaged
+        // The Worker lists none of these, but nothing else may be fetched or used in a path.
+        for name in ["mail-key.json", file(4), "mail-\(id(5))-other.bin", "mail-../../x-\(device).bin"] { bucket.files[name] = Data([1]) }
+        try fetch(copies); XCTAssertEqual(copies.mails.map(\.subject), ["Second", "First"]); XCTAssertEqual(bucket.reads, (1...3).map(copy), "by name")
+        let folder = root.appendingPathComponent("mails"), kept = folder.appendingPathComponent("\(id(1)).bin"); XCTAssertEqual(try Data(contentsOf: kept), bucket.files[copy(1)], "still encrypted")
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: kept.path)[.posixPermissions] as? Int, 0o600); XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int, 0o700)
+        // Also after a restart nothing is fetched twice, the damaged one included.
+        for copies in [copies, self.copies()] { try fetch(copies); XCTAssertEqual(bucket.reads, []); XCTAssertEqual(copies.mails.map(\.subject), ["Second", "First"]) }
+        // Gone at the Worker, so gone here, also from the disk.
+        bucket.files[copy(1)] = nil; bucket.files[copy(3)] = nil; try fetch(copies); XCTAssertEqual(copies.mails.map(\.subject), ["Second"]); XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["\(id(2)).bin"])
+        // Gone between the list and the fetch.
+        try leave(6, "Late"); bucket.gone = [copy(6)]; try fetch(copies); XCTAssertEqual(copies.mails.count, 1); bucket.gone = []; try fetch(copies); XCTAssertEqual(copies.mails.first?.subject, "Late")
+        try copies.forget(); XCTAssertEqual(copies.mails, []); XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path)); XCTAssertNoThrow(try copies.forget())
+    }
+
+    func testADeviceFetchesTwentyAtOnceAndKeepsTheNewestHundred() throws {
+        let copies = copies(); for number in 1...130 { try leave(number, "\(number)") }
+        for round in 1...7 { try fetch(copies); XCTAssertEqual(bucket.reads.count, round < 7 ? 20 : 10) }
+        XCTAssertEqual(copies.mails.map(\.subject), (31...130).reversed().map(String.init))
+        // The old ones are remembered without their content, and not fetched again.
+        for copies in [copies, self.copies()] { try fetch(copies); XCTAssertEqual(bucket.reads, []); XCTAssertEqual(copies.mails.count, 100) }
+        let folder = root.appendingPathComponent("mails"); XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { try Data(contentsOf: folder.appendingPathComponent($0)).isEmpty }.count, 30)
+        // What came before a problem is kept.
+        try leave(131, "New"); XCTAssertThrowsError(try copies.fetch((1...132).map(copy), for: device) { if $0 == copy(132) { throw MemberProblem.slowDown }; return try bucket.read($0) }); XCTAssertEqual(copies.mails.first?.subject, "New"); XCTAssertEqual(copies.mails.count, 100)
     }
 }

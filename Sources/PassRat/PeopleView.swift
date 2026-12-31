@@ -128,6 +128,21 @@ struct EditsChoice: View {
     }
 }
 
+/// On for every device until the owner turns it off. Only there while this Mac has the inbox.
+struct MailboxChoice: View {
+    @ObservedObject var app: AppModel
+    @Binding var shared: Set<String>
+
+    var body: some View {
+        if app.service.mailbox?.isOn == true {
+            Toggle("Sign-up inbox", isOn: Binding(get: { !shared.contains(Sharing.noMailbox) }, set: { if $0 { shared.remove(Sharing.noMailbox) } else { shared.insert(Sharing.noMailbox) } }))
+            if shared.contains(Sharing.noMailbox) { words("This device can't read the sign-up inbox. Mails it already fetched disappear there the next time it syncs.").font(.callout).foregroundStyle(.secondary) } else {
+                words("This device can read every mail in the sign-up inbox, and so reset the accounts registered with it.").font(.callout).foregroundStyle(.orange)
+            }
+        }
+    }
+}
+
 struct EditPersonView: View {
     @ObservedObject var model: ShareModel
     @ObservedObject var app: AppModel
@@ -142,6 +157,7 @@ struct EditPersonView: View {
             Text("What \(person.name) may open").font(.headline)
             TextField("Name", text: $name)
             ShareChoice(app: app, shared: $shared)
+            MailboxChoice(app: app, shared: $shared)
             EditsChoice(edits: $edits, shared: shared)
             words("Something you turn off may have been opened already. PassRat marks secrets and files, so you know what to replace.").foregroundStyle(.secondary)
             if !model.note.isEmpty { words(model.note).foregroundStyle(.red) }
@@ -180,6 +196,7 @@ struct NewSerialView: View {
                 TextField("Name", text: $name, prompt: Text("MacBook Air, my iPhone, or Sam"))
                 Text("Share these")
                 ShareChoice(app: app, shared: $shared)
+                MailboxChoice(app: app, shared: $shared)
                 EditsChoice(edits: $edits, shared: shared)
                 words("The key works for one device, once, within 7 days. The device gets nothing until you approve it here.").foregroundStyle(.secondary)
             } else {
@@ -196,7 +213,7 @@ struct NewSerialView: View {
                 if model.busy { ProgressView().controlSize(.small) }
                 Spacer()
                 Button(made.isEmpty ? "Cancel" : "Close", action: close).keyboardShortcut(.cancelAction)
-                if made.isEmpty { Button("Make Key") { model.makeSerial(name, shared, edits: edits) { made = $0 } }.keyboardShortcut(.defaultAction).disabled(name.isEmpty || shared.isEmpty) } else {
+                if made.isEmpty { Button("Make Key") { model.makeSerial(name, shared, edits: edits) { made = $0 } }.keyboardShortcut(.defaultAction).disabled(name.isEmpty || shared.subtracting([Sharing.noMailbox]).isEmpty) } else {
                     Button(copied ? "Copied" : "Copy") {
                         Surroundings.prepare(Surroundings.board, .currentHostOnly)
                         Surroundings.board.setString(made, forType: .string)

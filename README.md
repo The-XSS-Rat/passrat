@@ -120,7 +120,10 @@ It needs the vault in [R2](#r2) and the `passrat` Worker, see [The Cloudflare Wo
 - The Worker can read a mail for the moment in which it encrypts it for this Mac. The key that opens it is in this Mac's Keychain, and needs no Touch ID, because agents may always read. Other software running as you could read the inbox too.
 - PassRat shows mails as plain text and loads nothing from them. Attachments aren't kept, only their names.
 - Mails go after 30 days. Mail over 5 MB is refused, and so is all mail while 500 are waiting.
-- It works on one Mac. If you turn it on on a second one, new mails can only be read there.
+- One Mac turns it on. If you turn it on on a second one, new mails can only be read there, and by the devices of that one.
+- Every device with a serial key can read all of it too, under **Mailbox**: your iPhone, another Mac, an Android phone or someone else's. They can't delete anything or let agents in. Each one gets its own encrypted copy that only its own key opens. Under **Devices**, **Edit…**, you can turn off **Sign-up inbox** for each device; it is on until you do. That deletes the copies for the device, and the mails disappear there the next time it syncs.
+- A device gets the mails that come in after you added it or turned this on for it, not older ones. It keeps the newest 100. A mail you delete here disappears there too.
+- At most 50 devices can read along.
 - **Turn Off…** deletes the key and every mail in the bucket, and unticks the projects. So turning it off on one Mac also switches it off for another Mac that turned it on later: that Mac still shows it as on, but gets no mail until you turn it off and on there. If the bucket can't be reached, the inbox is still off on this Mac, and PassRat tells you what is left in the bucket.
 
 ## Two Macs
@@ -152,6 +155,7 @@ Install it from Xcode on the Mac. A paid Apple developer account keeps it workin
 5. In PassRat on the Mac, open **Devices** and click **New Serial Key…**. Choose what the iPhone may use.
 6. In PassRat on the iPhone, tap **Scan QR Code** and point it at the code next to the serial key on the Mac. Or paste the serial key and tap **Join**. Click **Allow…** on the Mac when both show the same number.
 
+- **Mailbox** shows the mails of the [sign-up inbox](#sign-up-inbox) as plain text, when the Mac has it on. New ones appear while PassRat is open; the phone gets no alert for them.
 - The phone can add, edit and delete logins and secrets when you allow that for it on the Mac, under **Devices**, **Edit…**. It's off for every device until you turn it on. The Mac takes the changes while PassRat is open there; until then the phone shows them as waiting. A delete counts everywhere.
 - New logins can be added when you shared all logins with the phone, and new secrets in projects you shared whole. Of a login or secret that you shared by itself, only the password or value can change. Projects, files, passkeys and sign-in codes are changed on the Mac.
 - The Mac takes changes without asking you there; the phone asks for Face ID first. Before one replaces or deletes something, the Mac keeps an encrypted copy of the vault next to it, `vault-before-phone-….json`: the last 20, and all from the last 30 days.
@@ -252,7 +256,7 @@ For a device that should get only some of your vault: your other Mac, your iPhon
 2. A six-digit number appears on both. Choose **Allow…** only when it's the same. Ask by phone or in person if the device isn't with you.
 3. Change or remove access at any time. A removed device deletes what you shared when it next connects. PassRat marks the secrets and files it could open, because what was opened can't be taken back.
 
-The device never gets the R2 key, can change what you share only when you allow it under Devices > Edit, and doesn't learn what else is in the vault. A serial key works once, within 7 days. A removed device can come back with a new one.
+The device never gets the R2 key, can change what you share only when you allow it under Devices > Edit, and doesn't learn what else is in the vault. While the [sign-up inbox](#sign-up-inbox) is on, each device can read the mails in it as well, unless you turn that off for it under Devices > Edit. A serial key works once, within 7 days. A removed device can come back with a new one.
 
 On a Mac, shared items work like its own: filling, Chrome and agents. That Mac's own items stay there and aren't sent back.
 

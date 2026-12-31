@@ -170,4 +170,21 @@ final class PeopleViewTests: AppCase {
         stage.press("All of Backend"); XCTAssertFalse(stage.isEnabled("Make Key"))
         XCTAssertNotNil(qrCode("made up")); XCTAssertNil(qrCode(String(repeating: "a", count: 5000)))
     }
+
+    func testTheSignUpInboxCanBeTurnedOffForADevice() throws {
+        try moveToCloud(); let sentence = "This device can read every mail in the sign-up inbox, and so reset the accounts registered with it."
+        XCTAssertFalse(Stage(NewSerialView(model: share, app: model, close: {}, name: "Sam")).has(sentence), "only while this Mac has the inbox")
+        try service.mailbox!.turnOn(store: bucket)
+        // For a new key: on from the start, and by itself it isn't something to share.
+        let new = Stage(NewSerialView(model: share, app: model, close: {}, name: "Sam")); XCTAssertTrue(new.has(sentence))
+        new.press("Sign-up inbox"); XCTAssertTrue(new.wait { new.has("This device can't read the sign-up inbox.") }); XCTAssertFalse(new.isEnabled("Make Key"))
+        new.press("All of Backend"); XCTAssertTrue(new.isEnabled("Make Key")); new.press("Sign-up inbox"); XCTAssertTrue(new.wait { new.has(sentence) })
+
+        var serial = ""; share.makeSerial("Sam", [Sharing.logins], edits: false) { serial = $0 }; wait { !serial.isEmpty }
+        _ = try joinDevice(serial, on: sharing, line: line, directory: dir.appendingPathComponent("sam")); wait { self.share.sync(); return self.share.state.serials.contains { $0.number != nil } }
+        share.allow(try XCTUnwrap(share.state.serials.first)); wait { !self.vault.people.isEmpty }; model.reload()
+        let stage = Stage(PeopleView(model: share, join: try idleJoin(), app: model)); XCTAssertEqual(vault.mailReaders.count, 1)
+        stage.press("Edit…"); let form = try stage.sheet(); XCTAssertTrue(form.has(sentence)); form.press("Sign-up inbox"); form.close(with: "Save…")
+        XCTAssertEqual(vault.people.first?.shared, [Sharing.logins, Sharing.noMailbox]); XCTAssertEqual(vault.mailReaders, []); model.reload(); XCTAssertTrue(stage.wait { stage.has("All logins") }); XCTAssertFalse(stage.has("no-mailbox"))
+    }
 }

@@ -43,6 +43,8 @@ public final class Sharing {
     public static let logins = "logins"
     /// All sign-in codes, also later ones, for a device with a serial key.
     public static let codes = "codes"
+    /// Takes a device with a serial key off the list of those that read the sign-up inbox. Unlike the others, it shares nothing.
+    public static let noMailbox = "no-mailbox"
     private static let cardEnding = "passrat-mac", syncEnding = "passrat-sync", fileEnding = "passrat-file"
     /// How long a click on Share keeps looking for another Mac.
     static let patience: TimeInterval = 30 * 60

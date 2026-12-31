@@ -4,13 +4,21 @@ import XCTest
 @testable import PassRatCore
 
 extension AppCase {
-    /// Leaves a made-up mail in the bucket, as the Worker does. The number is its id and how new it is.
+    /// What the Worker reads: this Mac's key and those of the devices.
+    func mailKeys() throws -> (mac: Data, devices: [String: Data]) {
+        struct Keys: Decodable { struct Device: Decodable { let id: String; let key: Data }; let key: Data; let devices: [Device] }
+        let keys = try JSONDecoder().decode(Keys.self, from: XCTUnwrap(bucket.files["mail-key.json"]))
+        return (keys.key, Dictionary(uniqueKeysWithValues: keys.devices.map { ($0.id, $0.key) }))
+    }
+    /// Leaves a made-up mail in the bucket, as the Worker does, with a copy for each device. The number is its id and how new it is.
     func putMail(_ number: Int, _ subject: String, to: String = "registers@hackxpert.com", text: String = "Your code is 424242.", links: [String] = [], attachments: [String] = []) throws {
-        let id = mailID(number), theirs = try XCTUnwrap(JSONDecoder().decode([String: Data].self, from: XCTUnwrap(bucket.files["mail-key.json"]))["key"])
-        let own = P256.KeyAgreement.PrivateKey(), ours = own.publicKey.x963Representation
-        let key = try own.sharedSecretFromKeyAgreement(with: P256.KeyAgreement.PublicKey(x963Representation: theirs)).hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("passrat-mail-v1".utf8) + ours + theirs, outputByteCount: 32)
+        let id = mailID(number), keys = try mailKeys()
         let content = try JSONSerialization.data(withJSONObject: ["at": 1_798_675_200 + number, "from": "noreply@lab.example", "to": to, "subject": subject, "text": text, "links": links, "attachments": attachments] as [String: Any])
-        bucket.files["mail-\(id).bin"] = ours + (try AES.GCM.seal(content, using: key, authenticating: Data("passrat-mail-v1 \(id)".utf8)).combined!)
+        for (name, theirs) in [("mail-\(id).bin", keys.mac)] + keys.devices.map({ ("mail-\(id)-\($0.key).bin", $0.value) }) {
+            let own = P256.KeyAgreement.PrivateKey(), ours = own.publicKey.x963Representation
+            let key = try own.sharedSecretFromKeyAgreement(with: P256.KeyAgreement.PublicKey(x963Representation: theirs)).hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("passrat-mail-v1".utf8) + ours + theirs, outputByteCount: 32)
+            bucket.files[name] = ours + (try AES.GCM.seal(content, using: key, authenticating: Data("passrat-mail-v1 \(id)".utf8)).combined!)
+        }
     }
     func mailID(_ number: Int) -> String { String(format: "%032x", number) }
     /// An inbox that is on. With `ticked`, for agents that may use the project.
@@ -106,7 +114,18 @@ final class MailboxRequestTests: AppCase {
 
 /// The page with the inbox.
 final class MailboxViewTests: AppCase {
-    private func page() -> Stage { model.reload(); return Stage(MailboxView(model: model)) }
+    /// This Mac as a device. In most tests it didn't join anything.
+    private lazy var join = JoinModel(Member(directory: dir.appendingPathComponent("no-device"), vault: vault, syncKey: P256.KeyAgreement.PrivateKey(), tokens: DeviceTokens(), files: true) { [unowned self] _ in DeviceLine(bucket) })
+    private func page() -> Stage { model.reload(); return Stage(MailboxView(model: model, join: join)) }
+    /// A device that got in with a serial key and shares all logins.
+    private func letIn(_ name: String) throws -> Member {
+        var serial = ""; share.makeSerial(name, [Sharing.logins], edits: false) { serial = $0 }; wait { !serial.isEmpty }
+        let device = try joinDevice(serial, on: sharing, line: DeviceLine(bucket), directory: dir.appendingPathComponent(name))
+        wait { self.share.sync(); return self.share.state.serials.contains { $0.number != nil } }
+        share.allow(try XCTUnwrap(share.state.serials.first { $0.number != nil })); wait { self.vault.people.contains { $0.name == name } }; model.reload()
+        wait { self.share.sync(); try? device.member.sync(); return device.member.state == .joined }
+        return device.member
+    }
     private var mailbox: Mailbox { service.mailbox! }
 
     func testTurningOnNeedsApproval() throws {
@@ -168,6 +187,32 @@ final class MailboxViewTests: AppCase {
         wait { self.model.note == MailboxProblem.stillInBucket.localizedDescription }; XCTAssertFalse(mailbox.isOn); XCTAssertEqual(mailbox.projects, []); XCTAssertNil(MailKeychain.load()); XCTAssertNotNil(bucket.files["mail-key.json"])
         // Mails for the old key don't come back.
         service.mailStore = { [bucket] in bucket! }; stage.press("Turn On…"); XCTAssertTrue(stage.wait { stage.has("No mails") }); XCTAssertFalse(stage.has("Your code"))
+    }
+
+    func testDevicesReadAlong() throws {
+        try moveToCloud(); service.openMailbox(in: dir, share); XCTAssertFalse(page().has("Every device with a serial key can read it too."))
+        let phone = try letIn("phone"); var stage = page(); XCTAssertTrue(stage.has("Every device with a serial key can read it too.")); XCTAssertNil(bucket.files["mail-key.json"], "nothing is written while it is off")
+        stage.press("Turn On…"); XCTAssertTrue(stage.wait { stage.has("1 device with a serial key reads along.") }); XCTAssertEqual(try mailKeys().devices.count, 1)
+        try putMail(1, "Your code"); try phone.sync(); XCTAssertEqual(phone.mails.map(\.subject), ["Your code"])
+        // One that comes later is added by the sync after it. The first try fails, without a message, and the next sync does it.
+        let synced = share.synced; share.synced = nil; _ = try letIn("tablet"); XCTAssertEqual(mailbox.readers.count, 1)
+        let store = service.mailStore; service.mailStore = { throw StoreProblem.unreachable }; service.shareMailbox(); XCTAssertEqual(mailbox.readers.count, 1); service.mailStore = store
+        share.synced = synced; wait { self.share.sync(); return self.mailbox.readers.count == 2 }; stage = page(); XCTAssertTrue(stage.has("2 devices with a serial key read along.")); XCTAssertEqual(model.note, "")
+        // Off for both.
+        for person in vault.people { var done = false; share.edit(person, name: person.name, shared: person.shared.union([Sharing.noMailbox]), edits: false) { done = $0 }; wait { done } }
+        wait { self.share.sync(); return self.mailbox.readers.isEmpty }; XCTAssertEqual(try mailKeys().devices, [:]); XCTAssertTrue(page().has("No device with a serial key reads along."))
+        try phone.sync(); XCTAssertEqual(phone.mails, []); XCTAssertNotNil(bucket.files["mail-\(mailID(1)).bin"])
+    }
+
+    /// The page of a Mac that joined another one with a serial key.
+    func testAJoinedMacOnlyReads() throws {
+        // The other Mac is this test's vault, and the page is shown without an inbox of its own.
+        try moveToCloud(); let member = try letIn("laptop"); try mailbox.turnOn(store: bucket, readers: vault.mailReaders)
+        join = JoinModel(member); service.mailbox = nil; let stage = page()
+        XCTAssertTrue(stage.has("You can only read them here.")); XCTAssertTrue(stage.has("No mails yet")); XCTAssertTrue(stage.has("Whoever can read this inbox"))
+        try putMail(1, "Your code", links: ["https://lab.example/confirm"]); wait { self.join.sync(); return !self.join.mails.isEmpty }
+        for text in ["Your code", "https://lab.example/confirm"] { XCTAssertTrue(stage.wait { stage.has(text) }, text) }
+        for text in ["Turn On…", "Turn Off…", "Delete", "Refresh", "Backend"] { XCTAssertFalse(stage.has(text), text) }
     }
 
     func testTheKeyIsKeptInTheKeychain() throws {

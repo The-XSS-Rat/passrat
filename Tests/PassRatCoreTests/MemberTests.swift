@@ -19,13 +19,16 @@ class MemberCase: XCTestCase {
             token = (UUID().uuidString, id, device)
             return (token!.text, serial.owner, liar ? Data(serial.proof.reversed()) : serial.proof)
         }
+        /// Something else that goes wrong at the Worker.
+        var problem: Error?
         private func check(_ text: String) throws -> String {
+            if let problem { throw problem }
             guard let token, token.text == text, bucket.files["serial-\(token.serial).json"] != nil else { throw MemberProblem.cutOff }
             return token.device
         }
         func files(token: String) throws -> [(name: String, tag: String)] {
             let device = try check(token)
-            return bucket.files.filter { $0.key.hasSuffix("_\(device).passrat-sync") }.map { ($0.key, SHA256.hash(data: $0.value).description) }
+            return bucket.files.filter { $0.key.hasSuffix("_\(device).passrat-sync") || ($0.key.hasPrefix("mail-") && $0.key.hasSuffix("-\(device).bin")) }.map { ($0.key, SHA256.hash(data: $0.value).description) }
         }
         func file(_ name: String, token: String) throws -> Data? { _ = try check(token); reads += 1; return bucket.files[name] }
         func put(card: Data, token: String) throws { bucket.files["\(try check(token)).passrat-pc"] = card }
@@ -182,5 +185,42 @@ final class MemberTests: MemberCase {
         try phone.join(try sharing.makeSerial(name: "My iPhone", shared: ["login/https://one.example/rat"], edits: false))
         XCTAssertThrowsError(try { for _ in 0..<8 { sharing.sync(); try phone.sync() } }()) { XCTAssertEqual($0 as? MemberProblem, .wrongOwner) }
         XCTAssertEqual(phone.state, .none)
+    }
+
+    /// The Mac's list, the Worker's copy for this device, and what the device does with it.
+    func testADeviceReadsTheSignUpInbox() throws {
+        let (vault, sharing) = try mac(), phone = try phone(), login = "login/https://one.example/rat"
+        var kept: Data?; let mailbox = Mailbox(directory: root.appendingPathComponent("Pro"), load: { kept }, save: { kept = $0 }, delete: { kept = nil }); try mailbox.turnOn(store: bucket, readers: vault.mailReaders)
+        XCTAssertEqual(mailbox.readers, []); try join(phone, sharing, [login]); let device = line.token!.device; XCTAssertEqual(phone.member.mails, [])
+        XCTAssertTrue(try mailbox.share(with: vault.mailReaders) { bucket }); XCTAssertEqual(mailbox.readers, [Mailbox.Reader(id: device, key: syncKey.publicKey.x963Representation)]); XCTAssertEqual(device, device.lowercased(), "the Worker knows no other")
+
+        func mail(_ number: Int, _ subject: String) throws {
+            struct Keys: Decodable { struct Device: Decodable { let id: String; let key: Data }; let devices: [Device] }
+            let id = String(format: "%032x", number)
+            for reader in try JSONDecoder().decode(Keys.self, from: XCTUnwrap(bucket.files["mail-key.json"])).devices {
+                let own = P256.KeyAgreement.PrivateKey(), ours = own.publicKey.x963Representation
+                let key = try own.sharedSecretFromKeyAgreement(with: .init(x963Representation: reader.key)).hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("passrat-mail-v1".utf8) + ours + reader.key, outputByteCount: 32)
+                let text = try JSONSerialization.data(withJSONObject: ["at": number, "from": "a@lab.example", "to": "registers@hackxpert.com", "subject": subject, "text": "Made up", "links": [String](), "attachments": [String]()] as [String: Any])
+                bucket.files["mail-\(id)-\(reader.id).bin"] = ours + (try AES.GCM.seal(text, using: key, authenticating: Data("passrat-mail-v1 \(id)".utf8)).combined!)
+            }
+        }
+        try mail(1, "First"); try mail(2, "Second"); try phone.sync(); XCTAssertEqual(phone.member.mails.map(\.subject), ["Second", "First"])
+        // Opened again without internet.
+        let again = try self.phone(), held = line.token; XCTAssertEqual(again.member.mails, []); line.problem = MemberProblem.unreachable
+        XCTAssertThrowsError(try again.sync()); XCTAssertEqual(again.member.mails.map(\.subject), ["Second", "First"]); line.problem = nil; line.token = held
+
+        // Deleted on the Mac, so gone here with the next sync.
+        try mailbox.delete(id: String(format: "%032x", 1), store: bucket); try again.sync(); XCTAssertEqual(again.member.mails.map(\.subject), ["Second"])
+
+        // The owner takes it out: its copies go, and new mails have none. Nothing that is shared changes by it.
+        try sharing.edit(person: device, name: "My iPhone", shared: [login, Sharing.noMailbox], edits: false, context: ok)
+        XCTAssertEqual(vault.mailReaders, []); XCTAssertEqual(vault.waiting(for: vault.people[0]), 0); XCTAssertTrue(try mailbox.share(with: vault.mailReaders) { bucket }); XCTAssertFalse(bucket.files.keys.contains { $0.hasSuffix("-\(device).bin") })
+        try mail(3, "Third"); try again.sync(); XCTAssertEqual(again.member.mails, [])
+        try sharing.edit(person: device, name: "My iPhone", shared: [login], edits: false, context: ok); XCTAssertEqual(vault.mailReaders.map(\.id), [device])
+        XCTAssertTrue(try mailbox.share(with: vault.mailReaders) { bucket }); try mail(4, "Fourth"); try again.sync(); XCTAssertEqual(again.member.mails.map(\.subject), ["Fourth"])
+
+        // Cut off.
+        try sharing.remove(person: device); XCTAssertEqual(vault.mailReaders, []); XCTAssertThrowsError(try again.sync()) { XCTAssertEqual($0 as? MemberProblem, .cutOff) }
+        XCTAssertEqual(again.member.mails, []); XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("phone/mails").path))
     }
 }
