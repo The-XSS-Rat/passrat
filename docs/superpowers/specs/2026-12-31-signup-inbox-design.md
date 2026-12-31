@@ -1,6 +1,6 @@
 # Sign-up inbox: design
 
-Status: waiting for approval.
+Status: approved on 2026-12-31. Access follows PassRat's projects.
 
 ## Why
 
@@ -9,7 +9,7 @@ Agents are told to make accounts, for example in our own labs. Sites then mail a
 ## Goals
 
 - Mail to `registers@hackxpert.com` and `registers@thexssrat.com` arrives in one inbox.
-- Every agent connected to PassRat on the Mac can list and read it at any time, without an approval.
+- An agent that may use a project with inbox access can list and read it at any time, without an approval.
 - The person can see the same mails in PassRat, and which agent read what.
 
 ## Non-goals
@@ -30,8 +30,9 @@ Agents are told to make accounts, for example in our own labs. Sites then mail a
 3. The Worker refuses mail for other addresses, mail over 5 MB, and all mail while there is no public key or 500 mails are waiting. `registers+anything@hackxpert.com` counts as the same inbox, so each account can have its own address.
 4. The Worker keeps sender, recipient, subject, date, text and links. HTML becomes text with the real link addresses. Attachments are dropped, and only their names are kept.
 5. It encrypts that for the Mac's public key and stores it. It writes no log. Mails go after 30 days.
-6. Agents get two tools: `list_mails` (newest first, optional recipient filter) and `read_mail`. Neither asks for approval. Each read is in **Activity**, without the content.
-7. **Mailbox** in PassRat shows the mails as plain text, with an off switch and Delete. Nothing remote loads.
+6. On the Mailbox page the person ticks which projects may use the inbox. An agent may read it when it has access to at least one of those projects, in any environment. Other agents are refused.
+7. Agents get two tools: `list_mails` (newest first, optional recipient filter) and `read_mail`. Neither asks for approval. Each read is in **Activity**, without the content.
+8. **Mailbox** in PassRat shows the mails as plain text, with an off switch and Delete. Nothing remote loads.
 
 ## Rules that matter
 
@@ -43,7 +44,7 @@ Agents are told to make accounts, for example in our own labs. Sites then mail a
 ## MVP and Full
 
 - **MVP:** the Worker part, turning it on for one Mac, the two tools, the Mailbox page.
-- **Full:** more than one Mac, the Windows app, waiting for a mail to arrive, an access switch for each agent, and letting an agent save a made-up password for a lab account without seeing it.
+- **Full:** more than one Mac, the Windows app, waiting for a mail to arrive, and letting an agent save a made-up password for a lab account without seeing it.
 
 ## Left to the builder
 
