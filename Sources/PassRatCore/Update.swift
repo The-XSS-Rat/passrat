@@ -99,6 +99,14 @@ public struct Update {
 
     /// What macOS uses to recognise the running app.
     public static func ownRequirement() -> SecRequirement? { ownRequirement([]) }
+    /// The Apple team in the certificate of the running app. Empty when it has none.
+    public static func ownTeam() -> String {
+        var me: SecCode?, file: SecStaticCode?, info: CFDictionary?
+        _ = SecCodeCopySelf([], &me)
+        _ = me.map { SecCodeCopyStaticCode($0, [], &file) }
+        _ = file.map { SecCodeCopySigningInformation($0, SecCSFlags(rawValue: kSecCSSigningInformation), &info) }
+        return (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String ?? ""
+    }
     static func ownRequirement(_ flags: SecCSFlags) -> SecRequirement? {
         var me: SecCode?, file: SecStaticCode?, requirement: SecRequirement?
         guard SecCodeCopySelf(flags, &me) == errSecSuccess, let me, SecCodeCopyStaticCode(me, [], &file) == errSecSuccess, let file,

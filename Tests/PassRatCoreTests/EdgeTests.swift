@@ -145,6 +145,7 @@ final class EdgeTests: XCTestCase {
         XCTAssertThrowsError(try Update.replace(nowhere, with: new)) { XCTAssertEqual($0 as? Update.Problem, .cantReplace) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("new").path))
         XCTAssertNil(Update.ownRequirement(SecCSFlags(rawValue: 1 << 30)))
+        XCTAssertTrue([0, 10].contains(Update.ownTeam().count), "a team has ten characters, and a test may have none")
     }
 
     func testUpdateFinderOddFiles() throws {

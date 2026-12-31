@@ -59,11 +59,21 @@ final class RequestTests: AppCase {
         page.show(page.page("https://other.example", page.page(site, page.box()))); XCTAssertEqual(fill().code, "embedded")
         page.show(page.page(site, page.box())); page.takes = false; XCTAssertEqual(fill().code, "refusedByPage"); XCTAssertEqual(page.filled, [])
         XCTAssertFalse(service.explain(.ready, mail, .claude).ok)
-        XCTAssertEqual(fill("safari").message, "browser must be claude or chrome."); XCTAssertEqual(fill(id: "none").code, "notFound")
+        XCTAssertEqual(fill("safari").message, "browser must be claude, chrome or xmode."); XCTAssertEqual(fill(id: "none").code, "notFound")
         XCTAssertEqual(ask("fill") { $0.id = mail.id; $0.site = "https://bank.example" }.code, "noPage", "that page may not get this login")
         service.filling.lock(); XCTAssertEqual(fill().code, "busy"); service.filling.unlock()
         try vault.save(site: "name:Home Wi-Fi", username: "", password: "x"); XCTAssertEqual(fill(id: vault.list().first { !$0.hasSite }!.id).code, "noPage")
         XCTAssertEqual(page.filled, []); XCTAssertTrue(service.log.all.allSatisfy { !$0.ok })
+    }
+
+    /// X mode shows one site, so it can't get the password of another one, even when it has that page open.
+    func testXModeOnlyGetsItsOwnSite() {
+        canFill(); page.show(page.page(site, page.box()))
+        let refused = fill("xmode"); XCTAssertEqual(refused.code, "noPage"); XCTAssertTrue(refused.message.contains("its own page")); XCTAssertEqual(page.filled, []); XCTAssertEqual(asked, [])
+        let real = Browser.siteOfXMode; defer { Browser.siteOfXMode = real }
+        Browser.siteOfXMode = SHA256.hash(data: Data(site.utf8)).map { String(format: "%02x", $0) }.joined()
+        XCTAssertTrue(fill("xmode").ok); XCTAssertEqual(page.filled, ["pw-1"])
+        XCTAssertFalse(Browser.xmode.mayGet("\(site).evil.example")); XCTAssertTrue(Browser.chrome.mayGet("https://any.example"))
     }
 
     func testNotFilledWithoutApprovalOrAfterAChange() throws {

@@ -115,6 +115,8 @@ final class FillerTests: XCTestCase {
         _ = filler().check(pid: 42, site: site); XCTAssertEqual(page.calls, [manual], "it was on already")
         page[manual] = nil; page.calls = []; page.refused = [manual]
         _ = filler().check(pid: 42, site: site); XCTAssertEqual(page.calls, [manual, old]); XCTAssertEqual(page[old], true)
+        page.calls = []; page[old] = nil
+        XCTAssertEqual(Filler(shellOrigins: [], screen: filler().screen, wakes: false).check(pid: 42, site: site), .ready); XCTAssertEqual(page.calls, [], "WebKit needs no asking")
     }
 
     /// The Mac's own interface, asked about an app that doesn't exist.

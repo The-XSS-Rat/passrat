@@ -1,15 +1,24 @@
 import AppKit
+import CryptoKit
 import PassRatCore
 
 /// The only apps PassRat will fill. Each must be signed by its real maker.
 enum Browser: String, CaseIterable {
-    case claude, chrome
+    case claude, chrome, xmode
 
-    var title: String { self == .claude ? "Claude" : "Google Chrome" }
-    private var bundleID: String { self == .claude ? "com.anthropic.claudefordesktop" : "com.google.Chrome" }
-    private var team: String { self == .claude ? "Q6L2SF6YDW" : "EQHXZ8M8AV" }
+    var title: String { [.claude: "Claude", .chrome: "Google Chrome", .xmode: "X mode"][self]! }
+    private var bundleID: String { [.claude: "com.anthropic.claudefordesktop", .chrome: "com.google.Chrome", .xmode: "com.thexssrat.xmode"][self]! }
+    /// X mode comes from whoever built this PassRat, so it has the same Apple certificate.
+    private var team: String { [.claude: "Q6L2SF6YDW", .chrome: "EQHXZ8M8AV"][self] ?? Self.ownTeam }
+    static let ownTeam = Update.ownTeam()
+
+    /// X mode isn't a browser: it shows one site, and gets a password for no other. This is the SHA-256 of its address.
+    static var siteOfXMode = "0d2179df0252c99f14aa06a3e25d6852df31119d8d3bdc8db05c0989e4cb9098"
+    func mayGet(_ site: String) -> Bool { self != .xmode || SHA256.hash(data: Data(site.utf8)).map { String(format: "%02x", $0) }.joined() == Self.siteOfXMode }
+    /// Chromium only shows its pages when asked first. X mode uses WebKit, which always does.
+    var needsWaking: Bool { self != .xmode }
     /// Claude's own window can sit around its built-in browser.
-    var filler: Filler { Filler(shellOrigins: self == .claude ? ["https://claude.ai"] : []) }
+    var filler: Filler { Filler(shellOrigins: self == .claude ? ["https://claude.ai"] : [], wakes: needsWaking) }
 
     /// The running browser, once its signature is right. `Surroundings.pid` is what the rest of PassRat asks.
     var genuine: pid_t? {
@@ -27,7 +36,18 @@ enum Browser: String, CaseIterable {
     private func isGenuine(_ pid: pid_t) -> Bool {
         var requirement: SecRequirement?
         let rule = "anchor apple generic and identifier \"\(bundleID)\" and certificate leaf[subject.OU] = \"\(team)\""
-        return SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess && Self.fits(pid, requirement)
+        return !team.isEmpty && (self != .xmode || Self.isHardened(pid)) && SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess && Self.fits(pid, requirement)
+    }
+
+    /// Whether macOS keeps other programs from loading code into it. Claude and Chrome always have this, but an X mode from before
+    /// it did is signed just as well, and could be started with something inside that catches the password.
+    static func isHardened(_ pid: pid_t) -> Bool {
+        var code: SecCode?, info: CFDictionary?
+        _ = SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code)
+        // What macOS itself says about the running process. The file on disk could be swapped for a better one while this looks.
+        _ = code.map { SecCodeCopySigningInformation(unsafeBitCast($0, to: SecStaticCode.self), SecCSFlags(rawValue: kSecCSDynamicInformation), &info) }
+        let status = ((info as? [String: Any])?[kSecCodeInfoStatus as String] as? NSNumber)?.uint32Value ?? 0
+        return status & 0x10000 != 0 // CS_RUNTIME
     }
 
     /// Whether the signature of a running process is right.
