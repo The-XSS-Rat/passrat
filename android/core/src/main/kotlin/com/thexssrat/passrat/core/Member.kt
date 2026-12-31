@@ -20,10 +20,12 @@ sealed class MemberProblem(message: String) : Exception(message) {
 /** What this device asks the Worker. */
 interface MemberLine {
     class Joined(val token: String, val owner: String, val proof: ByteArray)
+    /** A file as the list has it: its version, and when it was uploaded in Unix seconds. 0 from a Worker that doesn't say. */
+    data class Listed(val tag: String, val at: Double = 0.0)
 
     fun redeem(access: ByteArray, device: String): Joined
-    /** Name and version of each file. */
-    fun files(token: String): Map<String, String>
+    /** Each file by its name. */
+    fun files(token: String): Map<String, Listed>
     /** Null when there is no such file. */
     fun file(name: String, token: String): ByteArray?
     fun put(card: ByteArray, token: String)
@@ -31,6 +33,17 @@ interface MemberLine {
 
 /** Keeps one small text, encrypted on a real phone. */
 interface Place { fun load(): String?; fun save(text: String); fun delete() }
+
+/** A folder of small files, each under its own name. */
+interface Folder {
+    fun names(): List<String>
+    /** Null when there is no such file. */
+    fun read(name: String): ByteArray?
+    /** All of it or nothing. */
+    fun write(name: String, data: ByteArray)
+    fun delete(name: String)
+    fun deleteAll()
+}
 
 interface DeviceKeys {
     /** Opens values, after the person approved. */
@@ -43,7 +56,7 @@ interface DeviceKeys {
  * Joins with a serial key and keeps what the owner shares up to date. The same steps as `Member.swift`.
  * Every call can wait for the network, except `state` and `shared`.
  */
-class Member(private val place: Place, mailPlace: Place, private val keys: DeviceKeys, private val line: (String) -> MemberLine) {
+class Member(private val place: Place, mailFolder: Folder, private val keys: DeviceKeys, private val line: (String) -> MemberLine) {
     sealed interface State {
         data object None : State
         /** The number appears once the owner's Mac proved that it made the serial key. */
@@ -77,7 +90,7 @@ class Member(private val place: Place, mailPlace: Place, private val keys: Devic
     /** The version of each file that was read, so an unchanged one isn't fetched again. */
     private var tags = mapOf<String, String>()
     private var wasCutOff = false
-    private val copies = Copies(mailPlace) { keys.sync }
+    private val copies = Copies(mailFolder) { keys.sync }
 
     /** What is shared with this device now. Null until the owner approved it. */
     @Volatile var shared: Shared? = file?.let { now -> now.snapshot?.let { Shared.read(it, now.device) } }
@@ -107,6 +120,9 @@ class Member(private val place: Place, mailPlace: Place, private val keys: Devic
 
     /** Deletes everything that was shared with this device. The owner still sees it until they remove it. */
     @Synchronized fun leave() = forget()
+
+    /** Reads the mails that are kept here, so they show before the network answers. */
+    @Synchronized fun loadMails() { if (file?.ownerId != null) copies.load() }
 
     /** Fetches what is shared now. Deletes everything when the owner took the access away. */
     @Synchronized fun sync() {
@@ -158,7 +174,7 @@ class Member(private val place: Place, mailPlace: Place, private val keys: Devic
         // The other Macs of the owner are trusted because an accepted file lists them.
         for (owner in listOf(first) + shared?.owners.orEmpty().filter { it.id != first.id }) {
             val name = "${owner.id}_${now.device}.passrat-sync"
-            val tag = list[name] ?: continue
+            val tag = list[name]?.tag ?: continue
             if (tags[name] == tag) continue
             val json = unlock(line.file(name, token) ?: continue, owner, now.device) ?: continue
             val read = try { Shared.read(json, now.device) } catch (_: MemberProblem.TooNew) { tooNew = true; null } catch (_: Exception) { null } ?: continue
@@ -175,7 +191,7 @@ class Member(private val place: Place, mailPlace: Place, private val keys: Devic
         }
         // After saving, so a failed one is fetched again.
         tags = seen
-        copies.fetch(now.device, list.keys) { line.file(it, token) }
+        copies.fetch(now.device, list) { line.file(it, token) }
         if (tooNew) throw MemberProblem.TooNew()
     }
 

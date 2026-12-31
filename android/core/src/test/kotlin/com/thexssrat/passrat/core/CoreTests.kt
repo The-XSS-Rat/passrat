@@ -150,7 +150,7 @@ class MemberTests {
             used = true; this.device = device
             return MemberLine.Joined("token", macId, proof)
         }
-        override fun files(token: String): Map<String, String> { check(); return bucket.mapValues { Crypto.sha256(it.value).base64() } }
+        override fun files(token: String): Map<String, MemberLine.Listed> { check(); return bucket.mapValues { MemberLine.Listed(Crypto.sha256(it.value).base64()) } }
         override fun file(name: String, token: String): ByteArray? { check(); return bucket[name] }
         override fun put(card: ByteArray, token: String) { check(); bucket["pc"] = card }
 
@@ -167,7 +167,7 @@ class MemberTests {
         }
     }
 
-    private fun member(line: Line) = Member(place, MemPlace(), keys) { line }
+    private fun member(line: Line) = Member(place, MemFolder(), keys) { line }
 
     private fun joined(line: Line): Member {
         val member = member(line)

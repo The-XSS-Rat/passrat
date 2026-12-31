@@ -59,7 +59,7 @@ class PhoneModel(private val app: Application) {
 
     private fun open() {
         try {
-            member = Member(SealedFile(app), SealedFile(app, "mail"), keys) { WorkerLine(workerAddress(it), "PassRat-Android") }
+            member = Member(SealedFile(app), MailFolder(app), keys) { WorkerLine(workerAddress(it), "PassRat-Android") }
             broken = false
         } catch (_: Exception) { member = null; broken = true }
         refresh()
@@ -126,6 +126,8 @@ class PhoneModel(private val app: Application) {
         val member = member ?: return
         queue.execute {
             if (member.state == Member.State.None || member.state == Member.State.CutOff) return@execute
+            // What was kept shows before the network answers. A problem with it comes up again in the sync.
+            if (runCatching { member.loadMails() }.isSuccess) main.post { refresh() }
             val result = runCatching { member.sync() }.exceptionOrNull()?.let(::words)
             main.post { problem = result; refresh() }
         }
@@ -151,7 +153,7 @@ class PhoneModel(private val app: Application) {
         approve(activity, "Erase PassRat on this phone", {}) {
             busy = true
             queue.execute {
-                val result = runCatching { member?.leave() ?: run { SealedFile(app).delete(); SealedFile(app, "mail").delete() }; keys.delete() }.exceptionOrNull()?.let(::words).orEmpty()
+                val result = runCatching { member?.leave() ?: run { SealedFile(app).delete(); MailFolder(app).deleteAll() }; keys.delete() }.exceptionOrNull()?.let(::words).orEmpty()
                 main.post { busy = false; problem = null; open(); note = result }
             }
         }

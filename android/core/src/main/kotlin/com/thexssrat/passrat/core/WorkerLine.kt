@@ -14,9 +14,9 @@ class WorkerLine(private val base: String, private val agent: String) : MemberLi
         MemberLine.Joined(it.getString("token"), UUID.fromString(it.getString("owner")).toString(), it.getString("proof").fromBase64())
     }
 
-    override fun files(token: String): Map<String, String> = read(send("GET", "files", token)!!) { answer ->
+    override fun files(token: String): Map<String, MemberLine.Listed> = read(send("GET", "files", token)!!) { answer ->
         val list = answer.getJSONArray("files")
-        (0 until list.length()).associate { at -> list.getJSONObject(at).let { it.getString("name") to it.getString("tag") } }
+        (0 until list.length()).associate { at -> list.getJSONObject(at).let { it.getString("name") to MemberLine.Listed(it.getString("tag"), it.optDouble("at", 0.0)) } }
     }
 
     override fun file(name: String, token: String) = send("GET", "files/$name", token, mayMiss = true)

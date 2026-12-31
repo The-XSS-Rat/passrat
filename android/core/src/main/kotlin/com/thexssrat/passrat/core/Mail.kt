@@ -32,13 +32,17 @@ data class Mail(
     }
 }
 
-/** This device's copies of the mails. The boxes are kept as they were fetched, and opened only in memory. */
-internal class Copies(private val place: Place, private val key: () -> DeviceKey) {
+/**
+ * This device's copies of the mails: the newest 100 by their own date. Each box is a file of its own, kept as it was fetched,
+ * and opened only in memory. Only what was opened stays in memory, not the boxes.
+ */
+internal class Copies(private val folder: Folder, private val key: () -> DeviceKey) {
     // All three go by the name of the file.
-    private val boxes = mutableMapOf<String, ByteArray>()
     private val opened = mutableMapOf<String, Mail>()
-    /** Not fetched again: what didn't open, and what is older than the newest 100. */
-    private val skipped = mutableSetOf<String>()
+    /** Never fetched again: what didn't open or is too large. */
+    private val bad = mutableSetOf<String>()
+    /** Older than the newest 100. Not fetched again while there are 100. */
+    private val pushed = mutableSetOf<String>()
     private var loaded = false
 
     /** Newest first. */
@@ -48,59 +52,80 @@ internal class Copies(private val place: Place, private val key: () -> DeviceKey
     /** Reads what was kept, once. Needs no network. */
     fun load() {
         if (loaded) return
-        // It is only a copy of what is in the bucket, so what can't be read is fetched again.
-        val stored = runCatching {
-            place.load()?.let { text ->
-                val all = JSONObject(text); val kept = all.getJSONObject("mails"); val not = all.getJSONArray("skipped")
-                kept.keys().asSequence().associateWith { kept.getString(it).fromBase64() } to (0 until not.length()).map(not::getString)
-            }
-        }.getOrNull()
-        stored?.let { (kept, not) ->
-            skipped += not
-            for ((name, box) in kept) add(name, box)
+        // It is only a copy of what is in the bucket, so no file here may stop a sync.
+        for (name in runCatching { folder.names() }.getOrDefault(emptyList())) {
+            if (name == SKIPPED) continue
+            val box = if (NAME.matches(name)) runCatching { folder.read(name) }.getOrNull() else null
+            // Outside runCatching, so a problem with the key never looks like a box that doesn't open.
+            val mail = box?.let { Mail.open(it, id(name), key()) }
+            if (mail != null) opened[name] = mail else { if (box != null) bad += name; drop(name) }
         }
+        runCatching {
+            val all = JSONObject(String(folder.read(SKIPPED)!!))
+            fun texts(of: String) = all.getJSONArray(of).let { list -> (0 until list.length()).map(list::getString) }
+            bad += texts("bad"); pushed += texts("pushed")
+        }
+        trim()
         loaded = true
         show()
     }
 
     /** `list` is every file this device may fetch now. */
-    fun fetch(device: String, list: Set<String>, file: (String) -> ByteArray?) {
-        val mine = Regex("mail-[0-9a-f]{32}-$device\\.bin")
-        val there = list.filter(mine::matches).toSet()
-        val before = boxes.keys.toSet() to skipped.toSet()
-        // Gone from the bucket: deleted on the Mac, or older than 30 days.
-        boxes.keys.retainAll(there); opened.keys.retainAll(there); skipped.retainAll(there)
+    fun fetch(device: String, list: Map<String, MemberLine.Listed>, file: (String) -> ByteArray?) {
+        val there = list.keys.filter { NAME.matches(it) && it.endsWith("-$device.bin") }.toSet()
+        val before = bad.toSet() to pushed.toSet()
+        var stopped: Throwable? = null
         try {
-            // The list has no dates and the ids are random, so which one is newest only shows after opening it.
-            for (name in there.filter { it !in boxes && it !in skipped }.sorted().take(AT_ONCE)) file(name)?.let { add(name, it) }
+            // Gone from the bucket: deleted on the Mac, or older than 30 days.
+            for (name in opened.keys - there) { opened.remove(name); drop(name) }
+            bad.retainAll(there); pushed.retainAll(there)
+            // Fewer than it shows, so what was pushed out has room again.
+            if (opened.size < MOST) pushed.clear()
+            var asked = 0
+            // Newest upload first. Without times, as from an older Worker, the names decide.
+            for (name in there.filter { it !in opened && it !in bad && it !in pushed }.sortedWith(compareByDescending<String> { list.getValue(it).at }.thenBy { it })) {
+                if (asked == AT_ONCE) break
+                // A mail is dated before it is uploaded, so one uploaded before the oldest of 100 can't be among them.
+                val at = list.getValue(name).at
+                if (at > 0 && opened.size == MOST && at < opened.values.minOf { it.at }) continue
+                asked++
+                val box = file(name) ?: continue
+                val mail = if (box.size > LARGEST) null else Mail.open(box, id(name), key())
+                if (mail == null) bad += name else { folder.write(name, box); opened[name] = mail; trim() }
+            }
+        } catch (problem: Throwable) {
+            stopped = problem
+            throw problem
         } finally {
-            // Also when the connection broke halfway, so what arrived is kept.
-            for (name in newest().drop(MOST)) { boxes.remove(name); opened.remove(name); skipped += name }
-            if (before != boxes.keys to skipped) save()
+            // Also when the connection broke halfway.
             show()
+            if (before != bad to pushed) {
+                try { save() } catch (problem: Exception) { stopped?.addSuppressed(problem) ?: throw problem }
+            }
         }
     }
 
     fun forget() {
-        place.delete()
-        boxes.clear(); opened.clear(); skipped.clear(); loaded = false
+        folder.deleteAll()
+        opened.clear(); bad.clear(); pushed.clear(); loaded = false
         show()
     }
 
-    private fun add(name: String, box: ByteArray) {
-        val mail = Mail.open(box, name.substring(5, 37), key())
-        if (mail == null) skipped += name else { boxes[name] = box; opened[name] = mail }
-    }
+    private fun id(name: String) = name.substring(5, 37)
 
     private fun newest() = opened.keys.sortedWith(compareByDescending<String> { opened.getValue(it).at }.thenByDescending { it })
 
+    private fun trim() { for (name in newest().drop(MOST)) { opened.remove(name); pushed += name; drop(name) } }
+
+    /** A file that stays is looked at again after a restart. */
+    private fun drop(name: String) { runCatching { folder.delete(name) } }
+
     private fun show() { mails = newest().map(opened::getValue) }
 
-    private fun save() {
-        val kept = JSONObject()
-        for ((name, box) in boxes) kept.put(name, box.base64())
-        place.save(JSONObject().put("mails", kept).put("skipped", JSONArray(skipped)).toString())
-    }
+    private fun save() = folder.write(SKIPPED, JSONObject().put("bad", JSONArray(bad)).put("pushed", JSONArray(pushed)).toString().toByteArray())
 
-    private companion object { const val AT_ONCE = 20; const val MOST = 100 }
+    private companion object {
+        const val AT_ONCE = 20; const val MOST = 100; const val LARGEST = 300_000; const val SKIPPED = "skipped.json"
+        val NAME = Regex("mail-[0-9a-f]{32}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.bin")
+    }
 }
