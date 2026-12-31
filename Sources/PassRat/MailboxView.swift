@@ -23,24 +23,37 @@ enum MailKeychain {
 final class MailboxModel: ObservableObject {
     @Published private(set) var mails: [Mail] = []
     @Published private(set) var busy = false
+    /// How often the person was asked to approve a tick.
+    @Published private(set) var asked = 0
     private let app: AppModel
     init(_ app: AppModel) { self.app = app }
 
-    func refresh() { run { try $0.mails(store: $1) } }
-    func delete(_ mail: Mail) { run { try $0.delete(id: mail.id, store: $1); return try $0.mails(store: $1) } }
+    func refresh() { run { try $0.mails(store: $1()) } }
+    func delete(_ mail: Mail) { run { let store = try $1(); try $0.delete(id: mail.id, store: store); return try $0.mails(store: store) } }
     func turnOff() { run { try $0.turnOff(store: $1); return [] } }
 
-    private func run(_ work: @escaping (Mailbox, SyncStore) throws -> [Mail]) {
+    /// Giving access needs Touch ID, and taking it away works at once.
+    func set(_ project: Project, _ on: Bool, _ mailbox: Mailbox) {
+        guard on else { return app.attempt { try mailbox.setProjects(mailbox.projects.subtracting([project.id])) } }
+        app.note = ""
+        withApproval("let agents that may use \(project.name) read the sign-up inbox", { _ in try mailbox.setProjects(mailbox.projects.union([project.id])) }) { [self] in
+            app.note = $0 ?? ""; app.reload(); asked += 1
+        }
+    }
+
+    private func run(_ work: @escaping (Mailbox, () throws -> SyncStore) throws -> [Mail]) {
         guard let mailbox = app.service.mailbox, mailbox.isOn else { return }
         busy = true; app.note = ""
         DispatchQueue.global().async { [self] in
-            let result = Result { try work(mailbox, app.service.mailPlace()) }
+            let result = Result { try work(mailbox, app.service.mailPlace) }
             DispatchQueue.main.async { [self] in
                 busy = false
                 switch result {
                 case .success(let found): mails = found
-                case .failure(let error): app.note = (error as? StoreProblem)?.localizedDescription ?? "That did not work."
+                case .failure(let error): app.note = (error as? LocalizedError)?.errorDescription ?? "That did not work."
                 }
+                // Turning off can go wrong in the bucket, but this Mac is off then.
+                if !mailbox.isOn { mails = [] }
                 app.reload()
             }
         }
@@ -89,15 +102,12 @@ struct MailboxView: View {
         .alert("Turn off the sign-up inbox?", isPresented: $leaving) {
             Button("Turn Off", role: .destructive) { inbox.turnOff() }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("All mails in it are deleted, no new ones come in, and no agent can read it any more. This can't be undone.") }
+        } message: { Text("All mails in it are deleted, no new ones come in, and no agent can read it any more. This also turns it off for another Mac that uses it. This can't be undone.") }
     }
 
-    /// Giving access needs Touch ID, and taking it away works at once.
+    /// A press ticks the box before the person approved. It is made anew after each answer, so it never stays ticked after a no.
     private func box(_ project: Project, _ mailbox: Mailbox) -> some View {
-        Toggle(project.name, isOn: Binding(get: { mailbox.projects.contains(project.id) }, set: { on in
-            if on { model.approve("let agents that may use \(project.name) read the sign-up inbox") { _ in try mailbox.setProjects(mailbox.projects.union([project.id])) } }
-            else { model.attempt { try mailbox.setProjects(mailbox.projects.subtracting([project.id])) } }
-        }))
+        Toggle(project.name, isOn: Binding(get: { mailbox.projects.contains(project.id) }, set: { inbox.set(project, $0, mailbox) })).id("\(project.id) \(inbox.asked)")
     }
 
     /// `verbatim`, so nothing in a mail turns into a link or other markup.

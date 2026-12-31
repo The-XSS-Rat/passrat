@@ -13,21 +13,31 @@ public struct Mail: Codable, Equatable, Identifiable {
     public let links, attachments: [String]
 }
 
+public enum MailboxProblem: LocalizedError, Equatable {
+    case stillInBucket
+    public var errorDescription: String? {
+        "The inbox is off on this Mac, but its mails and key are still in the bucket, so the Worker may keep taking mail that nobody can open until you turn the inbox on again or delete those files."
+    }
+}
+
 /// The inbox on this Mac: its key, the projects whose agents may read it, and the mails in the bucket.
 public final class Mailbox {
-    private struct Settings: Codable { var projects: Set<String> = [] }
+    /// `on` decides whether the inbox is on, so a key that couldn't be deleted doesn't turn it on again after a restart.
+    private struct Settings: Codable { var on = false, projects: Set<String> = [] }
     private struct PublicKey: Encodable { let key: Data }
     /// What is in a box.
     private struct Content: Decodable { let at: Double; let from, to, subject, text: String; let links, attachments: [String] }
 
     private static let keyFile = "mail-key.json", most = 500
     private let url: URL
+    private let load: () -> P256.KeyAgreement.PrivateKey?
     private let save: (Data) throws -> Void
     private let forget: () -> Void
     /// For what is in memory.
     private let lock = NSLock()
     /// Held while the bucket is used, so one thing happens at a time and each mail is fetched once.
     private let line = NSLock()
+    /// Only while the inbox is on.
     private var key: P256.KeyAgreement.PrivateKey?
     private var settings: Settings
     /// The mails that were read, by file name. Nothing for a file that can't be opened, so it isn't fetched again.
@@ -36,48 +46,60 @@ public final class Mailbox {
     /// The closures keep the private key, normally in the Keychain.
     public init(directory: URL, load: @escaping () -> Data?, save: @escaping (Data) throws -> Void, delete: @escaping () -> Void) {
         url = directory.appendingPathComponent("mailbox.json"); self.save = save; forget = delete
-        key = load().flatMap { try? P256.KeyAgreement.PrivateKey(rawRepresentation: $0) }
+        self.load = { load().flatMap { try? P256.KeyAgreement.PrivateKey(rawRepresentation: $0) } }
         settings = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) } ?? Settings()
+        key = settings.on ? self.load() : nil
     }
 
     public var isOn: Bool { lock.withLock { key != nil } }
     /// The ids of the projects whose agents may read the inbox.
     public var projects: Set<String> { lock.withLock { settings.projects } }
     public func setProjects(_ projects: Set<String>) throws {
-        try lock.withLock {
-            let next = Settings(projects: projects)
-            try Vault.writePrivate(try JSONEncoder().encode(next), to: url)
-            settings = next
-        }
+        try lock.withLock { try keep(Settings(on: settings.on, projects: projects)) }
+    }
+    /// Call it with the lock.
+    private func keep(_ next: Settings) throws {
+        try Vault.writePrivate(try JSONEncoder().encode(next), to: url)
+        settings = next
     }
 
-    /// Any environment of a ticked project counts.
-    public func mayRead(_ agent: Agent) -> Bool { lock.withLock { key != nil && !settings.projects.isDisjoint(with: agent.grants.keys) } }
+    /// Any environment of a ticked project counts. Which environments a project still has isn't known here, so check that too.
+    public func mayRead(_ agent: Agent) -> Bool { lock.withLock { key != nil && settings.projects.contains { agent.grants[$0]?.isEmpty == false } } }
 
     // MARK: The bucket. All of this waits for the network, so don't call it on the main thread.
 
-    /// Makes a new key pair. The Worker takes mail in as soon as the public key is in the bucket.
+    /// The Worker takes mail in as soon as the public key is in the bucket.
     public func turnOn(store: SyncStore) throws {
         try line.withLock {
             // A second key would leave the mails that are waiting unreadable.
             guard !isOn else { return }
-            let new = P256.KeyAgreement.PrivateKey()
+            // A key is left when an earlier try went wrong halfway. The Worker may have it, so it is used again.
+            let new = load() ?? P256.KeyAgreement.PrivateKey()
             try save(new.rawRepresentation)
-            do { try store.write(Self.keyFile, try JSONEncoder().encode(PublicKey(key: new.publicKey.x963Representation))) } catch { forget(); throw error }
-            lock.withLock { key = new }
+            do {
+                try store.write(Self.keyFile, try JSONEncoder().encode(PublicKey(key: new.publicKey.x963Representation)))
+                try lock.withLock { try keep(Settings(on: true, projects: settings.projects)); key = new }
+            } catch {
+                // A write that failed can still have arrived. The private key only goes once the Worker surely doesn't have the public one.
+                if (try? store.delete(Self.keyFile)) != nil { forget() }
+                throw error
+            }
         }
     }
 
-    /// The Worker's key goes first, so nothing new comes in, and the private key last, so it can be tried again when the bucket can't be reached.
-    public func turnOff(store: SyncStore) throws {
+    /// This Mac always ends up off, without access for anyone, also when there is no bucket any more or it can't be reached.
+    /// Then `stillInBucket` says what is left there. The Worker's key goes first, so nothing new comes in.
+    public func turnOff(store: () throws -> SyncStore) throws {
         try line.withLock {
-            try store.delete(Self.keyFile)
-            for name in try store.names() where name.hasPrefix("mail-") && name.hasSuffix(".bin") { try store.delete(name) }
-            // The next time starts without access for anyone.
-            try setProjects([])
-            forget()
-            lock.withLock { key = nil }
-            opened = [:]
+            let cleaned = Result {
+                let store = try store()
+                try store.delete(Self.keyFile)
+                for name in try store.names() where name.hasPrefix("mail-") && name.hasSuffix(".bin") { try store.delete(name) }
+            }
+            // Without the file it is off. Deleting that also works on a full disk.
+            lock.withLock { try? FileManager.default.removeItem(at: url); settings = Settings(); key = nil }
+            forget(); opened = [:]
+            guard case .success = cleaned else { throw MailboxProblem.stillInBucket }
         }
     }
 

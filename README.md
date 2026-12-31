@@ -116,11 +116,12 @@ It needs the vault in [R2](#r2) and the `passrat` Worker, see [The Cloudflare Wo
 5. Tick the projects whose agents may read the inbox. Ticking one needs Touch ID, and unticking it works at once.
 
 - An agent with access to a ticked project, in any environment, can list and read all mails **without asking you**. Other agents are refused. **Activity** shows who read which mail, by its subject and never its text.
-- A mail is written by a stranger, and can try to give an agent orders. PassRat marks its text as someone else's words and tells the agent to use only the code or link it was waiting for. That is a rule and not a lock.
+- A mail is written by a stranger, and can try to give an agent orders. PassRat marks it as someone else's words, with a mark that is new each time, and tells the agent to use only the code or link it was waiting for. That is a rule and not a lock.
 - The Worker can read a mail for the moment in which it encrypts it for this Mac. The key that opens it is in this Mac's Keychain, and needs no Touch ID, because agents may always read. Other software running as you could read the inbox too.
 - PassRat shows mails as plain text and loads nothing from them. Attachments aren't kept, only their names.
-- Mails go after 30 days. Mail over 5 MB is refused, and so is all mail while 500 are waiting. **Turn Off…** deletes every mail and unticks the projects.
+- Mails go after 30 days. Mail over 5 MB is refused, and so is all mail while 500 are waiting.
 - It works on one Mac. If you turn it on on a second one, new mails can only be read there.
+- **Turn Off…** deletes the key and every mail in the bucket, and unticks the projects. So turning it off on one Mac also switches it off for another Mac that turned it on later: that Mac still shows it as on, but gets no mail until you turn it off and on there. If the bucket can't be reached, the inbox is still off on this Mac, and PassRat tells you what is left in the bucket.
 
 ## Two Macs
 
