@@ -167,7 +167,7 @@ class MemberTests {
         }
     }
 
-    private fun member(line: Line) = Member(place, keys) { line }
+    private fun member(line: Line) = Member(place, MemPlace(), keys) { line }
 
     private fun joined(line: Line): Member {
         val member = member(line)

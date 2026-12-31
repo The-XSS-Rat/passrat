@@ -43,7 +43,7 @@ interface DeviceKeys {
  * Joins with a serial key and keeps what the owner shares up to date. The same steps as `Member.swift`.
  * Every call can wait for the network, except `state` and `shared`.
  */
-class Member(private val place: Place, private val keys: DeviceKeys, private val line: (String) -> MemberLine) {
+class Member(private val place: Place, mailPlace: Place, private val keys: DeviceKeys, private val line: (String) -> MemberLine) {
     sealed interface State {
         data object None : State
         /** The number appears once the owner's Mac proved that it made the serial key. */
@@ -77,12 +77,15 @@ class Member(private val place: Place, private val keys: DeviceKeys, private val
     /** The version of each file that was read, so an unchanged one isn't fetched again. */
     private var tags = mapOf<String, String>()
     private var wasCutOff = false
+    private val copies = Copies(mailPlace) { keys.sync }
 
     /** What is shared with this device now. Null until the owner approved it. */
     @Volatile var shared: Shared? = file?.let { now -> now.snapshot?.let { Shared.read(it, now.device) } }
         private set
     @Volatile var state: State = State.None
         private set
+    /** The mails of the sign-up inbox that are on this device, newest first. Empty until a sync read them. */
+    val mails: List<Mail> get() = copies.mails
 
     init { show() }
 
@@ -111,6 +114,8 @@ class Member(private val place: Place, private val keys: DeviceKeys, private val
         val owner = now.ownerId ?: return; val token = now.token ?: return
         val line = line(now.host)
         try {
+            // Before the network, so the mails that are here show without it.
+            copies.load()
             val knew = now.first != null
             if (!knew) {
                 val approved = line.files(token).keys.any { it.endsWith("_${now.device}.passrat-sync") }
@@ -170,6 +175,7 @@ class Member(private val place: Place, private val keys: DeviceKeys, private val
         }
         // After saving, so a failed one is fetched again.
         tags = seen
+        copies.fetch(now.device, list.keys) { line.file(it, token) }
         if (tooNew) throw MemberProblem.TooNew()
     }
 
@@ -187,7 +193,7 @@ class Member(private val place: Place, private val keys: DeviceKeys, private val
     private fun set(next: File) { place.save(next.json()); file = next; wasCutOff = false; show() }
 
     private fun forget() {
-        place.delete()
+        place.delete(); copies.forget()
         file = null; shared = null; pairing = null; sentCard = null; number = null; tags = emptyMap()
         show()
     }

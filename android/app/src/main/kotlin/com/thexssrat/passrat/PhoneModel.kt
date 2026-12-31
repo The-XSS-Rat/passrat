@@ -16,6 +16,7 @@ import com.thexssrat.passrat.core.Code
 import com.thexssrat.passrat.core.CodeKey
 import com.thexssrat.passrat.core.Digits
 import com.thexssrat.passrat.core.Item
+import com.thexssrat.passrat.core.Mail
 import com.thexssrat.passrat.core.Member
 import com.thexssrat.passrat.core.MemberProblem
 import com.thexssrat.passrat.core.Shared
@@ -34,6 +35,7 @@ class PassRatApp : Application() {
 class PhoneModel(private val app: Application) {
     var state by mutableStateOf<Member.State>(Member.State.None); private set
     var shared by mutableStateOf<Shared?>(null); private set
+    var mails by mutableStateOf<List<Mail>>(emptyList()); private set
     var unlocked by mutableStateOf(false); private set
     var busy by mutableStateOf(false); private set
     /** False without a PIN, pattern or password on the phone. The chip can't protect anything then. */
@@ -57,13 +59,13 @@ class PhoneModel(private val app: Application) {
 
     private fun open() {
         try {
-            member = Member(SealedFile(app), keys) { WorkerLine(workerAddress(it), "PassRat-Android") }
+            member = Member(SealedFile(app), SealedFile(app, "mail"), keys) { WorkerLine(workerAddress(it), "PassRat-Android") }
             broken = false
         } catch (_: Exception) { member = null; broken = true }
         refresh()
     }
 
-    private fun refresh() { state = member?.state ?: Member.State.None; shared = member?.shared }
+    private fun refresh() { state = member?.state ?: Member.State.None; shared = member?.shared; mails = member?.mails.orEmpty() }
 
     // Lock
 
@@ -149,7 +151,7 @@ class PhoneModel(private val app: Application) {
         approve(activity, "Erase PassRat on this phone", {}) {
             busy = true
             queue.execute {
-                val result = runCatching { member?.leave() ?: SealedFile(app).delete(); keys.delete() }.exceptionOrNull()?.let(::words).orEmpty()
+                val result = runCatching { member?.leave() ?: run { SealedFile(app).delete(); SealedFile(app, "mail").delete() }; keys.delete() }.exceptionOrNull()?.let(::words).orEmpty()
                 main.post { busy = false; problem = null; open(); note = result }
             }
         }

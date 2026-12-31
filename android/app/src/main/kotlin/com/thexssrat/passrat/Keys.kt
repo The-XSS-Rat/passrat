@@ -56,9 +56,9 @@ class ChipKeys : DeviceKeys {
     }
 }
 
-/** One file with everything but the keys, encrypted with a key from the chip and left out of backups. */
-class SealedFile(context: Context) : Place {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "vault"))
+/** A file encrypted with a key from the chip and left out of backups: "vault" with what is shared, "mail" with the mails. */
+class SealedFile(context: Context, name: String = "vault") : Place {
+    private val file = AtomicFile(File(context.noBackupFilesDir, name))
 
     private fun key(): SecretKey = chip.getKey("file", null) as SecretKey? ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE).run {
         init(KeyGenParameterSpec.Builder("file", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setKeySize(256)

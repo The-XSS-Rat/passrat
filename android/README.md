@@ -2,6 +2,14 @@
 
 Version 0.2.0, for Android 12 and newer. The phone joins with a serial key made on the Mac and gets only the logins, sign-in codes and projects you choose. It copies or shows them after a fingerprint, face or the phone's PIN. It can't add, change or delete anything, and doesn't show files. The same rules as the iPhone app.
 
+## Mailbox
+
+The **Mailbox** tab shows the mails of the Mac's sign-up inbox, newest first: sender, recipient, date, subject, text, the addresses of links and the names of attachments. It is all plain text. No link can be tapped, nothing is loaded from a mail, and attachments don't come along.
+
+- New mails arrive while PassRat is open, also when the Mac is off. The phone keeps the newest 100, encrypted. A mail deleted on the Mac, or older than 30 days, goes from the phone at the next sync.
+- While the inbox is on, every phone you approved gets the mails that arrive from then on. On the Mac you turn it off for one phone under **Devices** > **Edit** > **Sign-up inbox**. It then gets no new mails, and the ones it has go at the next sync.
+- Whoever can read this inbox can reset the accounts registered with it. Opening PassRat takes a fingerprint, face or PIN; reading a mail asks nothing more.
+
 ## Install
 
 1. Open `PassRat-Android.apk` on the phone. Android asks once to allow installing from the browser or file app you opened it with.
@@ -18,7 +26,7 @@ A new version is installed over the old one, and what was on the phone stays. Th
 ## How it is made
 
 - `core/` has the joining, syncing and opening, without anything of Android in it. It follows `Member.swift`, `Pairing.swift` and `SHARED-FORMAT-REPLY.md`; change them together.
-- `app/` has the screens and the keys. Values are sealed to a P-256 key in the phone's security chip, which the chip refuses to use unless the person approved in the last 10 seconds. Everything else is in one file, encrypted with another key from the chip and left out of backups.
+- `app/` has the screens and the keys. Values are sealed to a P-256 key in the phone's security chip, which the chip refuses to use unless the person approved in the last 10 seconds. Everything else is in two files, one with what is shared and one with the mails as they were fetched, both encrypted with another key from the chip and left out of backups. Each mail is encrypted for the chip's sync key, which needs no approval.
 - The clipboard is emptied after 45 seconds by a short foreground service, because Android pauses an app soon after another one is opened. It also empties what was copied after that, since an app can't look at the clipboard from the background.
 
 ## Build
