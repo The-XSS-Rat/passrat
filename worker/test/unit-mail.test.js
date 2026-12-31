@@ -369,3 +369,56 @@ test("a given ephemeral key goes first in the box", async () => {
   assert.equal(box.length, 65 + 12 + 2 + 16);
   assert.deepEqual(open(box, "a".repeat(32), mac), {});
 });
+
+/** Delivers one mail that must be taken, and gives the size of the Mac's box, the size of the plain JSON in it, and the mail. */
+async function measured(raw, options) {
+  const { env, mac } = await inbox(), sent = await deliver(env, message(raw, options));
+  assert.equal(sent.rejected, null);
+  const [name] = stored(env), box = await read(env, name), mail = open(box, name.slice(5, -4), mac);
+  return { box: box.length, size: box.length - 65 - 12 - 16, mail };
+}
+const word = (text) => `=?utf-8?B?${Buffer.from(text).toString("base64")}?=`;
+
+test("control characters are taken out of every field, and newlines and tabs stay", async () => {
+  const odd = "\u0000\u0001\u0008\u000B\u000C\u001F\u007F\u0080\u0085\u009F";
+  const file = lines("Content-Type: application/pdf", `Content-Disposition: attachment; filename="${word(`a${odd}b.pdf`)}"`, "", "x");
+  const raw = mixed(lines("Content-Type: text/plain; charset=utf-8", "", `one${odd}\r\n\ttwo\rthree\n\nfour`), file)
+    .replace("From: noreply@lab.example", "X-No: from").replace("Subject: Files", "Subject: " + word(`Co${odd}de\r\nnext\rlast\tend`));
+  const { mail } = await measured(raw, { from: `bo${odd}unce@lab.example` });
+  assert.deepEqual({ ...mail, at: 0 }, { at: 0, from: "bounce@lab.example", to: "registers@hackxpert.com", subject: "Code next last\tend", text: "one\n\ttwo\nthree\n\nfour", links: [], attachments: ["ab.pdf"] });
+  assert.equal((await measured(html("<p>a&#1;b&#x9F;c&#127;d</p>"))).mail.text, "abcd", "written as entities in a page");
+});
+
+test("an ordinary mail is kept as it is, with its newlines and tabs", async () => {
+  const { mail } = await measured(plain("Hi,\r\n\r\n\tThe code is 424242.\r\nBye"));
+  assert.equal(mail.text, "Hi,\n\n\tThe code is 424242.\nBye");
+  assert.equal(mail.subject, "Your code");
+});
+
+test("a mail of control characters gives a small box", async () => {
+  const { box, mail } = await measured(plain("\u0001".repeat(100000)));
+  assert.ok(box < 1000, `the box is ${box} bytes`);
+  assert.equal(mail.text, "");
+});
+
+test("the plain JSON is at most 256 KB, and its text is the start of the mail's", async () => {
+  const links = Array.from({ length: 50 }, (_, i) => `<a href="https://lab.example/${i}/${"l".repeat(2000)}"></a>`).join("");
+  const cases = [
+    ["four-byte characters", plain("\u{1F400}".repeat(100000)), "\u{1F400}".repeat(50000)],
+    ["three-byte characters", plain("\u20AC".repeat(100000)), "\u20AC".repeat(100000)],
+    ["quotes, two bytes each in JSON, beside long links", html('<p>' + '"'.repeat(100000) + '</p>' + links), null],
+    ["four-byte characters beside long links", html("<p>a" + "\u{1F400}".repeat(49000) + "</p>" + links), null],
+  ];
+  for (const [why, raw, text] of cases) {
+    const { size, mail } = await measured(raw);
+    assert.ok(size <= 262144, `${why}: ${size} bytes`);
+    assert.equal(mail.links.length, text === null ? 50 : 0, why);
+    assert.ok(mail.text.length > 1000 && mail.text.isWellFormed(), why);
+    if (text !== null) assert.ok(text.startsWith(mail.text), why);
+  }
+  // Cut no further than needed: one more character would not have fit.
+  const { size } = await measured(plain("\u20AC".repeat(100000)));
+  assert.ok(size > 262144 - 3, `${size} bytes`);
+  const rats = (await measured(html("<p>a" + "\u{1F400}".repeat(49000) + "</p>" + links))).mail.text;
+  assert.ok(/^a(\u{1F400})+$/u.test(rats), "a prefix, with no half character");
+});

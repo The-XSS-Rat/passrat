@@ -192,3 +192,13 @@ test("a file of a PC's own that isn't there is not found", async () => {
   const { token } = await (await redeemSerial(env, access, device)).json();
   assert.equal((await send(env, "GET", `/v1/files/${owner}_${device}.passrat-sync`, { token })).status, 404);
 });
+
+test("a device's list says when each copy came, in whole seconds", async () => {
+  const env = makeEnv(), { access } = await makeSerial(env), device = randomUUID();
+  const { token } = await (await redeemSerial(env, access, device)).json();
+  const names = ["a", "b"].map((c) => `mail-${c.repeat(32)}-${device}.bin`);
+  for (const [i, name] of names.entries()) { await put(env, name, "sealed"); env.VAULT.age("passrat/" + name, i * 3600); }
+  const listed = (await (await send(env, "GET", "/v1/files", { token })).json()).files;
+  assert.deepEqual(listed.map((f) => Object.keys(f).sort()), [["at", "name", "tag"], ["at", "name", "tag"]]);
+  assert.deepEqual(listed.map((f) => f.at), names.map((name) => Math.floor(env.VAULT.files.get("passrat/" + name).uploaded.getTime() / 1000)));
+});

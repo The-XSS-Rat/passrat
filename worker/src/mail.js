@@ -3,16 +3,22 @@
 // Each device on the Mac's list gets a copy of its own, mail-<id>-<device>.bin, that only that device's key opens.
 import PostalMime from "postal-mime";
 
-const FOLDER = "passrat/", LARGEST = 5 * 1024 * 1024, WAITING = 500, DEVICES = 50, PAGE = 1024 * 1024, CURVE = { name: "ECDH", namedCurve: "P-256" };
+const FOLDER = "passrat/", LARGEST = 5 * 1024 * 1024, WAITING = 500, DEVICES = 50, PAGE = 1024 * 1024, PLAIN = 256 * 1024, CURVE = { name: "ECDH", namedCurve: "P-256" };
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAIL = /^mail-[0-9a-f]{32}\.bin$/; // the Mac's copy of a mail, one for each mail
 const LOCAL = /^registers(\+[a-z0-9._-]{1,40})?$/;
+const CONTROLS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g; // all but newline and tab
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', nbsp: " " };
 
 const bytes = (text) => new TextEncoder().encode(text);
-const joined = (...parts) => new Uint8Array(parts.flatMap((part) => [...part]));
-// Cut off, never refused. Half a character left at the end is replaced, because the Mac can't read it.
-const cut = (value, limit) => String(value ?? "").slice(0, limit).toWellFormed();
+function joined(...parts) {
+  const all = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
+  let at = 0;
+  for (const part of parts) { all.set(part, at); at += part.length; }
+  return all;
+}
+// Without control characters, and cut off, never refused. Half a character left at the end is replaced, because the Mac can't read it.
+const cut = (value, limit) => String(value ?? "").replace(/\r\n?/g, "\n").replace(CONTROLS, "").slice(0, limit).toWellFormed();
 
 /** The box: the ephemeral public key (65), the iv (12), then AES-256-GCM's ciphertext and tag. Only the private key of `publicKey` opens it. */
 export async function seal(plain, id, publicKey, ephemeral) {
@@ -147,6 +153,17 @@ async function contents(message, env) {
   };
 }
 
+/** The mail as JSON, at most 256 KB, because every device keeps a copy. The end of the text goes first: all else is far smaller than that.
+ * It goes character by character, at most the 100,000 the text can have, so it takes no longer for a bigger mail. */
+function packed(mail) {
+  const plain = bytes(JSON.stringify(mail));
+  let over = plain.length - PLAIN;
+  if (over <= 0) return plain;
+  const characters = [...mail.text]; // whole characters, never half of one
+  while (over > 0 && characters.length) over -= bytes(JSON.stringify(characters.pop())).length - 2; // without its quotes
+  return bytes(JSON.stringify({ ...mail, text: characters.join("") }));
+}
+
 export async function takeMail(message, env) {
   if (!ours(message.to, env)) return message.setReject("No such address");
   if (message.rawSize > LARGEST) return message.setReject("Too large");
@@ -154,7 +171,7 @@ export async function takeMail(message, env) {
   if (!keys) return message.setReject("This inbox is off");
   if (await full(env)) return message.setReject("This inbox is full");
   const id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-  const plain = bytes(JSON.stringify(await contents(message, env)));
+  const plain = packed(await contents(message, env));
   await env.VAULT.put(`${FOLDER}mail-${id}.bin`, await seal(plain, id, keys.mac));
   // The Mac's copy is in by now, so a copy that fails costs only that device this mail.
   for (const [device, key] of keys.devices) {
