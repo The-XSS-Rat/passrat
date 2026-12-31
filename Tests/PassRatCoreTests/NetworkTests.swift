@@ -96,4 +96,30 @@ final class NetworkTests: XCTestCase {
         XCTAssertFalse(server.requests.contains { $0.path == "/followed" }); XCTAssertTrue(server.requests.allSatisfy { $0.headers["authorization"]?.hasPrefix("AWS4-HMAC-SHA256 Credential=made-up/") == true })
         XCTAssertThrowsError(try R2Store(place: R2Place(endpoint: LocalServer.nobody, bucket: "passrat"), key: R2Key(id: "a", secret: "b")).names()) { XCTAssertEqual($0 as? StoreProblem, .unreachable) }
     }
+
+    func testR2StoreForgetsWhatIsGone() throws {
+        let bucket = MadeUpBucket(), server = try serve { bucket.answer($0) }, store = R2Store(place: R2Place(endpoint: server.url, bucket: "passrat"), key: R2Key(id: "made-up", secret: "made-up"))
+        func comparesTag(_ name: String) throws -> Bool { XCTAssertEqual(try store.read(name), Data(name.utf8)); return server.requests.last?.headers["if-none-match"] != nil }
+        for name in ["a", "b"] { try store.write(name, Data(name.utf8)); XCTAssertFalse(try comparesTag(name)); XCTAssertTrue(try comparesTag(name)) }
+        // Another Mac or the Worker deletes one, and the next list drops it from memory.
+        bucket.files["a"] = nil; XCTAssertEqual(try store.names(), ["b"]); bucket.files["a"] = Data("a".utf8)
+        XCTAssertFalse(try comparesTag("a")); XCTAssertTrue(try comparesTag("b"), "what is still there stays")
+    }
+
+    /// Sync and mail use one store on several threads.
+    func testR2StoreOnSeveralThreads() throws {
+        let bucket = MadeUpBucket(), server = try serve { bucket.answer($0) }, store = R2Store(place: R2Place(endpoint: server.url, bucket: "passrat"), key: R2Key(id: "made-up", secret: "made-up"))
+        let lock = NSLock(); var wrong = 0
+        func everywhere(_ work: (String) throws -> Bool) {
+            DispatchQueue.concurrentPerform(iterations: 12) { number in if (try? work("file-\(number)")) != true { lock.withLock { wrong += 1 } } }
+        }
+        everywhere { name in
+            let data = Data(name.utf8); try store.write(name, data)
+            let first = try store.read(name); _ = try store.names(); let second = try store.read(name)
+            return first == data && second == data
+        }
+        // Apart, because the made-up list can't lose a file between two of its pages.
+        everywhere { try store.delete($0); return try store.read($0) == nil }
+        XCTAssertEqual(wrong, 0); XCTAssertEqual(bucket.files, [:])
+    }
 }

@@ -72,8 +72,10 @@ public final class R2Store: SyncStore {
     private let place: R2Place
     private let key: R2Key
     private let session: URLSession
-    /// The last version of each file, so an unchanged one isn't sent again.
+    /// The last version of each file, so an unchanged one isn't sent again. Sync, phones and agents that read mail use one store at
+    /// the same time, so only touch it with the lock. Never hold that while waiting for the network.
     private var known: [String: (tag: String, data: Data)] = [:]
+    private let lock = NSLock()
 
     /// A redirect would send the signed request to another address.
     private final class NoRedirects: NSObject, URLSessionTaskDelegate {
@@ -102,20 +104,23 @@ public final class R2Store: SyncStore {
             guard token != next else { break }
             next = token
         } while next != nil
+        // What is gone needs no memory any more. If a file came in just now, the only cost is that it's sent once more.
+        let there = Set(found)
+        lock.withLock { known = known.filter { there.contains($0.key) } }
         return found
     }
 
     public func read(_ name: String) throws -> Data? {
-        let old = known[name]
+        let old = lock.withLock { known[name] }
         let (status, data, tag) = try send("GET", name, headers: old.map { ["If-None-Match": $0.tag] } ?? [:])
         if status == 304, let old { return old.data }
-        guard status == 200 else { known[name] = nil; return nil }
-        if let tag, data.count < 5_000_000 { known[name] = (tag, data) }
+        guard status == 200 else { lock.withLock { known[name] = nil }; return nil }
+        if let tag, data.count < 5_000_000 { lock.withLock { known[name] = (tag, data) } }
         return data
     }
 
     public func write(_ name: String, _ data: Data) throws { _ = try send("PUT", name, body: data) }
-    public func delete(_ name: String) throws { known[name] = nil; _ = try send("DELETE", name) }
+    public func delete(_ name: String) throws { lock.withLock { known[name] = nil }; _ = try send("DELETE", name) }
     public func has(_ name: String) throws -> Bool { try send("HEAD", name).status == 200 }
 
     /// Tries everything PassRat needs, with a file of random bytes.

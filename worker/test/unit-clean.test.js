@@ -67,3 +67,14 @@ test("the nightly cleanup deletes in batches of 500, and asks the bucket for not
   assert.deepEqual(calls, [500, 1]);
   assert.equal(env.VAULT.files.size, 0, "all 501 are gone");
 });
+
+test("the nightly cleanup removes mail older than 30 days, and never the inbox's key", async () => {
+  const env = makeEnv(), old = `mail-${hexId(16)}.bin`, fresh = `mail-${hexId(16)}.bin`;
+  await put(env, old, "sealed"); await ago(env, old, 31 * DAY);
+  await put(env, fresh, "sealed"); await ago(env, fresh, 29 * DAY);
+  await put(env, "mail-key.json", { key: "made up" }); await ago(env, "mail-key.json", 400 * DAY);
+  await night(env);
+  assert.ok(!(await has(env, old)), "older than 30 days");
+  assert.ok(await has(env, fresh), "newer stays");
+  assert.ok(await has(env, "mail-key.json"), "the key stays, or the inbox would turn itself off");
+});

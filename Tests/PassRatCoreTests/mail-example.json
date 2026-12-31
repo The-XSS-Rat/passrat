@@ -1,0 +1,18 @@
+{
+  "privateKey": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+  "id": "80e3efbf8f8a078f05f0d9322cd3713a",
+  "box": "BDZiM9LPqXrttO/owVxaqWkfMG/zrlI7i2dUGjsCiNahZ+jHTrBK2GQErPZalpd4/QeeTpJtAYIS1/EuYCgIvNA6WKKNv/eoKm1c3sPSV4e9ozc4TC36XpA/U3JvG7beX2ifeYTXu2Cnow+VfL093t226SJVTweE0UxJsUPgWa0EXIwZheIqGx7E1ExxhaY3n2/UoFkqt2/dJu2jSbd+hJrKbkB/o3nfZ1OPTvtNoiCDRJqaya3rUGjOXvq16fRc9K4VwmTOd9hCZY5vJv1x0yCNSafB4DwofElRZjLjyeye92xc3jRou5UPaiv9E1U5ebjK26vz6fb4QwbUzHWC1B46zH4TeDflIIKA3NarEIXoicjmlCxXlrO0gkev4mev/GfTUTgRlC3vjffL2tGS8XdhuduiFbFdJ/G//dZUR/rRcYJYyhOxnxtEGky7qfBS6MSt6/if9DBjHxPVJPKj1wyLTvtQjwrWdMcbq1Bdvc31iYACog==",
+  "mail": {
+    "at": 1798675200,
+    "from": "noreply@lab.example",
+    "to": "registers+lab1@hackxpert.com",
+    "subject": "Your lab code",
+    "text": "Your code is 424242.\nOr press confirm (https://lab.example/confirm?code=424242)",
+    "links": [
+      "https://lab.example/confirm?code=424242"
+    ],
+    "attachments": [
+      "welcome.pdf"
+    ]
+  }
+}

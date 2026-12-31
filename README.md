@@ -101,6 +101,28 @@ On a phone or another device with a serial key, the codes are off until you turn
 - With the password and the code in one place, someone who can open PassRat has both. That goes for a phone too, once you share both with it. For your most important accounts, such as your email, you can leave the code on your phone only.
 - A code isn't tied to a site like a password in PassRat is. Look at the address before you paste one or fill it in. The button in Chrome names the site for that reason.
 
+## Sign-up inbox
+
+Agents can make accounts for you, for example in your own labs. The site then mails a code or a link. Under **Mailbox**, PassRat has an inbox for those mails that agents can read, so they can go on without you.
+
+**Use it only for lab and test accounts.** Whoever can read this inbox can reset the password of every account registered with it. Never use it for GitHub, Cloudflare, Google, payment or other real accounts.
+
+It needs the vault in [R2](#r2) and the `passrat` Worker, see [The Cloudflare Workers](#the-cloudflare-workers). To set it up:
+
+1. In the Cloudflare dashboard, under **Compute** > **Email Service** > **Email Routing**, turn on Email Routing for hackxpert.com. In its **Settings**, turn on subaddressing, so `registers+shop1@hackxpert.com` works too.
+2. In `worker/`, run `npm install` and `npx wrangler deploy`. This also makes the rule that sends `registers@hackxpert.com` to the Worker.
+3. In PassRat, choose **Mailbox** and **Turn On…**, and approve with Touch ID. Until then the Worker refuses all mail.
+4. In Google, forward `registers@thexssrat.com` to `registers@hackxpert.com`. If Google sends a mail to confirm that, it comes in under **Mailbox**.
+5. Tick the projects whose agents may read the inbox. Ticking one needs Touch ID, and unticking it works at once.
+
+- An agent with access to a ticked project, in any environment, can list and read all mails **without asking you**. Other agents are refused. **Activity** shows who read which mail, by its subject and never its text.
+- A mail is written by a stranger, and can try to give an agent orders. PassRat marks it as someone else's words, with a mark that is new each time, and tells the agent to use only the code or link it was waiting for. That is a rule and not a lock.
+- The Worker can read a mail for the moment in which it encrypts it for this Mac. The key that opens it is in this Mac's Keychain, and needs no Touch ID, because agents may always read. Other software running as you could read the inbox too.
+- PassRat shows mails as plain text and loads nothing from them. Attachments aren't kept, only their names.
+- Mails go after 30 days. Mail over 5 MB is refused, and so is all mail while 500 are waiting.
+- It works on one Mac. If you turn it on on a second one, new mails can only be read there.
+- **Turn Off…** deletes the key and every mail in the bucket, and unticks the projects. So turning it off on one Mac also switches it off for another Mac that turned it on later: that Mac still shows it as on, but gets no mail until you turn it off and on there. If the bucket can't be reached, the inbox is still off on this Mac, and PassRat tells you what is left in the bucket.
+
 ## Two Macs
 
 Both Macs can share one vault through iCloud Drive. This also works when one of them has its vault in R2.
@@ -256,7 +278,7 @@ PassRat can send your phone an alert when it needs you on the Mac: Claude has a 
 
 `worker/` holds two small Workers for your own Cloudflare account. Neither has a key that opens anything.
 
-- `passrat` hands out one-time links and passes encrypted files to devices with a serial key. It is public and limits requests.
+- `passrat` hands out one-time links, passes encrypted files to devices with a serial key and takes in mail for the [sign-up inbox](#sign-up-inbox). It is public and limits requests.
 - `passrat-admin` is a page with the devices, serial keys, links, storage and recent activity, and buttons to end them. It shows short codes instead of names, because names are encrypted. PassRat shows the same codes. It refuses everyone until Cloudflare Access is set up.
 
 To put them online:

@@ -5,7 +5,9 @@
 //   phone-<id>.json   {expires}  a QR code for phone alerts, see phone.js. The phone's encrypted answer becomes phone-<id>.bin.
 //   ask-<id>.bin      the open questions for a phone, encrypted. While it's there, the phone may leave reply-<id>-<question>.bin.
 // The Worker writes what happened, for the owner to see: used-<id>.json and opened-<id>.json.
+//   mail-key.json     {key}           the Mac's public key for the sign-up inbox. Deleting it turns the inbox off. Mail becomes mail-<id>.bin, see mail.js.
 import { DurableObject } from "cloudflare:workers";
+import { takeMail } from "./mail.js";
 import { page } from "./page.js";
 import { phonePage } from "./phone.js";
 
@@ -174,7 +176,7 @@ async function reply(request, env, id, question) {
   return json({});
 }
 
-/** Every night: links past their date, opened ones that were left, old QR codes for phones, old questions and answers, unused serials past their date, and changes of devices that were cut off. */
+/** Every night: links past their date, opened ones that were left, old QR codes for phones, old questions and answers, unused serials past their date, mail after 30 days, and changes of devices that were cut off. */
 async function clean(env) {
   const gone = [];
   for await (const { name } of list(env, "link-")) {
@@ -189,6 +191,8 @@ async function clean(env) {
   for await (const { name } of list(env, "serial-")) {
     if (!((await readJSON(env, name))?.expires > now()) && !(await env.VAULT.head(`${FOLDER}used-${name.slice(7)}`))) gone.push(name);
   }
+  // Only the mails, not mail-key.json, which stays while the inbox is on.
+  for await (const { name, at } of list(env, "mail-")) if (name.endsWith(".bin") && at < now() - 30 * DAY) gone.push(name);
   const left = [];
   for await (const { name } of list(env, "")) if (name.endsWith(".passrat-changes")) left.push(name);
   if (left.length) {
@@ -220,5 +224,6 @@ export default {
       return fail("not_found", 404);
     } catch { return fail("failed", 500); } // no details, and nothing in a log
   },
+  async email(message, env) { await takeMail(message, env); },
   async scheduled(_, env, ctx) { ctx.waitUntil(clean(env)); },
 };
