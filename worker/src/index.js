@@ -5,14 +5,15 @@
 //   phone-<id>.json   {expires}  a QR code for phone alerts, see phone.js. The phone's encrypted answer becomes phone-<id>.bin.
 //   ask-<id>.bin      the open questions for a phone, encrypted. While it's there, the phone may leave reply-<id>-<question>.bin.
 // The Worker writes what happened, for the owner to see: used-<id>.json and opened-<id>.json.
-//   mail-key.json     {key}           the Mac's public key for the sign-up inbox. Deleting it turns the inbox off. Mail becomes mail-<id>.bin, see mail.js.
+//   mail-key.json     {key, devices}  the Mac's public key for the sign-up inbox. Deleting it turns the inbox off. Mail becomes mail-<id>.bin, see mail.js.
+//                                    `devices` lists [{id, key}]: each gets its own mail-<id>-<device>.bin, which only that device may read.
 import { DurableObject } from "cloudflare:workers";
-import { takeMail } from "./mail.js";
+import { takeMail, UUID } from "./mail.js";
 import { page } from "./page.js";
 import { phonePage } from "./phone.js";
 
 const FOLDER = "passrat/", REPLIES = 20, CARD_LIMIT = 64 * 1024, CHANGES_LIMIT = 256 * 1024, PHONE_LIMIT = 8192, DAY = 86400;
-const HEX = /^[0-9a-f]{64}$/, UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const HEX = /^[0-9a-f]{64}$/;
 const SAFE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" };
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -82,7 +83,8 @@ async function member(request, env) {
 
 // Saved files are never listed. Their random id is only in the encrypted list of who may open them, and so is their key.
 const SAVED = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.passrat-file$/;
-const mayRead = (who, name) => name === `${who.owner}.passrat-mac` || (name.endsWith(`_${who.device}.passrat-sync`) && UUID.test(name.slice(0, 36)) && name.length === 86);
+const mayRead = (who, name) => name === `${who.owner}.passrat-mac` || (name.endsWith(`_${who.device}.passrat-sync`) && UUID.test(name.slice(0, 36)) && name.length === 86)
+  || (name.endsWith(`-${who.device}.bin`) && /^mail-[0-9a-f]{32}-/.test(name) && name.length === 78); // its own copy of a mail
 
 async function* list(env, prefix) {
   let cursor;

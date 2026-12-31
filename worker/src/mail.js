@@ -1,8 +1,11 @@
 // The sign-up inbox. Cloudflare's Email Routing hands each mail to takeMail, which encrypts it for the Mac's public key and stores it.
 // Nothing readable goes to the bucket and nothing goes to a log. The Mac alone has the key that opens mail-<id>.bin.
+// Each device on the Mac's list gets a copy of its own, mail-<id>-<device>.bin, that only that device's key opens.
 import PostalMime from "postal-mime";
 
-const FOLDER = "passrat/", LARGEST = 5 * 1024 * 1024, WAITING = 500, PAGE = 1024 * 1024, CURVE = { name: "ECDH", namedCurve: "P-256" };
+const FOLDER = "passrat/", LARGEST = 5 * 1024 * 1024, WAITING = 500, DEVICES = 50, PAGE = 1024 * 1024, CURVE = { name: "ECDH", namedCurve: "P-256" };
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const MAIL = /^mail-[0-9a-f]{32}\.bin$/; // the Mac's copy of a mail, one for each mail
 const LOCAL = /^registers(\+[a-z0-9._-]{1,40})?$/;
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', nbsp: " " };
 
@@ -11,11 +14,11 @@ const joined = (...parts) => new Uint8Array(parts.flatMap((part) => [...part]));
 // Cut off, never refused. Half a character left at the end is replaced, because the Mac can't read it.
 const cut = (value, limit) => String(value ?? "").slice(0, limit).toWellFormed();
 
-/** The box: the ephemeral public key (65), the iv (12), then AES-256-GCM's ciphertext and tag. Only the Mac's private key opens it. */
+/** The box: the ephemeral public key (65), the iv (12), then AES-256-GCM's ciphertext and tag. Only the private key of `publicKey` opens it. */
 export async function seal(plain, id, publicKey, ephemeral) {
   ephemeral ??= await crypto.subtle.generateKey(CURVE, false, ["deriveBits"]);
-  const mac = await crypto.subtle.importKey("raw", publicKey, CURVE, false, []);
-  const shared = await crypto.subtle.deriveBits({ name: "ECDH", public: mac }, ephemeral.privateKey, 256);
+  const reader = await crypto.subtle.importKey("raw", publicKey, CURVE, false, []);
+  const shared = await crypto.subtle.deriveBits({ name: "ECDH", public: reader }, ephemeral.privateKey, 256);
   const sender = new Uint8Array(await crypto.subtle.exportKey("raw", ephemeral.publicKey)), iv = crypto.getRandomValues(new Uint8Array(12));
   const material = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveBits"]);
   const secret = await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: joined(bytes("passrat-mail-v1"), sender, publicKey) }, material, 256);
@@ -24,12 +27,26 @@ export async function seal(plain, id, publicKey, ephemeral) {
   return joined(sender, iv, new Uint8Array(sealed));
 }
 
-/** The Mac's public key, or nothing while the inbox is off. */
-async function macKey(env) {
+/** A public key from its base64. Throws at what isn't a 65-byte point on the curve. */
+async function publicKey(text) {
+  const key = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  await crypto.subtle.importKey("raw", key, CURVE, false, []); // refuses what isn't a point on the curve
+  if (key.length !== 65) throw new Error();
+  return key;
+}
+
+/** The Mac's public key and the devices that read along, or nothing while the inbox is off.
+ * A bad entry is skipped, so it never costs anyone a mail. The first 50 good ones count. */
+async function readers(env) {
   try {
-    const key = Uint8Array.from(atob((await (await env.VAULT.get(FOLDER + "mail-key.json")).json()).key), (c) => c.charCodeAt(0));
-    await crypto.subtle.importKey("raw", key, CURVE, false, []); // refuses what isn't a point on the curve
-    return key.length === 65 ? key : null;
+    const file = await (await env.VAULT.get(FOLDER + "mail-key.json")).json(), mac = await publicKey(file.key), devices = new Map();
+    for (const entry of Array.isArray(file.devices) ? file.devices : []) {
+      if (devices.size === DEVICES) break;
+      const id = entry?.id;
+      if (typeof id !== "string" || !UUID.test(id) || devices.has(id)) continue;
+      try { devices.set(id, await publicKey(entry.key)); } catch { continue; }
+    }
+    return { mac, devices };
   } catch { return null; }
 }
 
@@ -37,7 +54,7 @@ async function full(env) {
   let cursor, waiting = 0;
   do {
     const found = await env.VAULT.list({ prefix: FOLDER + "mail-", cursor });
-    waiting += found.objects.filter((file) => file.key.endsWith(".bin")).length;
+    waiting += found.objects.filter((file) => MAIL.test(file.key.slice(FOLDER.length))).length; // the devices' copies don't count
     cursor = found.truncated ? found.cursor : undefined;
   } while (cursor);
   return waiting >= WAITING;
@@ -117,7 +134,7 @@ function fromHTML(html) {
   return { text, links };
 }
 
-/** What the Mac gets to see of a mail. Attachments are dropped, only their names stay.
+/** What the Mac and the devices get to see of a mail. Attachments are dropped, only their names stay.
  * The text of an HTML mail is always made here, because the parser's own text of it shows links of every kind.
  * Only the first megabyte of HTML is read, so no mail can use up the Worker's memory. */
 async function contents(message, env) {
@@ -133,9 +150,14 @@ async function contents(message, env) {
 export async function takeMail(message, env) {
   if (!ours(message.to, env)) return message.setReject("No such address");
   if (message.rawSize > LARGEST) return message.setReject("Too large");
-  const key = await macKey(env);
-  if (!key) return message.setReject("This inbox is off");
+  const keys = await readers(env);
+  if (!keys) return message.setReject("This inbox is off");
   if (await full(env)) return message.setReject("This inbox is full");
   const id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-  await env.VAULT.put(`${FOLDER}mail-${id}.bin`, await seal(bytes(JSON.stringify(await contents(message, env))), id, key));
+  const plain = bytes(JSON.stringify(await contents(message, env)));
+  await env.VAULT.put(`${FOLDER}mail-${id}.bin`, await seal(plain, id, keys.mac));
+  // The Mac's copy is in by now, so a copy that fails costs only that device this mail.
+  for (const [device, key] of keys.devices) {
+    try { await env.VAULT.put(`${FOLDER}mail-${id}-${device}.bin`, await seal(plain, id, key)); } catch {}
+  }
 }
