@@ -23,6 +23,8 @@ public struct Person: Codable, Equatable, Identifiable {
     var isValid: Bool {
         Project.isName(name) && UUID(uuidString: id) != nil && [publicKey, syncKey].allSatisfy { (try? P256.KeyAgreement.PublicKey(x963Representation: $0)) != nil }
     }
+    /// The Worker can encrypt for it.
+    var canReadMail: Bool { UUID(uuidString: id) != nil && (try? P256.KeyAgreement.PublicKey(x963Representation: syncKey)) != nil }
     func mayOpen<T: Sealed>(_ item: T) -> Bool { !shared.isDisjoint(with: item.scopes) }
     func isNewer(than other: Person) -> Bool { (changedAt, changedOn) > (other.changedAt, other.changedOn) }
 }
@@ -34,9 +36,18 @@ extension Vault {
     public var people: [Person] { contents.people.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) } }
 
     /// The devices that read the sign-up inbox: all of them, except those the owner took out. The Worker takes 50.
-    public var mailReaders: [Mailbox.Reader] {
-        // The Worker knows ids in lower case only. In a fixed order, so the same devices make the same list.
-        Array(contents.people.filter { !$0.shared.contains(Sharing.noMailbox) }.map { Mailbox.Reader(id: $0.id.lowercased(), key: $0.syncKey) }.sorted { $0.id < $1.id }.prefix(50))
+    public var mailReaders: [Mailbox.Reader] { Array(allMailReaders.prefix(Mailbox.mostReaders)) }
+    /// How many more should read it than can.
+    public var mailReadersLeftOut: Int { max(0, allMailReaders.count - Mailbox.mostReaders) }
+    /// Whether this device is among those that can when it should read the inbox. Without one it is about a device that is still to come,
+    /// which can also take the place of another.
+    public func hasMailPlace(_ person: Person? = nil) -> Bool {
+        let id = person?.id.lowercased()
+        return allMailReaders.filter { $0.id != id && (id == nil || $0.id < id!) }.count < Mailbox.mostReaders
+    }
+    private var allMailReaders: [Mailbox.Reader] {
+        // The Worker knows ids in lower case only, and skips what it can't use. In a fixed order, so the same devices make the same list.
+        contents.people.filter { !$0.shared.contains(Sharing.noMailbox) && $0.canReadMail }.map { Mailbox.Reader(id: $0.id.lowercased(), key: $0.syncKey) }.sorted { $0.id < $1.id }
     }
 
     /// How many shared items this person should be able to open but can't yet, because another Mac saved them

@@ -30,6 +30,7 @@ struct PeopleView: View {
                                 if let number = serial.number {
                                     Text(number).font(.title.monospacedDigit())
                                     Text("Allow it only when \(serial.name) shows the same number. If it isn't with you, ask by phone or in person.").foregroundStyle(.secondary)
+                                    if hasInbox && serial.readsMail { words("It may then also read every mail in the sign-up inbox, and so reset the accounts registered with it. You can turn that off with Edit, once it is allowed.").foregroundStyle(.orange) }
                                 } else { Text(serial.used ? "The serial key was used. Waiting for the device to show a number." : "Not used yet. Works until \(serial.expires.formatted(date: .abbreviated, time: .shortened)).").foregroundStyle(.secondary) }
                                 Text("Code \(serial.code)").font(.caption).foregroundStyle(.secondary)
                             }
@@ -67,12 +68,15 @@ struct PeopleView: View {
         } message: { Text("\($0.name) gets nothing new from now on, and the device deletes what you shared when it next connects. If it's lost or someone else's, replace the passwords and keys it could open, because those may have been read. PassRat marks the secrets and files. It can come back later with a new serial key.") }
     }
 
+    private var hasInbox: Bool { app.service.mailbox?.isOn == true }
+
     private func summary(_ person: Person) -> String {
         let projects = app.projects.filter { person.shared.contains($0.id) }.map(\.name), all = person.shared.contains(Sharing.logins)
         // A single item under something shared whole adds nothing.
         let rest = person.shared.filter { scope in scope.contains("/") && !(all && scope.hasPrefix("login/")) && !person.shared.contains(String(scope.prefix { $0 != "/" })) }.count
         let parts = (all ? ["All logins"] : []) + (person.shared.contains(Sharing.codes) ? ["All sign-in codes"] : []) + (projects.isEmpty ? [] : ["All of \(projects.joined(separator: ", "))"]) + (rest == 0 ? [] : ["\(rest) single \(rest == 1 ? "item" : "items")"])
-        return parts.isEmpty ? "Nothing shared" : parts.joined(separator: ", and ")
+        let inbox = hasInbox && app.vault.mailReaders.contains { $0.id == person.id.lowercased() } ? ["Sign-up inbox"] : []
+        return parts.isEmpty && inbox.isEmpty ? "Nothing shared" : (parts + inbox).joined(separator: ", and ")
     }
 }
 
@@ -131,12 +135,16 @@ struct EditsChoice: View {
 /// On for every device until the owner turns it off. Only there while this Mac has the inbox.
 struct MailboxChoice: View {
     @ObservedObject var app: AppModel
+    /// Nothing for a device that is still to come.
+    var person: Person?
     @Binding var shared: Set<String>
 
     var body: some View {
         if app.service.mailbox?.isOn == true {
             Toggle("Sign-up inbox", isOn: Binding(get: { !shared.contains(Sharing.noMailbox) }, set: { if $0 { shared.remove(Sharing.noMailbox) } else { shared.insert(Sharing.noMailbox) } }))
-            if shared.contains(Sharing.noMailbox) { words("This device can't read the sign-up inbox. Mails it already fetched disappear there the next time it syncs.").font(.callout).foregroundStyle(.secondary) } else {
+            if shared.contains(Sharing.noMailbox) { words("This device can't read the sign-up inbox. Mails it already fetched disappear there the next time it syncs.").font(.callout).foregroundStyle(.secondary) } else if !app.vault.hasMailPlace(person) {
+                words("Only \(Mailbox.mostReaders) devices can read the sign-up inbox, and this one may not be among them. Turn it off for another one first.").font(.callout).foregroundStyle(.orange)
+            } else {
                 words("This device can read every mail in the sign-up inbox, and so reset the accounts registered with it.").font(.callout).foregroundStyle(.orange)
             }
         }
@@ -157,7 +165,7 @@ struct EditPersonView: View {
             Text("What \(person.name) may open").font(.headline)
             TextField("Name", text: $name)
             ShareChoice(app: app, shared: $shared)
-            MailboxChoice(app: app, shared: $shared)
+            MailboxChoice(app: app, person: person, shared: $shared)
             EditsChoice(edits: $edits, shared: shared)
             words("Something you turn off may have been opened already. PassRat marks secrets and files, so you know what to replace.").foregroundStyle(.secondary)
             if !model.note.isEmpty { words(model.note).foregroundStyle(.red) }

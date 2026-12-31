@@ -182,9 +182,17 @@ final class PeopleViewTests: AppCase {
 
         var serial = ""; share.makeSerial("Sam", [Sharing.logins], edits: false) { serial = $0 }; wait { !serial.isEmpty }
         _ = try joinDevice(serial, on: sharing, line: line, directory: dir.appendingPathComponent("sam")); wait { self.share.sync(); return self.share.state.serials.contains { $0.number != nil } }
-        share.allow(try XCTUnwrap(share.state.serials.first)); wait { !self.vault.people.isEmpty }; model.reload()
-        let stage = Stage(PeopleView(model: share, join: try idleJoin(), app: model)); XCTAssertEqual(vault.mailReaders.count, 1)
+        // Said before the device is let in.
+        let stage = Stage(PeopleView(model: share, join: try idleJoin(), app: model)); XCTAssertTrue(stage.has("It may then also read every mail in the sign-up inbox"))
+        stage.press("Allow…"); wait { !self.vault.people.isEmpty }; model.reload(); XCTAssertEqual(vault.mailReaders.count, 1); XCTAssertTrue(stage.wait { stage.has("All logins, and Sign-up inbox") })
         stage.press("Edit…"); let form = try stage.sheet(); XCTAssertTrue(form.has(sentence)); form.press("Sign-up inbox"); form.close(with: "Save…")
-        XCTAssertEqual(vault.people.first?.shared, [Sharing.logins, Sharing.noMailbox]); XCTAssertEqual(vault.mailReaders, []); model.reload(); XCTAssertTrue(stage.wait { stage.has("All logins") }); XCTAssertFalse(stage.has("no-mailbox"))
+        XCTAssertEqual(vault.people.first?.shared, [Sharing.logins, Sharing.noMailbox]); XCTAssertEqual(vault.mailReaders, []); model.reload(); XCTAssertTrue(stage.wait { !stage.has("Sign-up inbox") }); XCTAssertTrue(stage.has("All logins")); XCTAssertFalse(stage.has("no-mailbox"))
+    }
+
+    func testADeviceThatIsLeftOutOfTheInboxIsSaid() throws {
+        try moveToCloud(); try service.mailbox!.turnOn(store: bucket); try fillInbox(51); let people = vault.people.sorted { $0.id < $1.id }
+        func text(_ person: Person?) -> Stage { Stage(MailboxChoice(app: model, person: person, shared: .constant([]))) }
+        for person in [people[50], nil] { XCTAssertTrue(text(person).has("Only 50 devices can read the sign-up inbox")); XCTAssertFalse(text(person).has("This device can read every mail")) }
+        XCTAssertTrue(text(people[49]).has("This device can read every mail"))
     }
 }

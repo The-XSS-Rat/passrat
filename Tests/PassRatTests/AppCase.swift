@@ -24,9 +24,14 @@ struct SoftKey: VaultKey {
 final class MemoryBucket: SyncStore {
     private let lock = NSLock()
     private var held: [String: Data] = [:]
-    var files: [String: Data] { get { lock.withLock { held } } set { lock.withLock { held = newValue } } }
+    /// A change of one file holds the lock from start to end, so it never undoes one that another thread makes.
+    var files: [String: Data] {
+        get { lock.withLock { held } }
+        _modify { lock.lock(); defer { lock.unlock() }; yield &held }
+    }
+    private var thrown: Error?
     /// Thrown by every call while it is set.
-    var problem: Error?
+    var problem: Error? { get { lock.withLock { thrown } } set { lock.withLock { thrown = newValue } } }
     private func check() throws { if let problem { throw problem } }
     func names() throws -> [String] { try check(); return Array(files.keys) }
     func read(_ name: String) throws -> Data? { try check(); return files[name] }

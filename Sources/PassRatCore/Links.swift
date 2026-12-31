@@ -108,6 +108,8 @@ public struct SerialState: Equatable, Identifiable {
     public let used: Bool
     /// The number both screens should show, once the PC proved that it has the serial key.
     public let number: String?
+    /// The owner didn't take the sign-up inbox out when they made the key.
+    public let readsMail: Bool
     public var code: String { String(id.prefix(6)).uppercased() }
 }
 
@@ -280,7 +282,7 @@ extension Sharing {
 
     func showSerials() { show(serials: waitingSerials) }
     private func show(serials: [WaitingSerial]) {
-        let states = serials.map { SerialState(id: $0.id, name: $0.name, expires: $0.expires, used: $0.device != nil, number: match(for: $0)?.number) }
+        let states = serials.map { SerialState(id: $0.id, name: $0.name, expires: $0.expires, used: $0.device != nil, number: match(for: $0)?.number, readsMail: !$0.shared.contains(Sharing.noMailbox)) }
         tell { $0.serials = states }
     }
 

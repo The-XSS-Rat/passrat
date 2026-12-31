@@ -133,7 +133,7 @@ struct MainView: View {
                     switch model.section ?? .logins {
                     case .logins: LoginsView(model: model)
                     case .codes: CodesView(model: model)
-                    case .mailbox: MailboxView(model: model, join: join)
+                    case .mailbox: MailboxView(model: model, share: share, join: join)
                     case .registration: RegistrationView(service: model.service)
                     case .projects: ProjectsView(model: model)
                     case .github: GitHubView(model: model.github, app: model)

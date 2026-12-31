@@ -4,7 +4,8 @@ import Foundation
 /// What a member's device asks the Worker. Tests use one without a network.
 public protocol MemberLine {
     func redeem(access: Data, device: String) throws -> (token: String, owner: String, proof: Data)
-    func files(token: String) throws -> [(name: String, tag: String)]
+    /// `at` is when each file was uploaded, in seconds since 1970. An older Worker doesn't say it, and then it is 0.
+    func files(token: String) throws -> [(name: String, tag: String, at: Double)]
     /// Nil when there is no such file.
     func file(_ name: String, token: String) throws -> Data?
     func put(card: Data, token: String) throws
@@ -132,11 +133,11 @@ public final class Member {
     public func sync() throws {
         try lock.withLock {
             guard let now = file, let ownerId = now.ownerId else { return }
-            copies.load(); show()
+            try copies.load(for: now.device); show()
             guard let token = try tokens.load() else { throw MemberProblem.keychain }
             let line = line(now.host)
             // Nil until the Worker gave its list, so a problem never looks like an empty one.
-            var names: [String]?
+            var list: [(name: String, at: Double)]?
             do {
                 if now.first == nil {
                     let approved = try line.files(token: token).contains { $0.name.hasSuffix("_\(now.device).passrat-sync") }
@@ -144,13 +145,13 @@ public final class Member {
                     // The Mac took its card away after approving, so its keys can't be checked any more.
                     if approved, file?.first == nil { try forget(); throw MemberProblem.tooEarly }
                 }
-                if let now = file, let first = now.first { names = try fetch(now, first, line, token) }
+                if let now = file, let first = now.first { list = try fetch(now, first, line, token) }
                 // The Mac may be waiting for this device's next card, also after its own keys were checked.
                 if file?.owners == nil, now.first != nil { try pair(ownerId, line, token) }
                 try sendChanges(line, token)
                 // Last, because the rest matters more.
                 defer { show() }
-                if let names { try copies.fetch(names, for: now.device) { try line.file($0, token: token) } }
+                if let list { try copies.fetch(list, for: now.device) { try line.file($0, token: token) } }
             } catch MemberProblem.cutOff {
                 wasCutOff = true
                 try forget()
@@ -204,8 +205,8 @@ public final class Member {
         sentCard = data
     }
 
-    /// Gives the names of all files that the Worker has for this device.
-    private func fetch(_ now: File, _ first: Owner, _ line: MemberLine, _ token: String) throws -> [String] {
+    /// Gives all files that the Worker has for this device.
+    private func fetch(_ now: File, _ first: Owner, _ line: MemberLine, _ token: String) throws -> [(name: String, at: Double)] {
         var next = now
         let ending = "_\(next.device).passrat-sync"
         var newest: Vault.Shared?, tooNew = false, seen = tags
@@ -235,7 +236,7 @@ public final class Member {
             }
         }
         if tooNew { throw MemberProblem.tooNew }
-        return list.map(\.name)
+        return list.map { ($0.name, $0.at) }
     }
 
     /// Leaves the changes for the owner's Macs. Once they were all answered, it leaves an empty list.
@@ -321,11 +322,11 @@ public final class WorkerLine: MemberLine {
         return (answer.token, answer.owner, answer.proof)
     }
 
-    public func files(token: String) throws -> [(name: String, tag: String)] {
-        struct Answer: Decodable { struct File: Decodable { let name, tag: String }; let files: [File] }
+    public func files(token: String) throws -> [(name: String, tag: String, at: Double)] {
+        struct Answer: Decodable { struct File: Decodable { let name, tag: String; let at: Double? }; let files: [File] }
         let (_, data) = try send("GET", "files", token: token)
         guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else { throw MemberProblem.failed(200) }
-        return answer.files.map { ($0.name, $0.tag) }
+        return answer.files.map { ($0.name, $0.tag, $0.at ?? 0) }
     }
 
     public func file(_ name: String, token: String) throws -> Data? {
