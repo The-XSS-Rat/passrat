@@ -15,6 +15,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -59,12 +61,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.thexssrat.passrat.core.Code
 import com.thexssrat.passrat.core.Digits
 import com.thexssrat.passrat.core.Item
 import com.thexssrat.passrat.core.Login
+import com.thexssrat.passrat.core.Mail
 import com.thexssrat.passrat.core.Member
 import com.thexssrat.passrat.core.Project
 import com.thexssrat.passrat.core.Secret
@@ -193,7 +197,7 @@ private fun Waiting(model: PhoneModel, number: String?, activity: Activity) {
 
 // What is shared
 
-private enum class Tab(val title: String, @DrawableRes val icon: Int) { Logins("Logins", R.drawable.key), Codes("Codes", R.drawable.clock), Projects("Projects", R.drawable.folder), Phone("This phone", R.drawable.phone) }
+private enum class Tab(val title: String, @DrawableRes val icon: Int) { Logins("Logins", R.drawable.key), Codes("Codes", R.drawable.clock), Projects("Projects", R.drawable.folder), Mailbox("Mailbox", R.drawable.mail), Phone("This phone", R.drawable.phone) }
 
 @Composable
 private fun Vault(model: PhoneModel, shared: Shared, activity: Activity) {
@@ -203,7 +207,9 @@ private fun Vault(model: PhoneModel, shared: Shared, activity: Activity) {
     // Ids, so an item that is taken away or replaced closes by itself.
     var item by remember { mutableStateOf<String?>(null) }
     var project by remember { mutableStateOf<String?>(null) }
+    var mail by remember { mutableStateOf<String?>(null) }
     val login = shared.logins.find { it.id == item }; val secret = shared.secrets.find { it.id == item }; val code = shared.codes.find { it.id == item }; val open = shared.projects.find { it.id == project }
+    val message = model.mails.find { it.id == mail }
     val close = { item = null; model.note = "" }
     val bar = @Composable {
         NavigationBar { for (one in Tab.entries) NavigationBarItem(tab == one, { tab = one; model.note = "" }, { Icon(painterResource(one.icon), null, Modifier.size(24.dp)) }, label = { Text(one.title) }) }
@@ -218,6 +224,7 @@ private fun Vault(model: PhoneModel, shared: Shared, activity: Activity) {
             }
         }
         code != null -> Page(code.title, close) { CodePage(it, model, code, activity) }
+        message != null -> Page("Mail", { mail = null }) { MailPage(it, message) }
         tab == Tab.Projects && open != null -> Page(open.name, { project = null }) { Secrets(it, open, shared) { id -> item = id } }
         tab == Tab.Logins -> Page("Logins", bottom = bar) { modifier ->
             if (shared.logins.isEmpty()) Empty(modifier, "No logins yet", "Share logins with this phone on your Mac, under Devices.")
@@ -230,6 +237,10 @@ private fun Vault(model: PhoneModel, shared: Shared, activity: Activity) {
         tab == Tab.Projects -> Page("Projects", bottom = bar) { modifier ->
             if (shared.projects.isEmpty()) Empty(modifier, "No projects", "Share projects with this phone on your Mac, under Devices.")
             else LazyColumn(modifier) { items(shared.projects, { it.id }) { one -> ListItem({ Text(one.name) }, Modifier.clickable { project = one.id }) } }
+        }
+        tab == Tab.Mailbox -> Page("Mailbox", bottom = bar) { modifier ->
+            if (model.mails.isEmpty()) Empty(modifier, "No mails yet.", "New ones appear while PassRat is open.")
+            else LazyColumn(modifier) { items(model.mails, { it.id }) { one -> MailLine(one) { mail = one.id } } }
         }
         else -> Page("This phone", bottom = bar) { ThisPhone(it, model, activity) }
     }
@@ -313,6 +324,38 @@ private fun Value(model: PhoneModel, activity: Activity, what: String, title: St
     LaunchedEffect(shown) { if (shown != null) { delay(30_000); shown = null } }
     LaunchedEffect(copied) { if (copied) { delay(3_000); copied = false } }
 }
+
+// Mail. Whoever sent it wrote all of it, so it is only ever shown as plain text: nothing to tap, nothing loaded.
+
+@Composable
+private fun MailLine(mail: Mail, open: () -> Unit) = ListItem(
+    { Text(mail.subject.ifBlank { "(no subject)" }, maxLines = 2, overflow = TextOverflow.Ellipsis) }, Modifier.clickable(onClick = open),
+    supportingContent = { Column { Text(mail.from, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(date(mail)) } },
+)
+
+private fun date(mail: Mail) = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date((mail.at * 1000).toLong()))
+
+/** A list, because a mail can be far longer than one piece of text can be drawn. */
+@Composable
+private fun MailPage(modifier: Modifier, mail: Mail) = SelectionContainer(modifier) {
+    // 40 lines in each piece.
+    val text = remember(mail) { mail.text.lines().chunked(40).map { it.joinToString("\n") } }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Field("From", mail.from) }
+        item { Field("To", mail.to) }
+        item { Field("Date", date(mail)) }
+        item { Field("Subject", mail.subject) }
+        item { Quiet("Text") }
+        items(text) { Text(it) }
+        if (mail.links.isNotEmpty()) item { Quiet("Links") }
+        items(mail.links) { Text(it, fontFamily = FontFamily.Monospace) }
+        if (mail.attachments.isNotEmpty()) item { Quiet("Attachments (names only)") }
+        items(mail.attachments) { Text(it) }
+    }
+}
+
+@Composable
+private fun Field(name: String, value: String) = Column { Quiet(name); Text(value) }
 
 @Composable
 private fun Secrets(modifier: Modifier, project: Project, shared: Shared, open: (String) -> Unit) {

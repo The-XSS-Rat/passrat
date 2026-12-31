@@ -64,7 +64,8 @@ object Crypto {
         return out.copyOf(size)
     }
 
-    fun hkdf(secret: ByteArray, info: String, size: Int = 32) = expand(hmac(ByteArray(0), secret), info.toByteArray(), size)
+    fun hkdf(secret: ByteArray, info: ByteArray, size: Int = 32) = expand(hmac(ByteArray(0), secret), info, size)
+    fun hkdf(secret: ByteArray, info: String, size: Int = 32) = hkdf(secret, info.toByteArray(), size)
 
     /** Throws when anything was changed. */
     fun openGcm(key: ByteArray, nonce: ByteArray, sealed: ByteArray, bound: ByteArray): ByteArray = Cipher.getInstance("AES/GCM/NoPadding").run {

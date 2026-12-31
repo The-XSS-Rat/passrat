@@ -11,11 +11,12 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-/** The phone's one small file, kept in memory. */
-private class MemPlace : Place {
+/** One of the phone's small files, kept in memory. */
+internal class MemPlace : Place {
     var text: String? = null
+    var saves = 0
     override fun load() = text
-    override fun save(text: String) { this.text = text }
+    override fun save(text: String) { this.text = text; saves++ }
     override fun delete() { text = null }
 }
 
@@ -31,6 +32,8 @@ private class FakeWorker(var serial: Serial, private val deviceSync: ByteArray) 
     var device = ""; var used = false
     var offline = false; var cut = false
     var refuse: MemberProblem? = null
+    /** Fetching this file fails, as when the connection drops. */
+    var breaks: String? = null
     var calls = 0; var puts = 0; var reads = 0
     private var pairing: Pairing? = null
     val proof get() = Serial.proof(serial.pair, macId, macSeal.publicKey, macSync.publicKey)
@@ -45,8 +48,15 @@ private class FakeWorker(var serial: Serial, private val deviceSync: ByteArray) 
         return MemberLine.Joined("token", macId, proof)
     }
     override fun files(token: String): Map<String, String> { call(); return bucket.mapValues { Crypto.sha256(it.value).base64() } + ghosts.associateWith { "ghost" } }
-    override fun file(name: String, token: String): ByteArray? { call(); reads++; return bucket[name] }
+    override fun file(name: String, token: String): ByteArray? { call(); reads++; if (name == breaks) throw MemberProblem.Unreachable(); return bucket[name] }
     override fun put(card: ByteArray, token: String) { call(); puts++; bucket["pc"] = card }
+
+    /** A mail's copy for `to`, under the name the Worker gives it. Returns that name. */
+    fun mail(number: Int, at: Double = number.toDouble(), subject: String = "mail $number", to: String = device): String {
+        val id = "%032x".format(number); val name = "mail-$id-$to.bin"
+        bucket[name] = sealMail(deviceSync, id, mailText(at, subject))
+        return name
+    }
 
     /** The Mac reads the device's card and writes its own. */
     fun macStep(): Pairing.Match? {
@@ -80,10 +90,11 @@ private class FakeWorker(var serial: Serial, private val deviceSync: ByteArray) 
 private class Phone {
     val text = serialTextFor(ByteArray(16).also { SecureRandom().nextBytes(it) })
     val place = MemPlace()
+    val mail = MemPlace()
     val keys = object : DeviceKeys { override val sealing = SoftKey.make(); override val sync = SoftKey.make() }
     val worker = FakeWorker(Serial.read(text)!!, keys.sync.publicKey)
 
-    fun member() = Member(place, keys) { host -> worker.hosts += host; worker }
+    fun member() = Member(place, mail, keys) { host -> worker.hosts += host; worker }
 
     /** Joins, lets the Mac approve, and takes the Mac's first shared file. */
     fun joined(): Member {
@@ -99,6 +110,8 @@ private class Phone {
 }
 
 private fun Member.ids() = shared!!.logins.map { it.id }
+private fun Member.subjects() = mails.map { it.subject }
+private fun Phone.stored() = JSONObject(mail.text!!)
 
 class MemberFlowTests {
     @Test fun joiningAsksOneHostAndWaitsForTheMac() {
@@ -312,11 +325,174 @@ class MemberFlowTests {
         val all = JSONObject(File(System.getProperty("examples"), "examples.json").readText())
         val reader = SoftKey.read(all.getString("readerPrivate"), all.getString("readerPublic").fromBase64())
         val keys = object : DeviceKeys { override val sealing = reader; override val sync = SoftKey.make() }
-        val member = Member(MemPlace(), keys) { throw IllegalStateException("no network") }
+        val member = Member(MemPlace(), MemPlace(), keys) { throw IllegalStateException("no network") }
         val seal = all.getJSONArray("seals").map { it as JSONObject }.first { it.getJSONArray("parts").length() == 3 }
         val parts = seal.getJSONArray("parts").map { it as String }
         val sealed = Seal(seal.getString("encapsulatedKey").fromBase64(), seal.getString("ciphertext").fromBase64())
         assertEquals(seal.getString("value"), member.open(Login(parts[0], parts[1], parts[2], "Mac", 1.0, sealed)))
         assertThrows(AEADBadTagException::class.java) { member.open(Login(parts[0], parts[1], "someone-else", "Mac", 1.0, sealed)) }
+    }
+
+    @Test fun aDeviceFetchesItsOwnMailsAndShowsThemNewestFirst() {
+        val phone = Phone(); val member = phone.joined()
+        assertEquals(emptyList<Mail>(), member.mails)
+        assertNull(phone.mail.text)
+        val name = phone.worker.mail(1, at = 5.0, subject = "older")
+        phone.worker.mail(2, at = 6.0, subject = "newer")
+        phone.worker.mail(3, to = "90000000-0000-4000-8000-000000000009")
+        phone.worker.bucket["mail-${"4".repeat(32)}.bin"] = byteArrayOf(1)
+        phone.worker.bucket["mail-key.json"] = byteArrayOf(1)
+        val reads = phone.worker.reads
+        member.sync()
+        assertEquals(listOf("newer", "older"), member.subjects())
+        assertEquals("%032x".format(2), member.mails[0].id)
+        assertEquals(reads + 2, phone.worker.reads)
+        // The box as it was fetched, and nothing readable.
+        assertArrayEquals(phone.worker.bucket[name], phone.stored().getJSONObject("mails").getString(name).fromBase64())
+        assertFalse(phone.mail.text!!.contains("older"))
+
+        val saves = phone.mail.saves
+        member.sync()
+        assertEquals(reads + 2, phone.worker.reads)
+        assertEquals(saves, phone.mail.saves)
+    }
+
+    @Test fun mailsThatWereKeptShowAfterARestartWithoutTheNetwork() {
+        val phone = Phone(); val member = phone.joined()
+        phone.worker.mail(1); member.sync()
+        phone.worker.offline = true
+        val again = phone.member()
+        assertEquals(emptyList<Mail>(), again.mails)
+        assertThrows(MemberProblem.Unreachable::class.java) { again.sync() }
+        assertEquals(listOf("mail 1"), again.subjects())
+        phone.worker.offline = false
+        val reads = phone.worker.reads
+        again.sync()
+        // The shared file is read again after a restart, the mail isn't.
+        assertEquals(reads + 1, phone.worker.reads)
+    }
+
+    @Test fun aSyncFetchesAtMostTwentyMailsAndKeepsTheNewestHundred() {
+        val phone = Phone(); val member = phone.joined()
+        // The names go up while the dates go down, so the last ones fetched are the oldest.
+        for (number in 1..110) phone.worker.mail(number, at = 1000.0 - number)
+        var reads = phone.worker.reads
+        for (count in listOf(20, 40, 60, 80, 100, 100)) {
+            member.sync()
+            assertEquals(count, member.mails.size)
+        }
+        assertEquals(reads + 110, phone.worker.reads)
+        assertEquals((1..100).map { "mail $it" }, member.subjects())
+        assertEquals(100, phone.stored().getJSONObject("mails").length())
+        assertEquals(10, phone.stored().getJSONArray("skipped").length())
+
+        // A newer one pushes the oldest out, and what was pushed out isn't fetched again, also after a restart.
+        phone.worker.mail(111, at = 2000.0)
+        reads = phone.worker.reads
+        member.sync()
+        assertEquals("mail 111", member.subjects().first())
+        assertEquals("mail 99", member.subjects().last())
+        val again = phone.member(); again.sync(); again.sync()
+        assertEquals(member.subjects(), again.subjects())
+        // The new mail, and the shared file once after the restart.
+        assertEquals(reads + 2, phone.worker.reads)
+    }
+
+    @Test fun mailsWithTheSameDateKeepOneOrder() {
+        val phone = Phone(); val member = phone.joined()
+        phone.worker.mail(1, at = 7.0); phone.worker.mail(2, at = 7.0)
+        member.sync()
+        assertEquals(listOf("mail 2", "mail 1"), member.subjects())
+    }
+
+    @Test fun aBoxThatDoesNotOpenIsNotFetchedAgain() {
+        val phone = Phone(); val member = phone.joined()
+        val name = phone.worker.mail(1)
+        phone.worker.bucket[name] = ByteArray(200) { 4 }
+        phone.worker.mail(2)
+        val reads = phone.worker.reads
+        member.sync(); member.sync()
+        phone.member().also { it.sync() }
+        assertEquals(listOf("mail 2"), member.subjects())
+        // Both once, and the shared file once after the restart.
+        assertEquals(reads + 3, phone.worker.reads)
+        assertEquals(name, phone.stored().getJSONArray("skipped").getString(0))
+    }
+
+    @Test fun aMailThatIsGoneFromTheListGoesHereToo() {
+        val phone = Phone(); val member = phone.joined()
+        val gone = phone.worker.mail(1); val bad = phone.worker.mail(2); phone.worker.mail(3)
+        phone.worker.bucket[bad] = byteArrayOf(1)
+        member.sync()
+        phone.worker.bucket.remove(gone); phone.worker.bucket.remove(bad)
+        member.sync()
+        assertEquals(listOf("mail 3"), member.subjects())
+        assertEquals(1, phone.stored().getJSONObject("mails").length())
+        assertEquals(0, phone.stored().getJSONArray("skipped").length())
+    }
+
+    @Test fun aMailThatIsListedButMissingIsAskedForAgain() {
+        val phone = Phone(); val member = phone.joined()
+        phone.worker.ghosts += "mail-${"1".repeat(32)}-${phone.worker.device}.bin"
+        val reads = phone.worker.reads
+        member.sync(); member.sync()
+        assertEquals(reads + 2, phone.worker.reads)
+        assertNull(phone.mail.text)
+    }
+
+    @Test fun whatArrivedIsKeptWhenTheConnectionDrops() {
+        val phone = Phone(); val member = phone.joined()
+        phone.worker.mail(1); phone.worker.breaks = phone.worker.mail(2)
+        assertThrows(MemberProblem.Unreachable::class.java) { member.sync() }
+        assertEquals(listOf("mail 1"), member.subjects())
+        assertEquals(1, phone.stored().getJSONObject("mails").length())
+    }
+
+    @Test fun aKeptFileThatMakesNoSenseIsFetchedAgain() {
+        val phone = Phone(); phone.joined()
+        phone.worker.mail(1)
+        for (broken in listOf("not json", "{}", JSONObject().put("mails", JSONObject().put("x", "!!")).put("skipped", JSONArray()).toString())) {
+            phone.mail.text = broken
+            val member = phone.member(); member.sync()
+            assertEquals(listOf("mail 1"), member.subjects())
+        }
+    }
+
+    @Test fun aKeptBoxThatNoLongerOpensIsLeftOut() {
+        val phone = Phone(); val member = phone.joined()
+        val name = phone.worker.mail(1); member.sync()
+        phone.mail.text = phone.stored().put("mails", JSONObject().put(name, ByteArray(100).base64())).toString()
+        val again = phone.member(); again.sync()
+        assertEquals(emptyList<Mail>(), again.mails)
+    }
+
+    @Test fun leavingAndBeingCutOffDeleteTheMails() {
+        for (cut in listOf(false, true)) {
+            val phone = Phone(); val member = phone.joined()
+            phone.worker.mail(1); member.sync()
+            assertEquals(1, member.mails.size)
+            if (cut) {
+                phone.worker.cut = true
+                assertThrows(MemberProblem.CutOff::class.java) { member.sync() }
+            } else member.leave()
+            assertNull(phone.mail.text)
+            assertEquals(emptyList<Mail>(), member.mails)
+        }
+    }
+
+    @Test fun beingCutOffWhileFetchingAMailAlsoDeletesEverything() {
+        val phone = Phone(); phone.joined()
+        phone.worker.mail(1); phone.worker.mail(2)
+        // Cut off between the two mails.
+        val line = object : MemberLine by phone.worker {
+            override fun file(name: String, token: String): ByteArray? {
+                if (name.contains("${"0".repeat(31)}2")) throw MemberProblem.CutOff()
+                return phone.worker.file(name, token)
+            }
+        }
+        val member = Member(phone.place, phone.mail, phone.keys) { line }
+        assertThrows(MemberProblem.CutOff::class.java) { member.sync() }
+        assertNull(phone.place.text); assertNull(phone.mail.text)
+        assertEquals(emptyList<Mail>(), member.mails)
     }
 }
