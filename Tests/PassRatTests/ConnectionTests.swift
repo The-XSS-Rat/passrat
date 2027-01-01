@@ -125,10 +125,13 @@ final class ConnectionTests: AppCase {
     func testChromesConnection() throws {
         var asked: [Request] = []
         let send: (Request) -> Reply = { asked.append($0); return Reply(ok: true, message: $0.action) }
-        let actions = ["match", "add", "fill", "assign", "create", "register", "passkeyCreate", "passkeyGet", "codes", "code", "list"]
+        let actions = ["match", "add", "fill", "assign", "create", "register", "passkeyCreate", "passkeyGet", "codes", "code", "linkCode", "siteCode", "list"]
         let replies = try chrome(actions.map { try framed(["action": $0, "site": "https://one.example", "id": "i", "username": "rat", "fields": ["email"], "mark": "m", "length": 20]) }, send)
         XCTAssertEqual(replies.map(\.message), actions.dropLast() + ["Unknown request."], "the list of all logins is not for a page"); XCTAssertFalse(replies.last!.ok)
         XCTAssertEqual(asked.map(\.action), Array(actions.dropLast())); XCTAssertTrue(asked.allSatisfy { $0.from == "Chrome" && $0.token == nil }); XCTAssertEqual(asked[2].browser, "chrome"); XCTAssertEqual(asked[3].length, 20)
+        // The extension's own window also asks for these without a page. Nothing else may.
+        asked = []; XCTAssertEqual(try chrome([framed(["action": "codes"]), framed(["action": "code", "id": "i"])], send).map(\.message), ["codes", "code"]); XCTAssertEqual(asked.map(\.site), [nil, nil])
+        for action in ["match", "fill", "siteCode", "linkCode"] { XCTAssertEqual(try chrome([framed(["action": action, "id": "i"])], send).count, 0) }
         asked = []
         // Another extension, no words, half a message, and something far too large.
         XCTAssertEqual(try chrome([framed(["action": "match", "site": "x"])], as: "chrome-extension://other/", send).count, 0)

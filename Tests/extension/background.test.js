@@ -93,6 +93,18 @@ test('sign-in codes are only for the popup, never for a page', async () => {
   }
 });
 
+test('a page gets a code only for its own site, and only the popup links one', async () => {
+  const w = worker();
+  const { keep, port } = await ask(w, { action: 'siteCode', id: 'c1', site: 'https://bank.example' }, PAGE);
+  assert.equal(keep, true);
+  assert.equal(port.posted[0].site, PAGE.origin, 'Chrome says which site it is, not the page');
+  assert.equal((await ask(w, { action: 'siteCode' }, { ...PAGE, frameId: 3 })).keep, undefined);
+  assert.equal((await ask(w, { action: 'siteCode', site: 'https://x.example' }, POPUP)).keep, undefined);
+  assert.equal((await ask(w, { action: 'linkCode', id: 'c1' }, PAGE)).keep, undefined, 'a page can not link itself');
+  assert.equal(w.ports.length, 1);
+  assert.equal((await ask(w, { action: 'linkCode', id: 'c1', site: 'https://x.example' }, POPUP)).port.posted[0].site, 'https://x.example');
+});
+
 test('installing or starting the browser adds the three right-click items for web pages', () => {
   const w = worker();
   w.chrome.runtime.onInstalled.fire();

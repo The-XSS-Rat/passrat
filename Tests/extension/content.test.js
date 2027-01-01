@@ -405,3 +405,103 @@ test('a code never goes in a hidden box, on another site, or for another extensi
   assert.equal(code(c, '123456', 'https://login.example', 'other-ext'), undefined);
   assert.equal(c.field('x').value, '');
 });
+
+// Codes for a site the person linked them to
+
+const LINKED = [{ id: 'c1', title: 'Shop', account: 'rat@example.com', here: true }];
+const ASKS = '<form id=f><label for=x>Authenticator code</label><input id=x maxlength=6><button id=go>Verify</button></form>';
+const digits = (more) => ({ ok: true, digits: { now: '123456', seconds: 20, next: '654321', ...more } });
+/** The app, with codes linked to this site. `auto` answers the page's own question, `picked` a click. */
+const linked = ({ codes = LINKED, logins = [], auto = { ok: false, code: 'notFound' }, picked = digits() } = {}) => (m) => (m.action === 'match' ? { ok: true, logins, codes }
+  : m.action === 'siteCode' ? (m.id ? picked : auto) : m.action === 'fill' ? { ok: true } : { ok: false });
+const asks = (c) => c.sent.filter((m) => m.action === 'siteCode').map((m) => m.id);
+/** Counts what the page sends, and stops jsdom from going there. */
+function sends(c, form = c.field('f')) { const list = []; form?.addEventListener('submit', (e) => { e.preventDefault(); list.push(e.submitter?.id ?? null); }); return list; }
+
+test('after the password, the code goes in and is sent without a click', async () => {
+  const c = await open({ body: ASKS, reply: linked({ auto: digits() }) }), sent = sends(c);
+  assert.deepEqual(asks(c), [undefined]);
+  assert.equal(c.field('x').value, '123456');
+  c.tick(999); assert.deepEqual(sent, [], 'the site may go on by itself first');
+  c.tick(1); assert.deepEqual(sent, ['go']);
+  c.fire(c.win, 'focus'); await c.settle();
+  assert.equal(asks(c).length, 1, 'one box is asked about once');
+});
+
+test('it sends nothing when the site went on by itself, the box changed, or the button is off', async () => {
+  const cases = { own: (c) => c.field('f').requestSubmit(), emptied: (c) => { c.field('x').value = ''; }, gone: (c) => c.field('x').remove(), hidden: (c) => { c.field('x').style.display = 'none'; }, off: (c) => { c.field('go').disabled = true; } };
+  for (const [name, change] of Object.entries(cases)) {
+    const c = await open({ body: ASKS, reply: linked({ auto: digits() }) }), sent = sends(c);
+    change(c); const before = sent.length;
+    c.tick(1000); assert.equal(sent.length, before, name);
+  }
+  const bare = await open({ body: '<form id=f><input id=x name=otp></form>', reply: linked({ auto: digits() }) }), sent = sends(bare);
+  bare.tick(1000); assert.deepEqual(sent, [null], 'a form without a button');
+  const loose = await open({ body: '<input id=x name=otp>', reply: linked({ auto: digits() }) });
+  loose.tick(1000); assert.equal(loose.field('x').value, '123456');
+});
+
+test('without a password just before, the key waits for a click, and then the person sends it', async () => {
+  const c = await open({ body: ASKS, reply: linked() }), sent = sends(c);
+  assert.equal(c.field('x').value, ''); assert.equal(c.holder.style.display, 'block'); assert.equal(c.note.hidden, true);
+  seen(c); c.fire(c.key, 'click'); await c.settle();
+  assert.deepEqual(asks(c), [undefined, 'c1']); assert.equal(c.field('x').value, '123456');
+  c.tick(5000); assert.deepEqual(sent, []);
+});
+
+test('a code that the site sent to the person is not filled in by itself', async () => {
+  for (const words of ['We’ve sent a code to your phone', 'A code has been sent by SMS', 'We just texted you']) {
+    const c = await open({ body: `<p>${words}</p>${ASKS}`, reply: linked({ auto: digits() }) });
+    assert.deepEqual(asks(c), [], words); assert.equal(c.holder.style.display, 'block');
+  }
+});
+
+test('a page where nothing is linked gets no key and asks for no code', async () => {
+  const c = await open({ body: ASKS, reply: linked({ codes: undefined }) });
+  const none = await open({ body: ASKS, reply: () => ({ ok: true, logins: [] }) });
+  assert.deepEqual(asks(none), []); assert.equal(none.holder.style.display, 'none'); assert.ok(c);
+  const box = await open({ body: '<input id=x>', reply: linked({ auto: digits() }) });
+  box.field('x').focus(); box.fire(box.win, 'focus'); await box.settle();
+  assert.deepEqual(asks(box), [], 'any other box is never guessed to be one');
+});
+
+test('with two accounts the person picks', async () => {
+  const c = await open({ body: ASKS, reply: linked({ codes: [...LINKED, { id: 'c2', title: 'Alone', account: '' }] }) });
+  seen(c); c.fire(c.key, 'click');
+  const rows = [...c.list.children]; assert.deepEqual(rows.map((row) => row.textContent), ['Shop, rat@example.com', 'Alone']);
+  seen(c, c.list); c.fire(rows[1], 'click', { isTrusted: false }); await c.settle(); assert.equal(asks(c).length, 1);
+  c.fire(rows[1], 'click'); await c.settle(); assert.equal(asks(c).at(-1), 'c2');
+});
+
+test('it says why a clicked code did not go in', async () => {
+  const cases = [[{ ok: false, code: 'notFound' }, 'PassRat no longer fills in this code here.'], [{ ok: false, code: 'notApproved' }, 'Not filled, because it wasn\'t approved.'], [undefined, 'Nothing was filled. Reload the page and try again.']];
+  for (const [picked, words] of cases) {
+    const reply = linked();
+    const c = await open({ body: ASKS, reply: (m) => (m.action === 'siteCode' && m.id ? picked : reply(m)) });
+    seen(c); c.fire(c.key, 'click'); await c.settle(); assert.equal(c.note.textContent, words);
+  }
+  let answer;
+  const slow = await open({ body: ASKS, reply: (m) => (m.id ? new Promise((done) => { answer = done; }) : linked()(m)) });
+  seen(slow); slow.fire(slow.key, 'click'); slow.tick(700); assert.equal(slow.note.textContent, 'Approve with Touch ID.');
+  slow.field('x').remove(); answer(digits()); await slow.settle(); assert.match(slow.note.textContent, /box for the code is gone/);
+});
+
+test('a code that is almost over waits for the next one', async () => {
+  const c = await open({ body: ASKS, reply: linked({ auto: digits({ seconds: 2 }) }) });
+  assert.equal(c.field('x').value, ''); c.tick(2500); await c.settle(); assert.equal(c.field('x').value, '654321');
+});
+
+test('boxes for one digit each get the key next to the last one', async () => {
+  const body = `<form>${[0, 1, 2, 3, 4, 5].map((n) => `<input id=d${n} maxlength=1 style="left:${n * 50}px">`).join('')}</form>`;
+  const c = await open({ body, reply: linked({ auto: digits() }), setup: (p) => { for (let n = 0; n < 6; n++) p.layout(p.doc.getElementById(`d${n}`), { w: 40 }); } });
+  assert.equal([0, 1, 2, 3, 4, 5].map((n) => c.field(`d${n}`).value).join(''), '123456'); assert.equal(c.holder.style.left, '296px');
+});
+
+test('a page that asks for both gets the code after the password, and the person signs in', async () => {
+  const body = '<form id=f><input name=email type=email id=u><input type=password id=p><input id=x type=password autocomplete=one-time-code><button>Go</button></form>';
+  const c = await open({ body, reply: linked({ logins: LOGINS.slice(0, 1), auto: digits() }) }), sent = sends(c);
+  assert.deepEqual(asks(c), [], 'not before the password');
+  seen(c); c.fire(c.key, 'click'); await c.settle();
+  assert.deepEqual(asks(c), [undefined]); assert.equal(c.field('x').value, '123456');
+  c.tick(5000); assert.deepEqual(sent, []);
+});

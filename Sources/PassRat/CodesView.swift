@@ -26,6 +26,12 @@ struct CodesView: View {
                             if !code.issuer.isEmpty && !code.account.isEmpty { Text(code.account).foregroundStyle(.secondary) }
                             if twins(code) { Text("Another one has the same name. This one was saved \(code.savedAt.formatted(date: .abbreviated, time: .shortened)).").font(.caption).foregroundStyle(.orange) }
                             if code.received { fromElsewhere }
+                            ForEach(model.service.codeSites.sites(for: code.id), id: \.self) { site in
+                                HStack(spacing: 6) {
+                                    Text("Chrome fills it in on \(site)").font(.caption).foregroundStyle(.secondary)
+                                    Button("Stop") { model.attempt { try model.service.codeSites.unlink(code.id, from: site) } }.controlSize(.small).help("Chrome no longer fills in this code on \(site)")
+                                }
+                            }
                             if !code.ready { Text("Waiting for approval on your other Mac.").font(.caption).foregroundStyle(.orange) }
                         }
                         Spacer()

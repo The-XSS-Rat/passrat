@@ -244,3 +244,38 @@ extension Vault {
         return try file.allCodes.filter { $0.seals[file.mac] != nil }.map { try openCode($0, file.mac, context) }
     }
 }
+
+/// The sites where Chrome may get an account's code without the person looking it up. The person links each one with Touch ID.
+/// They don't sync: each Mac decides for itself.
+public final class CodeSites {
+    private let url: URL
+    private let lock = NSLock()
+    /// Sites for each account id.
+    private var links: [String: Set<String>]
+
+    public init(directory: URL) {
+        url = directory.appendingPathComponent("code-sites.json")
+        links = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: Set<String>].self, from: $0) } ?? [:]
+    }
+
+    public func sites(for code: String) -> [String] { lock.withLock { links[code, default: []].sorted() } }
+    public func has(_ code: String, _ site: String) -> Bool { lock.withLock { links[code]?.contains(site) == true } }
+
+    public func link(_ code: String, to site: String) throws {
+        guard Origin.normalize(site) == site else { throw PassRatError.badSite }
+        try change { $0[code, default: []].insert(site) }
+    }
+    public func unlink(_ code: String, from site: String) throws {
+        try change { $0[code]?.remove(site); if $0[code]?.isEmpty == true { $0[code] = nil } }
+    }
+
+    private func change(_ work: (inout [String: Set<String>]) -> Void) throws {
+        try lock.withLock {
+            var next = links
+            work(&next)
+            guard next != links else { return }
+            try Vault.writePrivate(try JSONEncoder().encode(next), to: url)
+            links = next
+        }
+    }
+}

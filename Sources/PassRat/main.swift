@@ -93,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         try prepare()
         let folder = parts.folder
 
-        service = Service(vault: try parts.vault(folder), book: AgentBook(directory: folder), log: ActivityLog(directory: folder), questions: QuestionBook(directory: folder))
+        service = Service(vault: try parts.vault(folder), book: AgentBook(directory: folder), log: ActivityLog(directory: folder), codeSites: CodeSites(directory: folder), questions: QuestionBook(directory: folder))
         sharing = ShareModel(try parts.sharing(service.vault, folder))
         join = JoinModel(try parts.member(service.vault, folder))
         service.openMailbox(in: folder, sharing)

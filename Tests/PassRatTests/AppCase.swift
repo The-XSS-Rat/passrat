@@ -142,7 +142,7 @@ class AppCase: XCTestCase {
         Surroundings.settings = MemorySettings()
 
         vault = try Vault(directory: dir, key: SoftKey(), name: "Test Mac")
-        service = Service(vault: vault, book: AgentBook(directory: dir), log: ActivityLog(directory: dir))
+        service = Service(vault: vault, book: AgentBook(directory: dir), log: ActivityLog(directory: dir), codeSites: CodeSites(directory: dir))
         project = try vault.addProject(name: "Backend")
         try vault.saveSecrets([.init(name: "API_KEY", value: "made-up-value"), .init(name: "DB_URL", value: "made-up-url")], project: project.id, environment: "dev")
         try vault.save([.init(site: "https://mail.example", username: "rat@example.com", password: "pw-1"), .init(site: "https://bank.example", username: "rat", password: "pw-2")])
