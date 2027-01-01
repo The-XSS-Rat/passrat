@@ -21,10 +21,16 @@ struct Request: Codable {
 struct Reply: Codable { var ok: Bool; var message: String; var logins: [Login]?; var code: String?; var passkeys: [Passkey]?; var passkey: PasskeyAnswer?
     /// What the person chose to fill in on a sign-up form. A password is never in here.
     var username: String?; var details: [String: String]?
-    /// Only for the extension's own window: the accounts with sign-in codes, or the code of one of them. Never the key that makes the codes.
+    /// The accounts with sign-in codes, or the code of one of them. All of them only for the extension's own window. A page gets
+    /// the ones the person linked to its site. Never the key that makes the codes.
     var codes: [CodeName]?; var digits: CodeDigits?
 }
-struct CodeName: Codable { let id, title, account: String }
+struct CodeName: Codable {
+    let id, title, account: String
+    /// Whether the person linked it to the site that was asked about.
+    var here = false
+    init(_ code: CodeAccount, here: Bool) { id = code.id; title = code.title; account = code.issuer.isEmpty ? "" : code.account; self.here = here }
+}
 /// The code of this moment, how many seconds it still works, and the one after it.
 struct CodeDigits: Codable { let now: String; let seconds: Int; let next: String }
 
@@ -53,11 +59,17 @@ final class Service {
     /// The sign-up inbox, and the bucket the Worker leaves its mails in.
     var mailbox: Mailbox?
     var mailStore: (() throws -> SyncStore)?
+    /// Where Chrome may fill in a sign-in code.
+    let codeSites: CodeSites
+    /// The last password the person filled in from Chrome. The next sign-in code on that site goes in by itself, once.
+    /// Only touched while `filling` is held.
+    private var entered: (site: String, username: String, until: UInt64)?
+    static let codeWait: UInt64 = 180_000_000_000
     let registration: RegistrationLock
     let filling = NSLock()
     let asking = NSLock()
 
-    init(vault: Vault, book: AgentBook, log: ActivityLog, questions: QuestionBook = QuestionBook()) { self.questions = questions; self.vault = vault; self.book = book; self.log = log; registration = RegistrationLock(vault, unlock) }
+    init(vault: Vault, book: AgentBook, log: ActivityLog, codeSites: CodeSites, questions: QuestionBook = QuestionBook()) { self.codeSites = codeSites; self.questions = questions; self.vault = vault; self.book = book; self.log = log; registration = RegistrationLock(vault, unlock) }
 
     /// `fromChrome` is only true when Chrome itself started the helper that asks, not when something says it is Chrome.
     func handle(_ request: Request, fromChrome: Bool = false) -> Reply {
@@ -66,7 +78,7 @@ final class Service {
         }
         if ["ask", "notify", "answer", "withdraw"].contains(request.action) { return handleQuestion(request, agent) }
         if ["mails", "mail"].contains(request.action) { return handleMail(request, agent) }
-        if ["codes", "code"].contains(request.action) { return handleCodes(request, fromChrome: fromChrome && request.from == "Chrome") }
+        if ["codes", "code", "linkCode", "siteCode"].contains(request.action) { return handleCodes(request, fromChrome: fromChrome && request.from == "Chrome") }
         let isLogin = ["match", "list", "add", "fill", "passkeyCreate", "passkeyGet", "assign", "create", "register"].contains(request.action)
         guard agent.logins || !isLogin else { return Reply(ok: false, message: "This agent may not use logins. The person can allow it in PassRat, under Agents.") }
         if !isLogin { return handleProjects(request, agent) }
@@ -84,7 +96,9 @@ final class Service {
             let logins = vault.list().filter { $0.site == site }
             if !logins.isEmpty, Surroundings.mayFill(), let pid = Surroundings.pid(.chrome) { Surroundings.wake(pid) }
             let passkeys = request.passkey.map { vault.passkeys(for: $0, page: site) }
-            return Reply(ok: true, message: "", logins: logins, passkeys: passkeys)
+            // Only Chrome hears which accounts have a code here.
+            let codes = fromChrome ? linkedCodes(site) : []
+            return Reply(ok: true, message: "", logins: logins, passkeys: passkeys, codes: codes.isEmpty ? nil : codes.map { CodeName($0, here: true) })
         case "passkeyCreate", "passkeyGet": return passkey(request, fromChrome: fromChrome)
         case "assign", "create", "register": return signUp(request, fromChrome: fromChrome)
         case "list":
@@ -98,19 +112,51 @@ final class Service {
         }
     }
 
-    /// Sign-in codes are for the person, in the window of the Chrome extension. A page can't open that, and no agent gets a code.
+    private func linkedCodes(_ site: String) -> [CodeAccount] { vault.codes.filter { $0.ready && codeSites.has($0.id, site) } }
+
+    /// Sign-in codes are for the person in Chrome, and no agent gets one. `codes`, `code` and `linkCode` come from the extension's
+    /// own window, which a page can't open. `siteCode` comes from a page, and only gets the code of an account that the person
+    /// linked to that exact site.
     private func handleCodes(_ request: Request, fromChrome: Bool) -> Reply {
         guard fromChrome else { return Reply(ok: false, message: "Sign-in codes are only for the person. They can copy one in PassRat, under Sign-in codes.", code: "none") }
-        let accounts = vault.codes.filter(\.ready)
-        if request.action == "codes" { return Reply(ok: true, message: "", codes: accounts.map { CodeName(id: $0.id, title: $0.title, account: $0.issuer.isEmpty ? "" : $0.account) }) }
-        guard let account = accounts.first(where: { $0.id == request.id }) else { return Reply(ok: false, message: PassRatError.codeNotFound.localizedDescription, code: "notFound") }
+        let site = Origin.normalize(request.site ?? ""), accounts = vault.codes.filter(\.ready)
+        if request.action == "codes" { return Reply(ok: true, message: "", codes: accounts.map { code in CodeName(code, here: site.map { codeSites.has(code.id, $0) } ?? false) }) }
         guard filling.try() else { return Reply(ok: false, message: "Another approval is waiting.", code: "busy") }
         defer { filling.unlock() }
+        let found: CodeAccount?
+        if request.action == "siteCode" {
+            guard let site else { return Reply(ok: false, message: PassRatError.badSite.localizedDescription, code: "badSite") }
+            found = request.id == nil ? nextCode(site) : linkedCodes(site).first { $0.id == request.id }
+        } else { found = accounts.first { $0.id == request.id } }
+        guard let account = found else { return Reply(ok: false, message: PassRatError.codeNotFound.localizedDescription, code: "notFound") }
         let name = account.issuer.isEmpty || account.account.isEmpty ? account.title : "\(account.title), \(account.account)"
-        let code = try? unlock.with("show the sign-in code for \(name) in Google Chrome") { try vault.code(id: account.id, context: $0) }
-        log.add(Activity(agent: "Chrome", what: "Sign-in code for \(name)\(code == nil ? " (not shown)" : "")", ok: code != nil))
-        guard let code else { return Reply(ok: false, message: "Not shown, because it wasn't approved or couldn't be opened.", code: "notApproved") }
+        if request.action == "linkCode" { return link(account, name, to: site) }
+
+        let place = request.action == "siteCode" ? "\(site!) in Google Chrome" : "Google Chrome"
+        let code = try? unlock.with("\(request.action == "siteCode" ? "fill in" : "show") the sign-in code for \(name) \(request.action == "siteCode" ? "on" : "in") \(place)") { try vault.code(id: account.id, context: $0) }
+        log.add(Activity(agent: "Chrome", what: "Sign-in code for \(name)\(request.action == "siteCode" ? " on \(site!)" : "")\(code == nil ? " (not given)" : "")", ok: code != nil))
+        guard let code else { return Reply(ok: false, message: "Not given, because it wasn't approved or couldn't be opened.", code: "notApproved") }
         return Reply(ok: true, message: "", digits: CodeDigits(now: code.now, seconds: code.seconds, next: code.next))
+    }
+
+    /// The code that may go in without a click: only shortly after the person filled in the password, once, and only when it is clear
+    /// which account it is. So a page can't keep asking, and a code for something else than signing in still needs the person.
+    private func nextCode(_ site: String) -> CodeAccount? {
+        guard let last = entered, unlock.now() < last.until else { return nil }
+        // Some sites ask for the code on another address than the password. Then both have to be linked.
+        let fit = linkedCodes(site).filter { last.site == site || codeSites.has($0.id, last.site) }
+        let named = fit.filter { $0.account.caseInsensitiveCompare(last.username) == .orderedSame }
+        guard let account = named.count == 1 ? named[0] : fit.count == 1 ? fit[0] : nil else { return nil }
+        entered = nil
+        return account
+    }
+
+    /// Asks each time, because from then on a code goes to that site without the person looking at it.
+    private func link(_ account: CodeAccount, _ name: String, to site: String?) -> Reply {
+        guard let site else { return Reply(ok: false, message: PassRatError.badSite.localizedDescription, code: "badSite") }
+        let done: Void? = try? unlock.with("always fill in the sign-in code for \(name) on \(site)", fresh: true) { _ in try codeSites.link(account.id, to: site) }
+        log.add(Activity(agent: "Chrome", what: "Link the sign-in code for \(name) to \(site)\(done == nil ? " (not linked)" : "")", ok: done != nil))
+        return done == nil ? Reply(ok: false, message: "Not linked, because it wasn't approved.", code: "notApproved") : Reply(ok: true, message: "")
     }
 
     private func add(_ request: Request) -> Reply {
@@ -165,7 +211,10 @@ final class Service {
             return Reply(ok: false, message: "Not filled: the person did not approve it within two minutes, or this login could not be opened. Ask them before trying again.", code: "notApproved")
         }
         guard opened.login == login else { return Reply(ok: false, message: "The login changed while waiting. Nothing was filled.", code: "notFound") }
-        return explain(Surroundings.filler(browser).fill(pid: pid, site: opened.login.site, password: opened.password), login, browser)
+        let outcome = Surroundings.filler(browser).fill(pid: pid, site: opened.login.site, password: opened.password)
+        // Not for a fill that Claude asked for, because no agent gets a code.
+        entered = byPerson && outcome == .filled ? (login.site, login.username, unlock.now() + Self.codeWait) : nil
+        return explain(outcome, login, browser)
     }
 
     func explain(_ outcome: FillOutcome, _ login: Login, _ browser: Browser) -> Reply {

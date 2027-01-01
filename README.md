@@ -89,6 +89,20 @@ PassRat can make the six-digit codes of an authenticator app. Google Authenticat
 
 In Chrome, click the PassRat icon in the toolbar and pick the account. After Touch ID it shows the code, with **Copy** and a button that fills it in on the page you're on. If Touch ID closes that window, open it again and pick the account once more. The one approval that lasts 24 hours counts here too.
 
+### Without looking up a code
+
+Click **Always fill in on…** under a code, once for each site, and approve with Touch ID. After that:
+
+- When you fill in your password there with PassRat, the code goes in by itself and the form is sent. You only notice the page going by. This works once for each password, within three minutes.
+- At any other moment the site asks for a code, such as to confirm a payment or when Chrome filled in the password, nothing happens by itself. Click the key in the box. That fills the code in, and you send it after you checked what it is for.
+- It only works on that exact address. If a site asks for the code on another address than the password, link both.
+- With more accounts for one site, the one with the username of your login goes in by itself. If that isn't clear, the key shows a list.
+- **Sign-in codes** in PassRat shows the linked sites, each with **Stop**. They don't sync, so do this on each Mac.
+
+It can't answer a code that a site sends by SMS or email, a question on your phone such as "Is this you?", or a security key. Nor can it fill in codes in other apps and browsers: copy those from PassRat. Where a site offers a [passkey](#passkeys), that is better still: it replaces the password and the code, with one Touch ID.
+
+Linking a site makes signing in there as strong as your Mac and PassRat, and no longer needs your phone as well. Anyone or anything that can use this Mac as you within the 24 hours of an approval can sign in there, and so can Claude if you let it control Chrome. Don't link the accounts that can reset all others, such as your email.
+
 On a phone or another device with a serial key, the codes are off until you turn on **All sign-in codes** for it, under **Devices**, **Edit…**. The iPhone and Android app then make the codes themselves, also without internet, after Face ID or a fingerprint each time. Accounts are added and deleted on the Mac.
 
 **Copy Code…** and **Show Code…** give the code of that moment. You can also choose a picture of a QR code, scan the one a site shows when you turn on two-step sign-in, or type the key.
@@ -96,10 +110,10 @@ On a phone or another device with a serial key, the codes are off until you turn
 - It is a copy. Your authenticator app keeps working, and accounts you add there later don't appear here by themselves.
 - If the camera can't read the code, export fewer accounts at a time. A screenshot works too, but anyone who has it can make your codes, so delete it everywhere afterwards.
 - An account never replaces another one, also not with the same name. PassRat can't keep codes that count up instead of changing with the time, and says which ones it left out.
-- The keys are encrypted like your passwords. They sync to your Macs that have the whole vault, once each has this version, and are part of a backup. No tool of Claude's connection can ask for them. Chrome gets one code at a time, only in the extension's own window, and never the key.
+- The keys are encrypted like your passwords. They sync to your Macs that have the whole vault, once each has this version, and are part of a backup. No tool of Claude's connection can ask for them. Chrome gets one code at a time, in the extension's own window or for a site you linked, and never the key.
 - Update PassRat on all your Macs before you share codes with a phone. A Mac with an older version leaves them out of what it sends.
 - With the password and the code in one place, someone who can open PassRat has both. That goes for a phone too, once you share both with it. For your most important accounts, such as your email, you can leave the code on your phone only.
-- A code isn't tied to a site like a password in PassRat is. Look at the address before you paste one or fill it in. The button in Chrome names the site for that reason.
+- A code isn't tied to a site like a password in PassRat is, until you link it. Look at the address before you paste one or fill it in. The button in Chrome names the site for that reason.
 
 ## Sign-up inbox
 
@@ -323,6 +337,8 @@ swift test
 ```bash
 cd worker && npm test
 ```
+
+`Tests/extension/run.js` tests the extension in Chrome for Testing with a stand-in for the app. `BROWSER=… PLAYWRIGHT=… swift test --filter testInARealBrowser` signs in with a password and a code through the real helper and service, with a made-up vault.
 
 `./coverage.sh` runs the Swift tests and shows how many statements and branches they reach, for each file. It fails when a statement of `PassRatCore` never ran, and names the line, or when the Mac app misses one that isn't excused in `coverage.sh`. `./coverage.sh --all` also lists what is missed in the Mac app, and every branch that was never taken. It needs Xcode, and a Mac with a Secure Enclave to reach everything.
 

@@ -103,9 +103,9 @@ const CODES = [{ id: 'c1', title: 'Bank', account: 'rat' }, { id: 'c2', title: '
 const DIGITS = { now: '123456', seconds: 12, next: '654321' };
 
 /** The popup with accounts, a clock the test moves, and a made-up clipboard. */
-async function withCodes({ tabs, codes = CODES, code = () => ({ ok: true, digits: DIGITS }), tabSend } = {}) {
+async function withCodes({ tabs, codes = CODES, code = () => ({ ok: true, digits: DIGITS }), link, tabSend } = {}) {
   let now = 1_000_000;
-  const p = await popup({ tabs, tabSend, match: (m) => (m.action === 'codes' ? { ok: true, codes } : m.action === 'code' ? code(m) : { ok: true, logins: [] }), setup: (page) => {
+  const p = await popup({ tabs, tabSend, match: (m) => (m.action === 'codes' ? { ok: true, codes } : m.action === 'code' ? code(m) : m.action === 'linkCode' ? link(m) : { ok: true, logins: [] }), setup: (page) => {
     page.win.Date.now = () => now;
     page.win.setInterval = (fn) => { page.beat = fn; return 1; };
     page.win.clearInterval = () => { page.beat = null; };
@@ -203,4 +203,26 @@ test('it says to use Touch ID only when that takes a moment, and why there is no
   answer(undefined);
   await settle();
   assert.match(p.el('said').textContent, /didn't answer/);
+});
+
+test('an account can be linked to the site, which then comes first', async () => {
+  const answers = [{ ok: false, code: 'notApproved' }, { ok: false, code: 'busy' }, { ok: false, code: 'badSite' }, undefined, { ok: true }];
+  const p = await withCodes({ codes: structuredClone(CODES), link: () => answers.shift() });
+  assert.deepEqual(plain(p.sent.find((m) => m.action === 'codes')), { action: 'codes', site: 'https://login.example' });
+  await p.pick(1);
+  assert.equal(p.el('always').textContent, 'Always fill in on login.example…');
+  for (const words of [/wasn't approved/, /waiting for your approval/, /only works on https/, /didn't answer/]) {
+    await p.el('always').onclick();
+    assert.match(p.el('said').textContent, words);
+    assert.equal(p.el('always').hidden, false);
+  }
+  await p.el('always').onclick();
+  assert.deepEqual(plain(p.sent.at(-1)), { action: 'linkCode', id: 'c1', site: 'https://login.example' });
+  assert.match(p.el('said').textContent, /From now on PassRat fills in this code on login.example/);
+  assert.equal(p.el('always').hidden, true);
+
+  const again = await withCodes({ codes: CODES.map((code) => ({ ...code, here: code.id === 'c3' })) });
+  assert.equal(again.rows()[0].textContent, 'Alone');
+  await again.pick(0);
+  assert.equal(again.el('always').hidden, true);
 });

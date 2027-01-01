@@ -1,14 +1,14 @@
 const $ = (id) => document.getElementById(id);
 
-/** The accounts from an authenticator app. The page never hears about them: it only gets the one code the person fills in. */
+/** The accounts from an authenticator app. The page never hears about them. It only gets a code the person fills in, or links to its site. */
 async function signInCodes(tab, url) {
-  const reply = await chrome.runtime.sendMessage({ action: 'codes' });
+  const reply = await chrome.runtime.sendMessage({ action: 'codes', site: url?.origin });
   if (!reply?.codes?.length) return;
   const say = (text) => { $('said').textContent = text; $('said').hidden = !text; };
-  // Only for the order. A name can't prove that this is the right site, so the person picks, and the button names the site.
+  // The ones for this site first. A name can't prove that this is the right site, so the person picks, and the button names the site.
   const host = url ? url.hostname.split('.') : [];
   const fits = ({ title }) => title.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((word) => word.length > 2 && host.includes(word));
-  const codes = [...reply.codes].sort((a, b) => fits(b) - fits(a));
+  const codes = [...reply.codes].sort((a, b) => !!b.here - !!a.here || fits(b) - fits(a));
   let timer = 0;
 
   async function show(code) {
@@ -43,6 +43,14 @@ async function signInCodes(tab, url) {
       // The tab can be on another site by now. The page checks this against its own address.
       const done = await chrome.tabs.sendMessage(tab.id, { code: now, site: url.origin }, { frameId: 0 }).catch(() => null);
       if (done) window.close(); else say(done === false ? 'There is no box for a code on this page. Click in the box first, or copy the code.' : 'This page can\'t be filled in. Reload it, or copy the code.');
+    };
+    $('always').hidden = !url || !!code.here;
+    $('always').textContent = `Always fill in on ${url?.host}…`;
+    $('always').onclick = async () => {
+      say('Approve with Touch ID. It is fine if this window closes.');
+      const linked = await chrome.runtime.sendMessage({ action: 'linkCode', id: code.id, site: url.origin });
+      if (linked?.ok) { code.here = true; $('always').hidden = true; }
+      say(linked?.ok ? `From now on PassRat fills in this code on ${url.host}, after it filled in the password.` : { badSite: 'PassRat only works on https pages.', notApproved: 'Not linked, because it wasn\'t approved.', busy: 'Something else is waiting for your approval.' }[linked?.code] || 'PassRat didn\'t answer. Open the PassRat app, then try again.');
     };
     tick();
     timer = setInterval(tick, 250);

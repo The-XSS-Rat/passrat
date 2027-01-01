@@ -27,7 +27,7 @@
 
   function fields() {
     const all = inputs(document);
-    const password = all.find((el) => el.type === 'password' && el.autocomplete !== 'new-password');
+    const password = all.find((el) => el.type === 'password' && !['new-password', 'one-time-code'].includes(el.autocomplete));
     if (password) {
       const near = password.form ? inputs(password.form) : all;
       const username = near.slice(0, near.indexOf(password)).filter((el) => ['text', 'email', 'tel'].includes(el.type)).pop();
@@ -70,7 +70,7 @@
   };
   const boxes = (scope) => [...scope.querySelectorAll('input, select')].filter(visible).map((el) => ({ el, kind: kindOf(el) })).filter((box) => box.kind);
   const isOld = (el) => el.autocomplete === 'current-password' || /current|old.?pass|huidig/i.test(`${el.name} ${el.id}`);
-  const secrets = (scope) => [...scope.querySelectorAll('input')].filter((el) => el.type === 'password' && visible(el));
+  const secrets = (scope) => [...scope.querySelectorAll('input')].filter((el) => el.type === 'password' && el.autocomplete !== 'one-time-code' && visible(el));
 
   /** The boxes for a new password: the one that was clicked and the ones after it, or else all but the one for the old password. */
   function newBoxes(scope, clicked) {
@@ -92,8 +92,8 @@
   }
 
   const CODE = /one.?time|\b(otp|totp|2fa|mfa)|two.?factor|(verif[a-z]*|authenticat[a-z]*|security|login|sign.?in|confirm[a-z]*|access|digit).{0,3}code|^code$|\bpasscode/;
-  /** The box for a sign-in code, or one box for each digit. */
-  function codeBoxes(length) {
+  /** The box for a sign-in code, or one box for each digit. `guess` also takes the empty box the person is in. */
+  function codeBoxes(length, guess) {
     const all = [...document.querySelectorAll('input')].filter((el) => ['text', 'tel', 'number', 'password'].includes(el.type) && visible(el));
     const words = (el) => [el.name, el.id, el.placeholder, el.ariaLabel, ...[...(el.labels || [])].map((label) => label.textContent)].filter(Boolean).map((part) => part.trim().toLowerCase());
     const single = all.filter((el) => el.maxLength === 1);
@@ -101,13 +101,29 @@
     const whole = all.filter((el) => !single.includes(el) && el.autocomplete !== 'current-password' && el.autocomplete !== 'new-password');
     const found = whole.find((el) => el.autocomplete.split(/\s+/).includes('one-time-code')) || whole.find((el) => words(el).some((part) => CODE.test(part)))
       // The box the person was in, if there is nothing in it.
-      || whole.find((el) => el === document.activeElement && el.type !== 'password' && !el.value);
+      || guess && whole.find((el) => el === document.activeElement && el.type !== 'password' && !el.value);
     return found ? [found] : [];
   }
-  function fillCode(code) {
-    const into = codeBoxes(code.length);
+  const askedFor = () => [6, 7, 8].map((length) => codeBoxes(length)).find((found) => found.length) || [];
+  function fillCode(code, guess) {
+    const into = codeBoxes(code.length, guess);
     if (into.length === 1) type(into[0], code); else into.forEach((el, n) => type(el, code[n]));
-    return into.length > 0;
+    return into;
+  }
+  // A code that was sent to the person is another one than PassRat makes.
+  const wasSent = () => /(\bwe|['’]ve|\bhave|\bhas|\bwas|\bbeen|\bjust) (just )?(sent|texted|e-?mailed)\b/i.test(document.body.innerText ?? document.body.textContent);
+
+  /** Does what Enter does, unless the site goes on by itself once the code is complete. */
+  function goOn([el]) {
+    const { form, value } = el;
+    if (!form) return;
+    let gone = false;
+    form.addEventListener('submit', () => { gone = true; }, { capture: true, once: true });
+    setTimeout(() => {
+      if (gone || !el.isConnected || !visible(el) || el.value !== value) return;
+      const button = [...form.elements].find((one) => one.type === 'submit');
+      if (!button) form.requestSubmit(); else if (!button.disabled) button.click();
+    }, 1000);
   }
 
   function put(el, value) {
@@ -134,7 +150,7 @@
   </style><button id="key" title="Fill with PassRat" aria-label="Fill with PassRat">🔑</button><div id="list" hidden></div><div id="note" role="status" hidden></div>`;
   const key = root.getElementById('key'), list = root.getElementById('list'), note = root.getElementById('note');
 
-  let logins = null, passkeys = [], target = null, timer = 0, slow = 0, signing = null, reached = false, pinned = null, last = null, clicked = null, corner = false;
+  let logins = null, passkeys = [], codes = [], coding = false, asking = null, target = null, timer = 0, slow = 0, signing = null, reached = false, pinned = null, last = null, clicked = null, corner = false;
 
   // A click only counts on something the person could see. Chrome itself checks that nothing covers, fades or changes it.
   const seen = new Map();
@@ -167,6 +183,27 @@
     const reply = await send({ action: 'fill', id: login.id });
     clearTimeout(slow);
     say(reply.ok ? '' : TEXT[reply.code] || 'Nothing was filled. Reload the page and try again.');
+    // Some sites ask for both on one page.
+    if (reply.ok && codes.length && askedFor().length) enter();
+  }
+
+  /**
+   * Fills in the sign-in code of an account that the person linked to this site. Without an account it is the step after the
+   * password: the app gives the code once, or nothing, and then this says nothing either.
+   */
+  async function enter(code) {
+    list.hidden = true;
+    if (code) slow = setTimeout(() => say('Approve with Touch ID.'), 700);
+    const reply = await send({ action: 'siteCode', id: code?.id });
+    if (code) clearTimeout(slow);
+    if (!reply?.ok) { if (code) say(reply?.code === 'notFound' ? 'PassRat no longer fills in this code here.' : TEXT[reply?.code] || 'Nothing was filled. Reload the page and try again.'); return; }
+    let { now, seconds, next } = reply.digits;
+    // This one would be too old by the time the site looks at it.
+    if (seconds < 3) { await new Promise((done) => { setTimeout(done, seconds * 1000 + 500); }); now = next; }
+    const into = fillCode(now);
+    say(into.length ? '' : 'The box for the code is gone, so nothing was filled.');
+    // A click can be for something else than signing in, so then the person sends it.
+    if (into.length && !code && !fields().password) goOn(into);
   }
 
   async function signIn(passkey) {
@@ -212,6 +249,17 @@
   key.addEventListener('click', (event) => {
     if (!event.isTrusted) return; // only a real click, never one made by the page
     if (!clear(key, 400)) { say(HIDDEN); return; }
+    if (coding) {
+      if (codes.length === 1) { enter(codes[0]); return; }
+      list.replaceChildren(...codes.map((code) => {
+        const row = document.createElement('button');
+        row.textContent = [code.title, code.account].filter(Boolean).join(', ');
+        row.addEventListener('click', (e) => { if (e.isTrusted) picked(() => enter(code)); });
+        return row;
+      }));
+      note.hidden = true; list.hidden = !list.hidden;
+      return;
+    }
     if (signing && !logins?.length && !passkeys.length) { make('register', target); return; }
     if (!logins?.length && !passkeys.length) return;
     if (logins.length === 1 && !passkeys.length && !signing) { fill(logins[0]); return; }
@@ -241,7 +289,8 @@
     if (corner) { style({ display: 'block', left: `${innerWidth - 40}px`, top: '10px' }); return; }
     if (!target || !target.isConnected || !usable(target)) { style({ display: 'none' }); return; }
     const box = target.getBoundingClientRect();
-    const left = `${box.right - 30}px`, top = `${box.top + (box.height - 24) / 2}px`;
+    // Next to a box for a single digit, which has no room for the key.
+    const left = `${box.width < 90 ? box.right + 6 : box.right - 30}px`, top = `${box.top + (box.height - 24) / 2}px`;
     if (holder.style.left !== left || holder.style.top !== top) moved = performance.now();
     // Opens to the right where there is no room on the left.
     for (const el of [list, note]) { el.style.right = box.right < 280 ? 'auto' : '0'; el.style.left = box.right < 280 ? '0' : 'auto'; }
@@ -249,24 +298,30 @@
   }
 
   let offered = null;
+  /** Boxes that were looked at once. The app also gives only one code for each password. */
+  const tried = new WeakSet();
   async function look(refresh) {
     const found = fields();
     signing = signUp();
     target = found.password || found.username || null;
     const offer = globalThis.passrat?.offer ?? null;
     if (!offer) passkeys = [];
-    if ((target || signing) && (refresh || !logins || offer !== offered)) {
+    const asked = askedFor(), isNew = !!asked.length && asked[0] !== asking;
+    asking = asked[0] ?? null;
+    if ((target || signing || asking) && (refresh || !logins || offer !== offered || isNew)) {
       logins = logins || []; offered = offer;
       const reply = await send({ action: 'match', passkey: offer?.passkey });
       reached = !!reply?.ok;
-      if (reply?.ok) { logins = reply.logins || []; passkeys = globalThis.passrat?.offer === offer && reply.passkeys || []; }
+      if (reply?.ok) { logins = reply.logins || []; codes = reply.codes || []; passkeys = globalThis.passrat?.offer === offer && reply.passkeys || []; }
     }
     if (!reached) signing = null;
-    if (signing && (!target || !logins?.length && !passkeys.length)) target = signing.all.includes(last) ? last : signing.all[0];
+    coding = reached && codes.length > 0 && asked.length > 0 && !found.password;
+    if (coding) { signing = null; target = asked.at(-1); } else if (signing && (!target || !logins?.length && !passkeys.length)) target = signing.all.includes(last) ? last : signing.all[0];
     else if (!logins?.length && !passkeys.length) target = null;
     if (pinned) target = pinned;
     if (target && !holder.isConnected) document.documentElement.append(holder);
     place();
+    if (coding && !tried.has(asked[0])) { tried.add(asked[0]); if (!wasSent()) enter(); }
   }
 
   let waiting = 0;
@@ -279,7 +334,7 @@
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.id !== chrome.runtime.id) return;
     // From the extension's own window, for the site it named there.
-    if (message.code) respond(message.site === location.origin && fillCode(message.code));
+    if (message.code) respond(message.site === location.origin && fillCode(message.code, true).length > 0);
     if (message.login) fill(message.login);
     if (message.framed) { pinned = null; say(TEXT.embedded); } else if (message.menu) make(message.menu, clicked);
   });
