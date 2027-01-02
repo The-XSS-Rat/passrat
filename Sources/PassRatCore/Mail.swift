@@ -39,6 +39,8 @@ public final class Mailbox {
     private struct Content: Decodable { let at: Double; let from, to, subject, text: String; let links, attachments: [String] }
 
     private static let keyFile = "mail-key.json", most = 500
+    /// How many devices the Worker writes a copy for.
+    public static let mostReaders = 50
     private let url: URL
     private let load: () -> P256.KeyAgreement.PrivateKey?
     private let save: (Data) throws -> Void
@@ -137,14 +139,25 @@ public final class Mailbox {
     public func mails(store: SyncStore) throws -> [Mail] {
         try line.withLock {
             guard let key = lock.withLock({ key }) else { return [] }
-            let there = Set(try store.names().filter { Self.id(of: $0) != nil })
+            let names = try store.names(), there = Set(names.filter { Self.id(of: $0) != nil })
+            tidy(names, there, store, key)
             opened = opened.filter { there.contains($0.key) }
             for name in there where !opened.keys.contains(name) {
                 // It can be gone by now.
-                if let box = try store.read(name) { opened.updateValue(Self.open(box, id: Self.id(of: name)!, with: key), forKey: name) }
+                if let box = try store.read(name) { opened.updateValue(try Self.open(box, id: Self.id(of: name)!, with: key), forKey: name) }
             }
             return Array(opened.values.compactMap { $0 }.sorted { ($0.at, $0.id) > ($1.at, $1.id) }.prefix(Self.most))
         }
+    }
+
+    /// The Worker reads the list of devices and then writes the copies, so one can still arrive after its mail was deleted here or its
+    /// device was taken off the list. What can't be deleted now is tried again the next time.
+    private func tidy(_ names: [String], _ there: Set<String>, _ store: SyncStore, _ key: P256.KeyAgreement.PrivateKey) {
+        guard let ids = lock.withLock({ settings.readers.map { Set($0.map(\.id)) } }) else { return }
+        let late = names.filter { name in Self.device(of: name).map { !ids.contains($0) || !there.contains("\(name.prefix(37)).bin") } == true }
+        // Another Mac that turned the inbox on has a list of its own.
+        guard !late.isEmpty, let file = try? store.read(Self.keyFile), let now = try? JSONDecoder().decode(Keys.self, from: file), now.key == key.publicKey.x963Representation else { return }
+        for name in late { try? store.delete(name) }
     }
 
     public func delete(id: String, store: SyncStore) throws {
@@ -166,62 +179,104 @@ public final class Mailbox {
     }
 
     /// The box is the sender's one-time public key (65 bytes) and what AES-GCM made: 12 bytes to start with, the text and a tag of 16.
-    static func open(_ box: Data, id: String, with key: SyncKey) -> Mail? {
+    /// Nil when it isn't the mail with this id for this key. A key that can't be used is thrown, so it never looks like a damaged box.
+    static func open(_ box: Data, id: String, with key: SyncKey) throws -> Mail? {
         let theirs = Data(box.prefix(65)), info = Data("passrat-mail-v1".utf8) + theirs + key.publicKey.x963Representation
-        guard let sender = try? P256.KeyAgreement.PublicKey(x963Representation: theirs), let shared = try? key.sharedSecretFromKeyAgreement(with: sender),
-              let sealed = try? AES.GCM.SealedBox(combined: Data(box.dropFirst(65))),
+        guard let sender = try? P256.KeyAgreement.PublicKey(x963Representation: theirs) else { return nil }
+        let shared = try key.sharedSecretFromKeyAgreement(with: sender)
+        guard let sealed = try? AES.GCM.SealedBox(combined: Data(box.dropFirst(65))),
               let plain = try? AES.GCM.open(sealed, using: shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: info, outputByteCount: 32), authenticating: Data("passrat-mail-v1 \(id)".utf8)),
               let mail = try? JSONDecoder().decode(Content.self, from: plain) else { return nil }
         return Mail(id: id, at: Date(timeIntervalSince1970: mail.at), from: mail.from, to: mail.to, subject: mail.subject, text: mail.text, links: mail.links, attachments: mail.attachments)
     }
 }
 
-/// The mails on a device with a serial key. It keeps its copies as they were fetched, so nothing readable is on the disk.
-/// `Member` uses it one call at a time.
+/// The mails on a device with a serial key: the newest 100 by their own date. It keeps its copies as they were fetched, so nothing
+/// readable is on the disk. `Member` uses it one call at a time.
 final class MailCopies {
     /// How many it shows, and how many it fetches at once, because the Worker counts requests.
     static let most = 100, atOnce = 20
-    private let folder: URL, key: SyncKey
-    /// By the mail's id. Nothing for one that doesn't open or was dropped, so it isn't fetched again.
-    private var held: [String: Mail?] = [:]
+    /// How long it waits after that, in seconds, however often the device syncs.
+    static let pause: TimeInterval = 30
+    /// No box from the Worker is larger, in bytes.
+    static let largest = 300_000
+    /// What isn't fetched again, by the name of the file.
+    private struct Skipped: Codable, Equatable {
+        /// Doesn't open or is too large.
+        var bad: Set<String> = []
+        /// Older than the newest 100. They count again once there are fewer.
+        var pushed: Set<String> = []
+    }
+    private static let skippedFile = "skipped.json"
+    private let folder: URL, key: SyncKey, now: () -> Date
+    /// By the name of the file.
+    private var opened: [String: Mail] = [:]
+    private var skipped = Skipped()
     private var isRead = false
+    private var last: Date?
 
-    init(directory: URL, key: SyncKey) { folder = directory.appendingPathComponent("mails"); self.key = key }
+    init(directory: URL, key: SyncKey, now: @escaping () -> Date = Date.init) { folder = directory.appendingPathComponent("mails"); self.key = key; self.now = now }
 
     /// Newest first.
-    var mails: [Mail] { Array(sorted.prefix(Self.most)) }
-    private var sorted: [Mail] { held.values.compactMap { $0 }.sorted { ($0.at, $0.id) > ($1.at, $1.id) } }
-    private func url(_ id: String) -> URL { folder.appendingPathComponent("\(id).bin") }
+    var mails: [Mail] { newest.map(\.value) }
+    private var newest: [(key: String, value: Mail)] { opened.sorted { ($0.value.at, $0.value.id) > ($1.value.at, $1.value.id) } }
+    private func url(_ name: String) -> URL { folder.appendingPathComponent(name) }
+    private func id(_ name: String) -> String { String(name.dropFirst(5).prefix(32)) }
+    private func isCopy(_ name: String, for device: String) -> Bool { name.range(of: "^mail-[0-9a-f]{32}-\(device)\\.bin$", options: .regularExpression) != nil }
 
-    /// Opens what was kept, the first time.
-    func load() {
+    /// Opens what was kept, the first time. All of it is still at the Worker, so a file that is no use here is only deleted.
+    func load(for device: String) throws {
         guard !isRead else { return }
+        skipped = (try? Data(contentsOf: url(Self.skippedFile))).flatMap { try? JSONDecoder().decode(Skipped.self, from: $0) } ?? Skipped()
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name != Self.skippedFile {
+            let box = isCopy(name, for: device) ? try? Data(contentsOf: url(name)) : nil
+            if let mail = try box.flatMap({ try Mailbox.open($0, id: id(name), with: key) }) { opened[name] = mail } else { drop(name) }
+        }
         isRead = true
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasSuffix(".bin") {
-            let id = String(name.dropLast(4))
-            held.updateValue(Mailbox.open((try? Data(contentsOf: url(id))) ?? Data(), id: id, with: key), forKey: id)
+    }
+
+    /// `list` is everything the Worker has for this device, so a mail that isn't in it any more goes here too: the owner deleted it, it
+    /// got too old or this device was taken off the list. `at` is when it was uploaded, or 0 from an older Worker.
+    func fetch(_ list: [(name: String, at: Double)], for device: String, _ get: (String) throws -> Data?) throws {
+        let before = skipped, there = list.filter { isCopy($0.name, for: device) }
+        let done = Result { try take(there, get) }
+        let saved = Result { if skipped != before { try write(try JSONEncoder().encode(skipped), Self.skippedFile) } }
+        // What went wrong first counts.
+        try done.get(); try saved.get()
+    }
+
+    private func take(_ there: [(name: String, at: Double)], _ get: (String) throws -> Data?) throws {
+        let names = Set(there.map(\.name))
+        for name in Array(opened.keys) where !names.contains(name) { opened[name] = nil; drop(name) }
+        skipped.bad.formIntersection(names); skipped.pushed.formIntersection(names)
+        if opened.count < Self.most { skipped.pushed = [] }
+        // Either way, so a clock that was set back doesn't stop it.
+        if let last, abs(now().timeIntervalSince(last)) < Self.pause { return }
+        let start = now()
+        var asked = 0
+        for (name, at) in there.sorted(by: { ($1.at, $0.name) < ($0.at, $1.name) }) where opened[name] == nil && !skipped.bad.contains(name) && !skipped.pushed.contains(name) {
+            guard asked < Self.atOnce else { break }
+            // A mail is dated before it is uploaded, so one uploaded before the oldest of 100 can't be among them.
+            if at != 0, opened.count == Self.most, let oldest = newest.last, at < oldest.value.at.timeIntervalSince1970 { continue }
+            asked += 1; last = start
+            // It can be gone by now.
+            guard let box = try get(name) else { continue }
+            guard box.count <= Self.largest, let mail = try Mailbox.open(box, id: id(name), with: key) else { skipped.bad.insert(name); continue }
+            try write(box, name)
+            opened[name] = mail
+            for (old, _) in newest.dropFirst(Self.most) { opened[old] = nil; skipped.pushed.insert(old); drop(old) }
         }
     }
 
-    /// `names` is everything the Worker has for this device, so a mail that isn't in it any more goes here too: the owner deleted it, it
-    /// got too old or this device was taken off the list. It doesn't say which mails are new, so all of them are fetched in the end.
-    func fetch(_ names: [String], for device: String, _ get: (String) throws -> Data?) throws {
-        let there = names.filter { $0.range(of: "^mail-[0-9a-f]{32}-\(device)\\.bin$", options: .regularExpression) != nil }.map { String($0.dropFirst(5).prefix(32)) }.sorted()
-        let kept = Set(there)
-        for id in Array(held.keys) where !kept.contains(id) { try? FileManager.default.removeItem(at: url(id)); held.removeValue(forKey: id) }
-        for id in there.filter({ !held.keys.contains($0) }).prefix(Self.atOnce) {
-            // It can be gone by now.
-            guard let box = try get("mail-\(id)-\(device).bin") else { continue }
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try Vault.writePrivate(box, to: url(id))
-            held.updateValue(Mailbox.open(box, id: id, with: key), forKey: id)
-        }
-        // An empty file stays of an old one.
-        for mail in sorted.dropFirst(Self.most) { try Vault.writePrivate(Data(), to: url(mail.id)); held.updateValue(nil, forKey: mail.id) }
+    private func write(_ data: Data, _ name: String) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try Vault.writePrivate(data, to: url(name))
     }
+    /// One that stays is looked at again after a restart.
+    private func drop(_ name: String) { try? FileManager.default.removeItem(at: url(name)) }
 
     func forget() throws {
         if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
-        held = [:]
+        opened = [:]; skipped = Skipped(); last = nil
     }
 }

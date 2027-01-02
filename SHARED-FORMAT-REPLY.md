@@ -65,12 +65,15 @@ Name `<owner Mac id>_<device id>.passrat-sync`, encrypted with the pair key as y
 ### Mails in the sign-up inbox (added 31 Dec 2026, built)
 
 - These aren't in the member's file. The owner's Mac lists its devices in `mail-key.json`: `{ "key": base64, "devices": [ { "id": "<device id>", "key": base64 } ] }`. `key` is a sync key, 65 bytes. The id is in lower case.
-  The Worker uses the first 50. A PC can't read this file. All devices are in it until the owner takes one out.
+  The Worker uses the first 50 valid ones and skips the others. A PC can't read this file. All devices are in it until the owner takes one out.
 - For each mail that comes in, the Worker leaves one file for the PC: `mail-<mail id>-<device id>.bin`. The mail id is 32 characters, 0-9 and a-f. It is in the PC's list of files, and `GET /v1/files/<name>` gives it.
 - The file is a new public key (65 bytes), a nonce (12), the encrypted text and the tag (16). The key is HKDF-SHA256 of the P-256 shared secret of that public key and the PC's sync key, with no salt, 32 bytes,
   and as info the text `passrat-mail-v1`, the new public key and the PC's public sync key. AES-256-GCM, with `passrat-mail-v1 <mail id>` as extra authenticated data. The device id isn't in it.
-- Inside: `{ "at": <seconds since 1970>, "from", "to", "subject", "text", "links": [text], "attachments": [names] }`. `Tests/PassRatCoreTests/mail-example.json` is a made-up one, with the PC's private key as `privateKey`.
-- The list has no dates and the ids are random. So fetch in the order of the names, at most 20 at each sync, until you have all. Show the newest 100 by `at`. Remember older ones and files that don't open, so you don't fetch them again.
+- Inside: `{ "at": <seconds since 1970>, "from", "to", "subject", "text", "links": [text], "attachments": [names] }`, at most 262144 bytes. The Worker cuts longer mails off. The texts have no control characters but newline and tab. `Tests/PassRatCoreTests/mail-example.json` is a made-up one, with the PC's private key as `privateKey`.
+- Refuse a file over 300000 bytes. Remember it and files that don't open, so you don't fetch them again.
+- Fetch the newest first: by `at` in the list of files, which is when the file was uploaded, and then by name. At most 20 at each sync, and not more often than every 30 seconds, because the Worker counts requests. An older Worker doesn't send `at`: take it as 0.
+- Keep the newest 100 by the `at` inside the mail, also after each one you fetch. With 100, don't fetch a file whose `at` in the list is earlier than the oldest mail you have: a mail is dated before it is uploaded. That doesn't go for an `at` of 0.
+  Remember the ones that fell out of the 100, so you don't fetch them again. Forget that list as soon as you have fewer than 100, so older mails come back after newer ones were deleted.
 - After the list came in, delete each mail that isn't in it any more: the owner deleted it, it is older than 30 days, or this PC was taken out. Never do that when the list couldn't be fetched. After `cut_off`, delete all of them.
 - Keep the file as it was fetched, encrypted, and nothing that can be read. A stranger wrote the mail: show it as plain text, load nothing, and don't make links or file names clickable.
 - A PC can't delete mails.
@@ -104,7 +107,7 @@ The Worker only passes on encrypted files and counts. It has no key that opens a
 Mac controls it by writing and deleting files in the bucket. Deleting `serial-<id>.json` cancels the serial, or cuts the PC off if it was used.
 
     POST /v1/redeem        { "access": base64, "device": id }  ->  { "token": text, "owner": id, "proof": base64 }
-    GET  /v1/files                                             ->  { "files": [ { "name", "tag" } ] }
+    GET  /v1/files                                             ->  { "files": [ { "name", "tag", "at" } ] }
     GET  /v1/files/<name>                                      ->  the file. If-None-Match with the tag works.
     PUT  /v1/card                                              the PC's pairing card, at most 64 KB
 

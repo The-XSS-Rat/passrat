@@ -100,7 +100,7 @@ async function files(request, env, name) {
   if (!who) return fail("cut_off", 401);
   if (name === undefined) {
     const mine = [];
-    for await (const file of list(env, "")) if (mayRead(who, file.name)) mine.push({ name: file.name, tag: file.tag });
+    for await (const file of list(env, "")) if (mayRead(who, file.name)) mine.push({ name: file.name, tag: file.tag, at: Math.floor(file.at) }); // at: when it came, so a device can order its mails
     return json({ files: mine });
   }
   if (!mayRead(who, name) && !SAVED.test(name)) return fail("not_found", 404);

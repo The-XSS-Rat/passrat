@@ -20,6 +20,12 @@ extension AppCase {
             bucket.files[name] = ours + (try AES.GCM.seal(content, using: key, authenticating: Data("passrat-mail-v1 \(id)".utf8)).combined!)
         }
     }
+    /// As many made-up devices as this, on top of those that are there.
+    func fillInbox(_ count: Int) throws {
+        let key = P256.KeyAgreement.PrivateKey().publicKey.x963Representation
+        try vault.change { next in next.people += (0..<count).map { Person(id: String(format: "%08x-0000-4000-8000-000000000000", $0), name: "Made up \($0)", publicKey: key, syncKey: key, shared: [Sharing.logins], changedAt: Date(), changedOn: "Test Mac", edits: nil) } }
+        model.reload()
+    }
     func mailID(_ number: Int) -> String { String(format: "%032x", number) }
     /// An inbox that is on. With `ticked`, for agents that may use the project.
     func openInbox(ticked: Bool = true) throws {
@@ -116,7 +122,7 @@ final class MailboxRequestTests: AppCase {
 final class MailboxViewTests: AppCase {
     /// This Mac as a device. In most tests it didn't join anything.
     private lazy var join = JoinModel(Member(directory: dir.appendingPathComponent("no-device"), vault: vault, syncKey: P256.KeyAgreement.PrivateKey(), tokens: DeviceTokens(), files: true) { [unowned self] _ in DeviceLine(bucket) })
-    private func page() -> Stage { model.reload(); return Stage(MailboxView(model: model, join: join)) }
+    private func page() -> Stage { model.reload(); return Stage(MailboxView(model: model, share: share, join: join)) }
     /// A device that got in with a serial key and shares all logins.
     private func letIn(_ name: String) throws -> Member {
         var serial = ""; share.makeSerial(name, [Sharing.logins], edits: false) { serial = $0 }; wait { !serial.isEmpty }
@@ -190,29 +196,42 @@ final class MailboxViewTests: AppCase {
     }
 
     func testDevicesReadAlong() throws {
-        try moveToCloud(); service.openMailbox(in: dir, share); XCTAssertFalse(page().has("Every device with a serial key can read it too."))
-        let phone = try letIn("phone"); var stage = page(); XCTAssertTrue(stage.has("Every device with a serial key can read it too.")); XCTAssertNil(bucket.files["mail-key.json"], "nothing is written while it is off")
+        // As in the app: a change in the vault starts a sync, and that tells the Worker which devices there are.
+        try moveToCloud(); service.openMailbox(in: dir, share); vault.changed = { [weak self] in self?.share.sync() }
+        XCTAssertTrue(page().has("Every device with a serial key can read it too, also one you add later."), "also without any")
+        let phone = try letIn("phone"); var stage = page(); XCTAssertNil(bucket.files["mail-key.json"], "nothing is written while it is off")
         stage.press("Turn On…"); XCTAssertTrue(stage.wait { stage.has("1 device with a serial key reads along.") }); XCTAssertEqual(try mailKeys().devices.count, 1)
         try putMail(1, "Your code"); try phone.sync(); XCTAssertEqual(phone.mails.map(\.subject), ["Your code"])
-        // One that comes later is added by the sync after it. The first try fails, without a message, and the next sync does it.
-        let synced = share.synced; share.synced = nil; _ = try letIn("tablet"); XCTAssertEqual(mailbox.readers.count, 1)
-        let store = service.mailStore; service.mailStore = { throw StoreProblem.unreachable }; service.shareMailbox(); XCTAssertEqual(mailbox.readers.count, 1); service.mailStore = store
-        share.synced = synced; wait { self.share.sync(); return self.mailbox.readers.count == 2 }; stage = page(); XCTAssertTrue(stage.has("2 devices with a serial key read along.")); XCTAssertEqual(model.note, "")
-        // Off for both.
-        for person in vault.people { var done = false; share.edit(person, name: person.name, shared: person.shared.union([Sharing.noMailbox]), edits: false) { done = $0 }; wait { done } }
-        wait { self.share.sync(); return self.mailbox.readers.isEmpty }; XCTAssertEqual(try mailKeys().devices, [:]); XCTAssertTrue(page().has("No device with a serial key reads along."))
+        // One that comes later is added by itself.
+        _ = try letIn("tablet"); wait { self.mailbox.readers.count == 2 }; stage = page(); XCTAssertTrue(stage.has("2 devices with a serial key read along.")); XCTAssertEqual(try mailKeys().devices.count, 2)
+        func turnOff(_ name: String) throws {
+            let person = try XCTUnwrap(vault.people.first { $0.name == name }); var done = false
+            share.edit(person, name: name, shared: person.shared.union([Sharing.noMailbox]), edits: false) { done = $0 }; wait { done }
+        }
+        // Without the bucket the list stays as it was, without a message here. The next sync does it.
+        bucket.problem = StoreProblem.unreachable; try turnOff("tablet"); share.sync(); wait { self.share.state.problem != nil }
+        XCTAssertEqual(mailbox.readers.count, 2); XCTAssertEqual(model.note, ""); bucket.problem = nil; share.sync(); wait { self.mailbox.readers.count == 1 }
+        try turnOff("phone"); wait { self.mailbox.readers.isEmpty }; XCTAssertEqual(try mailKeys().devices, [:]); XCTAssertTrue(page().has("No device with a serial key reads along."))
         try phone.sync(); XCTAssertEqual(phone.mails, []); XCTAssertNotNil(bucket.files["mail-\(mailID(1)).bin"])
+    }
+
+    func testSaysHowManyDevicesAreLeftOut() throws {
+        try openInbox(); XCTAssertFalse(page().has("devices can read along, so")); try fillInbox(52); XCTAssertTrue(page().has("Only 50 devices can read along, so 2 can't."))
     }
 
     /// The page of a Mac that joined another one with a serial key.
     func testAJoinedMacOnlyReads() throws {
         // The other Mac is this test's vault, and the page is shown without an inbox of its own.
         try moveToCloud(); let member = try letIn("laptop"); try mailbox.turnOn(store: bucket, readers: vault.mailReaders)
-        join = JoinModel(member); service.mailbox = nil; let stage = page()
+        join = JoinModel(member); service.mailbox = nil; let cloud = share!
+        // Without a bucket and Worker of its own.
+        share = ShareModel(Sharing(vault: vault, directory: dir.appendingPathComponent("alone"), syncKey: P256.KeyAgreement.PrivateKey())); let stage = page()
         XCTAssertTrue(stage.has("You can only read them here.")); XCTAssertTrue(stage.has("No mails yet")); XCTAssertTrue(stage.has("Whoever can read this inbox"))
         try putMail(1, "Your code", links: ["https://lab.example/confirm"]); wait { self.join.sync(); return !self.join.mails.isEmpty }
         for text in ["Your code", "https://lab.example/confirm"] { XCTAssertTrue(stage.wait { stage.has(text) }, text) }
         for text in ["Turn On…", "Turn Off…", "Delete", "Refresh", "Backend"] { XCTAssertFalse(stage.has(text), text) }
+        // With them it can have an inbox too, and still shows the mails.
+        share = cloud; let own = page(); XCTAssertTrue(own.has("Your code")); XCTAssertTrue(own.has("This Mac can also have a sign-up inbox of its own.")); XCTAssertTrue(own.isEnabled("Turn On…"))
     }
 
     func testTheKeyIsKeptInTheKeychain() throws {

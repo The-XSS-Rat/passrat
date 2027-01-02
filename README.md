@@ -135,9 +135,10 @@ It needs the vault in [R2](#r2) and the `passrat` Worker, see [The Cloudflare Wo
 - PassRat shows mails as plain text and loads nothing from them. Attachments aren't kept, only their names.
 - Mails go after 30 days. Mail over 5 MB is refused, and so is all mail while 500 are waiting.
 - One Mac turns it on. If you turn it on on a second one, new mails can only be read there, and by the devices of that one.
-- Every device with a serial key can read all of it too, under **Mailbox**: your iPhone, another Mac, an Android phone or someone else's. They can't delete anything or let agents in. Each one gets its own encrypted copy that only its own key opens. Under **Devices**, **Edit…**, you can turn off **Sign-up inbox** for each device; it is on until you do. That deletes the copies for the device, and the mails disappear there the next time it syncs.
+- Every device with a serial key can read all of it too, under **Mailbox**: your iPhone, another Mac, an Android phone or someone else's. They can't delete anything or let agents in. Each one gets its own encrypted copy that only its own key opens. On the Mac that has the inbox on, you can turn off **Sign-up inbox** for each device, under **Devices**, **Edit…**; it is on until you do. Other Macs don't show that switch. That deletes the copies for the device, and the mails disappear there the next time it syncs.
 - A device gets the mails that come in after you added it or turned this on for it, not older ones. It keeps the newest 100. A mail you delete here disappears there too.
-- At most 50 devices can read along.
+- At most 50 devices can read along. With more, **Mailbox** says how many are left out.
+- A Mac that joined another one with a serial key shows the mails of that one. It can still turn on an inbox of its own when it has its own R2 and Worker, and then shows only that.
 - **Turn Off…** deletes the key and every mail in the bucket, and unticks the projects. So turning it off on one Mac also switches it off for another Mac that turned it on later: that Mac still shows it as on, but gets no mail until you turn it off and on there. If the bucket can't be reached, the inbox is still off on this Mac, and PassRat tells you what is left in the bucket.
 
 ## Two Macs
@@ -270,7 +271,7 @@ For a device that should get only some of your vault: your other Mac, your iPhon
 2. A six-digit number appears on both. Choose **Allow…** only when it's the same. Ask by phone or in person if the device isn't with you.
 3. Change or remove access at any time. A removed device deletes what you shared when it next connects. PassRat marks the secrets and files it could open, because what was opened can't be taken back.
 
-The device never gets the R2 key, can change what you share only when you allow it under Devices > Edit, and doesn't learn what else is in the vault. While the [sign-up inbox](#sign-up-inbox) is on, each device can read the mails in it as well, unless you turn that off for it under Devices > Edit. A serial key works once, within 7 days. A removed device can come back with a new one.
+The device never gets the R2 key, can change what you share only when you allow it under Devices > Edit, and doesn't learn what else is in the vault. While the [sign-up inbox](#sign-up-inbox) is on, each device can read the mails in it as well, unless you turn that off for it under Devices > Edit on the Mac that has the inbox on. PassRat says so before you allow the device. A serial key works once, within 7 days. A removed device can come back with a new one.
 
 On a Mac, shared items work like its own: filling, Chrome and agents. That Mac's own items stay there and aren't sent back.
 

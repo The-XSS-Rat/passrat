@@ -128,15 +128,16 @@ class WorkerLineTests {
         Site().use { site ->
             site.answer = { it.reply(200, JSONObject().put("files", org.json.JSONArray(listOf(
                 JSONObject().put("name", "a_b.passrat-sync").put("tag", "v1"),
-                JSONObject().put("name", "pc").put("tag", "v2"),
+                JSONObject().put("name", "pc").put("tag", "v2").put("at", 1700000000.25),
+                JSONObject().put("name", "x").put("tag", "v3").put("at", 1700000001),
             ))).toString()) }
-            assertEquals(mapOf("a_b.passrat-sync" to "v1", "pc" to "v2"), site.line.files("tok"))
+            assertEquals(mapOf("a_b.passrat-sync" to MemberLine.Listed("v1"), "pc" to MemberLine.Listed("v2", 1700000000.25), "x" to MemberLine.Listed("v3", 1700000001.0)), site.line.files("tok"))
             val sent = site.requests.single()
             assertEquals("GET", sent.method); assertEquals("Bearer tok", sent.authorization); assertEquals(0, sent.body.size)
             assertEquals(AGENT, sent.agent)
 
             site.answer = { it.reply(200, JSONObject().put("files", org.json.JSONArray()).toString()) }
-            assertEquals(emptyMap<String, String>(), site.line.files("tok"))
+            assertEquals(emptyMap<String, MemberLine.Listed>(), site.line.files("tok"))
 
             site.answer = { it.reply(200, JSONObject().put("other", 1).toString()) }
             failed(200) { site.line.files("tok") }

@@ -37,7 +37,7 @@ final class NetworkTests: XCTestCase {
         let server = try serve { request in
             switch "\(request.method) \(request.path)" {
             case "POST /v1/redeem": return .json(#"{"token":"made-up-token","owner":"\#(owner)","proof":"\#(Data("proof".utf8).base64EncodedString())"}"#)
-            case "GET /v1/files": return .json(#"{"files":[{"name":"a.bin","tag":"1"},{"name":"b.bin","tag":"2"}]}"#)
+            case "GET /v1/files": return .json(#"{"files":[{"name":"a.bin","tag":"1","at":1798675200},{"name":"b.bin","tag":"2"}]}"#)
             case "GET /v1/files/a.bin": return .init(body: Data("content".utf8))
             case "GET /v1/files/b.bin": return .json(#"{"error":"not_found"}"#, status: 404)
             default: return .init(status: 204)
@@ -46,7 +46,7 @@ final class NetworkTests: XCTestCase {
         let line = WorkerLine(base: server.url, agent: "PassRat made-up")
         let joined = try line.redeem(access: Data("access".utf8), device: "device-1")
         XCTAssertEqual(joined.token, "made-up-token"); XCTAssertEqual(joined.owner, owner); XCTAssertEqual(joined.proof, Data("proof".utf8))
-        XCTAssertEqual(try line.files(token: "t").map { "\($0.name) \($0.tag)" }, ["a.bin 1", "b.bin 2"])
+        XCTAssertEqual(try line.files(token: "t").map { "\($0.name) \($0.tag) \(Int($0.at))" }, ["a.bin 1 1798675200", "b.bin 2 0"], "an older Worker doesn't say when")
         XCTAssertEqual(try line.file("a.bin", token: "t"), Data("content".utf8)); XCTAssertNil(try line.file("b.bin", token: "t"))
         try line.put(card: Data("card".utf8), token: "t"); try line.put(changes: Data("changes".utf8), token: "t")
         let asked = server.requests

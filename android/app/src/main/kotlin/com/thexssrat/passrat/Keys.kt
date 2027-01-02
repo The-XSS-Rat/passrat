@@ -7,6 +7,7 @@ import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import com.thexssrat.passrat.core.DeviceKey
 import com.thexssrat.passrat.core.DeviceKeys
+import com.thexssrat.passrat.core.Folder
 import com.thexssrat.passrat.core.P256
 import com.thexssrat.passrat.core.Place
 import java.io.File
@@ -56,9 +57,15 @@ class ChipKeys : DeviceKeys {
     }
 }
 
-/** A file encrypted with a key from the chip and left out of backups: "vault" with what is shared, "mail" with the mails. */
-class SealedFile(context: Context, name: String = "vault") : Place {
-    private val file = AtomicFile(File(context.noBackupFilesDir, name))
+/** All of it or nothing. */
+private fun AtomicFile.put(data: ByteArray) {
+    val out = startWrite()
+    try { out.write(data); finishWrite(out) } catch (problem: Exception) { failWrite(out); throw problem }
+}
+
+/** What is shared, in one file encrypted with a key from the chip and left out of backups. */
+class SealedFile(context: Context) : Place {
+    private val file = AtomicFile(File(context.noBackupFilesDir, "vault"))
 
     private fun key(): SecretKey = chip.getKey("file", null) as SecretKey? ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE).run {
         init(KeyGenParameterSpec.Builder("file", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setKeySize(256)
@@ -74,9 +81,22 @@ class SealedFile(context: Context, name: String = "vault") : Place {
 
     override fun save(text: String) {
         val data = Cipher.getInstance("AES/GCM/NoPadding").run { init(Cipher.ENCRYPT_MODE, key()); iv + doFinal(text.toByteArray()) }
-        val out = file.startWrite()
-        try { out.write(data); file.finishWrite(out) } catch (problem: Exception) { file.failWrite(out); throw problem }
+        file.put(data)
     }
 
     override fun delete() = file.delete()
+}
+
+/** The mails, one file each, left out of backups. Each box is written as it was fetched: it is sealed to the chip's sync key already. */
+class MailFolder(context: Context) : Folder {
+    private val folder = File(context.noBackupFilesDir, "mail")
+
+    // The build before kept all of them in one file of this name. They are fetched again.
+    init { if (folder.isFile) AtomicFile(folder).delete() }
+
+    override fun names(): List<String> = folder.list()?.toList().orEmpty()
+    override fun read(name: String): ByteArray? = File(folder, name).let { if (it.exists()) AtomicFile(it).readFully() else null }
+    override fun write(name: String, data: ByteArray) { folder.mkdirs(); AtomicFile(File(folder, name)).put(data) }
+    override fun delete(name: String) = AtomicFile(File(folder, name)).delete()
+    override fun deleteAll() { folder.deleteRecursively() }
 }

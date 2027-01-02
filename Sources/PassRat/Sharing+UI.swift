@@ -12,7 +12,9 @@ final class ShareModel: ObservableObject {
     /// Called when another Mac or a PC shows up, so the window can come to the front.
     var wantsAttention: ((Section) -> Void)?
     /// Called after each sync, away from the main thread.
-    var synced: (() -> Void)?
+    var synced: (() -> Void)? { get { syncedLock.withLock { afterSync } } set { syncedLock.withLock { afterSync = newValue } } }
+    private var afterSync: (() -> Void)?
+    private let syncedLock = NSLock()
 
     /// Phones that get alerts. Nothing when their file can't be read.
     var phones: PhoneModel?
